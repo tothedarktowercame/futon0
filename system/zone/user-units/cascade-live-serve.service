@@ -1,0 +1,12 @@
+[Unit]
+Description=Serve wip/cascade-live.html, written when it is asked for (no timer)
+
+[Service]
+WorkingDirectory=/home/joe/code/futon3c
+Environment=PATH=/home/joe/.nvm/versions/node/v24.9.0/bin:/usr/local/bin:/usr/bin:/bin
+ExecStart=/usr/bin/python3 /home/joe/code/futon3c/scripts/cascade_live_serve.py 7098
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=default.target
