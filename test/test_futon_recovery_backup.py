@@ -90,9 +90,13 @@ class RecoveryBackupTest(unittest.TestCase):
 
             first = invoke()
             self.assertEqual("full", first["repos"][0]["recovery-mode"])
+            self.assertGreaterEqual(first["repos"][0]["timings"]["fingerprint"]["cpu-seconds"], 0)
+            self.assertGreaterEqual(first["repos"][0]["timings"]["push"]["wall-seconds"], 0)
             second = invoke()
             self.assertEqual("incremental", second["reconciliation"])
             self.assertEqual("unchanged-skip", second["repos"][0]["recovery-mode"])
+            self.assertEqual(0, second["repos"][0]["timings"]["push"]["wall-seconds"])
+            self.assertEqual(0, second["repos"][0]["timings"]["push"]["cpu-seconds"])
 
             (repo / "wip").write_text("two\n")
             changed = invoke()

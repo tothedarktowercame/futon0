@@ -15,8 +15,10 @@ import json
 import os
 from pathlib import Path
 import re
+import resource
 import subprocess
 import tempfile
+import time
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -27,6 +29,14 @@ DEFAULT_HUBS = [
 EXCLUDE = {"storage", "lean4"}
 MAX_UNTRACKED_BYTES = 20 * 1024 * 1024
 FULL_RECONCILE_SECONDS = 24 * 60 * 60
+
+
+def cpu_time():
+    """CPU seconds used here and by completed Git/SSH child processes."""
+    self_usage = resource.getrusage(resource.RUSAGE_SELF)
+    child_usage = resource.getrusage(resource.RUSAGE_CHILDREN)
+    return (self_usage.ru_utime + self_usage.ru_stime
+            + child_usage.ru_utime + child_usage.ru_stime)
 
 
 def run(args, cwd=None, env=None, check=False):
@@ -184,7 +194,13 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False):
     common = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir",
                       check=True).stdout.strip())
     hook = common / "hooks" / "post-commit"
+    fingerprint_wall_start = time.monotonic()
+    fingerprint_cpu_start = cpu_time()
     fingerprint = recovery_fingerprint(repo, hubs, cutoff)
+    fingerprint_timing = {
+        "wall-seconds": round(time.monotonic() - fingerprint_wall_start, 6),
+        "cpu-seconds": round(cpu_time() - fingerprint_cpu_start, 6),
+    }
     if (not force_full and cached and cached.get("ok")
             and cached.get("fingerprint") == fingerprint):
         row = dict(cached["row"])
@@ -192,6 +208,8 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False):
         row["recovery-mode"] = "unchanged-skip"
         row["recovery-fingerprint"] = fingerprint
         row["post-commit-hook-installed"] = hook.exists() and os.access(hook, os.X_OK)
+        row["timings"] = {"fingerprint": fingerprint_timing,
+                          "push": {"wall-seconds": 0.0, "cpu-seconds": 0.0}}
         return row
     rows, active_refs = [], []
     legacy = git(repo, "rev-parse", "-q", "--verify", "refs/backup/wip")
@@ -227,6 +245,8 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False):
              "+refs/backup/wip/*:refs/backup/wip/*",
              *[f"+{tag}:refs/backup/tags/{tag.removeprefix('refs/tags/')}"
                for tag in readable_tags]]
+    push_wall_start = time.monotonic()
+    push_cpu_start = cpu_time()
     for hub in hubs:
         try:
             remote = ensure_hub(hub, name)
@@ -247,6 +267,10 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False):
                              "error": p.stderr.strip() if p.returncode else None})
         except Exception as exc:
             outcomes.append({"hub": hub, "ok": False, "error": str(exc)})
+    push_timing = {
+        "wall-seconds": round(time.monotonic() - push_wall_start, 6),
+        "cpu-seconds": round(cpu_time() - push_cpu_start, 6),
+    }
     return {"repo": name, "path": str(repo), "worktrees": rows,
             "hubs": outcomes,
             "ok": (all(x["ok"] for x in outcomes)
@@ -256,6 +280,7 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False):
             "legacy-wip-migrated": migrated_legacy,
             "recovery-mode": "full",
             "recovery-fingerprint": fingerprint,
+            "timings": {"fingerprint": fingerprint_timing, "push": push_timing},
             "post-commit-hook-installed": hook.exists() and os.access(hook, os.X_OK)}
 
 

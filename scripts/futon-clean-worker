@@ -10,14 +10,22 @@ flock -n 9 || exit 0
 
 publication_tmp=$(mktemp "$STATE/publication.XXXXXX")
 recovery_tmp=$(mktemp "$STATE/recovery.XXXXXX")
-cleanup() { rm -f "$publication_tmp" "$recovery_tmp"; }
+publication_time=$(mktemp "$STATE/publication-time.XXXXXX")
+recovery_time=$(mktemp "$STATE/recovery-time.XXXXXX")
+# shellcheck disable=SC2317  # invoked by the EXIT trap
+cleanup() { rm -f "$publication_tmp" "$recovery_tmp" "$publication_time" "$recovery_time"; }
 trap cleanup EXIT
 
 publication_rc=0
-bb "$ROOT/scripts/futon-sync.clj" maintain-clean --json >"$publication_tmp" || publication_rc=$?
+/usr/bin/time -f '%e %U %S' -o "$publication_time" \
+  bb "$ROOT/scripts/futon-sync.clj" maintain-clean --json >"$publication_tmp" || publication_rc=$?
 recovery_rc=0
-python3 "$ROOT/scripts/futon-recovery-backup.py" \
+/usr/bin/time -f '%e %U %S' -o "$recovery_time" \
+  python3 "$ROOT/scripts/futon-recovery-backup.py" \
   --receipt "$recovery_tmp" "$@" >/dev/null || recovery_rc=$?
+
+read -r publication_wall publication_user publication_system <"$publication_time"
+read -r recovery_wall recovery_user recovery_system <"$recovery_time"
 
 jq -n \
   --arg at "$(date -Is)" \
@@ -25,8 +33,14 @@ jq -n \
   --slurpfile recovery "$recovery_tmp" \
   --argjson publication_exit "$publication_rc" \
   --argjson recovery_exit "$recovery_rc" \
+  --argjson publication_wall "$publication_wall" \
+  --argjson publication_cpu "$(awk -v u="$publication_user" -v s="$publication_system" 'BEGIN {print u+s}')" \
+  --argjson recovery_wall "$recovery_wall" \
+  --argjson recovery_cpu "$(awk -v u="$recovery_user" -v s="$recovery_system" 'BEGIN {print u+s}')" \
   '{at:$at, ok:($publication_exit == 0 and $recovery_exit == 0),
     publication_exit:$publication_exit, recovery_exit:$recovery_exit,
+    timings:{publication:{wall_seconds:$publication_wall, cpu_seconds:$publication_cpu},
+             recovery:{wall_seconds:$recovery_wall, cpu_seconds:$recovery_cpu}},
     publication:$publication[0], recovery:$recovery[0]}' \
   >"$STATE/latest.json.new"
 mv "$STATE/latest.json.new" "$STATE/latest.json"
