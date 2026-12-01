@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # A commit must never wait for, or fail because of, fleet maintenance.
 systemd_run=${FUTON_CLEAN_SYSTEMD_RUN:-systemd-run}
-delay=${FUTON_CLEAN_DEBOUNCE_SECONDS:-300}
+delay=${FUTON_CLEAN_DEBOUNCE_SECONDS:-900}
 "$systemd_run" --user --quiet --collect --on-active="${delay}s" \
   --unit=futon-clean-worker-debounce \
   systemctl --user start --no-block futon-clean-worker.service \
