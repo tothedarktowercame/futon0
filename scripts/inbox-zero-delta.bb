@@ -91,8 +91,9 @@
 
 (defn- notify! [title body]
   (let [text (str title ": " body)
-        res (proc/shell {:continue true :out :string :err :string :timeout 15000}
-                        "emacsclient" "-s" "server" "--eval" (warning-form text))]
+        ;; babashka.process ignores :timeout, so bound a hung Emacs with coreutils.
+        res (proc/shell {:continue true :out :string :err :string}
+                        "timeout" "15" "emacsclient" "-s" "server" "--eval" (warning-form text))]
     (when-not (zero? (:exit res))
       (append-log! [(str (str/replace (str (java.time.Instant/now)) #"T" " ")
                          " notifier-failure emacsclient exit " (:exit res)
