@@ -29,6 +29,7 @@ DEFAULT_HUBS = [
 EXCLUDE = {"storage", "lean4"}
 MAX_UNTRACKED_BYTES = 20 * 1024 * 1024
 FULL_RECONCILE_SECONDS = 24 * 60 * 60
+FULL_FINGERPRINT_SECONDS = 6 * 60 * 60
 
 
 def cpu_time():
@@ -85,9 +86,32 @@ def discover(code: Path):
     return list(groups.values())
 
 
-def worktrees(repo: Path):
+def worktree_records(repo: Path):
     out = git(repo, "worktree", "list", "--porcelain", check=True).stdout
-    return [Path(line[9:]) for line in out.splitlines() if line.startswith("worktree ")]
+    records = []
+    for block in out.strip().split("\n\n"):
+        fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
+        if "worktree" in fields:
+            records.append({"path": Path(fields["worktree"]), "head": fields.get("HEAD", "")})
+    return records
+
+
+def worktrees(repo: Path):
+    return [record["path"] for record in worktree_records(repo)]
+
+
+def worktree_index(path: Path):
+    dotgit = path / ".git"
+    if dotgit.is_dir():
+        return dotgit / "index"
+    try:
+        marker = dotgit.read_text().strip()
+    except (FileNotFoundError, OSError):
+        return dotgit / "index"
+    if marker.startswith("gitdir: "):
+        gitdir = Path(marker[8:])
+        return (gitdir if gitdir.is_absolute() else path / gitdir) / "index"
+    return dotgit / "index"
 
 
 def ref_key(path: Path):
@@ -97,7 +121,8 @@ def ref_key(path: Path):
 
 
 def dirty(path: Path):
-    return bool(git(path, "status", "--porcelain=v1", "-uall").stdout)
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    return bool(git(path, "status", "--porcelain=v1", "-uall", env=env).stdout)
 
 
 def recovery_fingerprint(repo: Path, hubs, cutoff: int):
@@ -107,20 +132,24 @@ def recovery_fingerprint(repo: Path, hubs, cutoff: int):
     refs = git(repo, "for-each-ref", "--format=%(refname)%00%(objectname)",
                "refs/heads", "refs/tags", check=True).stdout
     digest.update(refs.encode())
-    for wt in worktrees(repo):
+    env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
+    for record in worktree_records(repo):
+        wt = record["path"]
         digest.update(str(wt.resolve()).encode())
         digest.update(b"\0")
         if not wt.exists():
             digest.update(b"unavailable\0")
             continue
-        status = git(wt, "status", "--porcelain=v1", "-z", "-uall", check=True).stdout
+        status = git(wt, "status", "--porcelain=v1", "-z", "-uall",
+                     env=env, check=True).stdout
         digest.update(status.encode())
         # This includes staged and unstaged tracked content.  Hashing the patch
         # reads WIP but does not populate the object store or a temporary index.
-        patch = git(wt, "diff", "HEAD", "--binary", "--no-ext-diff", check=True).stdout
+        patch = git(wt, "diff", "HEAD", "--binary", "--no-ext-diff",
+                    env=env, check=True).stdout
         digest.update(patch.encode())
         untracked = git(wt, "ls-files", "-z", "-o", "--exclude-standard",
-                        check=True).stdout
+                        env=env, check=True).stdout
         for name in filter(None, untracked.split("\0")):
             candidate = wt / name
             if candidate.is_file() and candidate.stat().st_size <= cutoff:
@@ -129,6 +158,40 @@ def recovery_fingerprint(repo: Path, hubs, cutoff: int):
                 with candidate.open("rb") as stream:
                     for chunk in iter(lambda: stream.read(1024 * 1024), b""):
                         digest.update(chunk)
+    return digest.hexdigest()
+
+
+def recovery_stat_key(repo: Path, hubs, cutoff: int):
+    """Cheap change key: Git metadata and file stats, never file contents/diffs."""
+    digest = hashlib.sha256()
+    digest.update(json.dumps({"hubs": hubs, "cutoff": cutoff}, sort_keys=True).encode())
+    refs = git(repo, "for-each-ref", "--format=%(refname)%00%(objectname)",
+               "refs/heads", "refs/tags", check=True).stdout
+    digest.update(refs.encode())
+    for record in worktree_records(repo):
+        wt = record["path"]
+        digest.update(str(wt.resolve()).encode())
+        digest.update(b"\0")
+        if not wt.exists():
+            digest.update(b"unavailable\0")
+            continue
+        digest.update(record["head"].encode())
+        index = worktree_index(wt)
+        try:
+            stat = index.stat()
+            digest.update(f"index\0{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
+        except FileNotFoundError:
+            digest.update(b"index-missing\0")
+        names = git(wt, "ls-files", "-z", "-m", "-o", "--exclude-standard",
+                    check=True).stdout
+        for name in filter(None, names.split("\0")):
+            digest.update(name.encode())
+            digest.update(b"\0")
+            try:
+                stat = (wt / name).lstat()
+                digest.update(f"{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
+            except FileNotFoundError:
+                digest.update(b"missing\0")
     return digest.hexdigest()
 
 
@@ -189,17 +252,31 @@ def ensure_hub(hub: str, name: str):
     return f"{hub}/~/git/zone-backup/{name}.git"
 
 
-def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False):
+def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False, now=None):
     name = repo.name
+    now = now or datetime.now(timezone.utc)
     common = Path(git(repo, "rev-parse", "--path-format=absolute", "--git-common-dir",
                       check=True).stdout.strip())
     hook = common / "hooks" / "post-commit"
     fingerprint_wall_start = time.monotonic()
     fingerprint_cpu_start = cpu_time()
-    fingerprint = recovery_fingerprint(repo, hubs, cutoff)
+    stat_key = recovery_stat_key(repo, hubs, cutoff)
+    try:
+        full_at = datetime.fromisoformat(cached["full-fingerprint-at"])
+    except (KeyError, TypeError, ValueError):
+        full_at = None
+    force_fingerprint = (force_full or full_at is None
+                         or (now - full_at).total_seconds() >= FULL_FINGERPRINT_SECONDS)
+    stat_hit = (not force_fingerprint and cached and cached.get("ok")
+                and cached.get("stat-key") == stat_key)
+    fingerprint = (cached["fingerprint"] if stat_hit
+                   else recovery_fingerprint(repo, hubs, cutoff))
+    if not stat_hit:
+        full_at = now
     fingerprint_timing = {
         "wall-seconds": round(time.monotonic() - fingerprint_wall_start, 6),
         "cpu-seconds": round(cpu_time() - fingerprint_cpu_start, 6),
+        "mode": "stat-key-hit" if stat_hit else "full",
     }
     if (not force_full and cached and cached.get("ok")
             and cached.get("fingerprint") == fingerprint):
@@ -207,6 +284,8 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False):
         row.update(path=str(repo))
         row["recovery-mode"] = "unchanged-skip"
         row["recovery-fingerprint"] = fingerprint
+        row["recovery-stat-key"] = stat_key
+        row["full-fingerprint-at"] = full_at.isoformat()
         row["post-commit-hook-installed"] = hook.exists() and os.access(hook, os.X_OK)
         row["timings"] = {"fingerprint": fingerprint_timing,
                           "push": {"wall-seconds": 0.0, "cpu-seconds": 0.0}}
@@ -280,6 +359,8 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False):
             "legacy-wip-migrated": migrated_legacy,
             "recovery-mode": "full",
             "recovery-fingerprint": fingerprint,
+            "recovery-stat-key": stat_key,
+            "full-fingerprint-at": full_at.isoformat(),
             "timings": {"fingerprint": fingerprint_timing, "push": push_timing},
             "post-commit-hook-installed": hook.exists() and os.access(hook, os.X_OK)}
 
@@ -296,6 +377,8 @@ def write_cache(path: Path, report, last_full_at):
     for row in report["repos"]:
         state["repos"][row["path"]] = {
             "fingerprint": row["recovery-fingerprint"],
+            "stat-key": row["recovery-stat-key"],
+            "full-fingerprint-at": row["full-fingerprint-at"],
             "ok": row["ok"],
             "row": row,
         }
@@ -327,13 +410,14 @@ def main():
     force_full = (args.full or last_full is None
                   or (now - last_full).total_seconds() >= FULL_RECONCILE_SECONDS)
     rows = [backup_repo(repo, hubs, args.max_untracked_bytes,
-                        cache.get("repos", {}).get(str(repo)), force_full)
+                        cache.get("repos", {}).get(str(repo)), force_full, now)
             for repo in discover(args.code)]
     report = {"ok": all(r["ok"] for r in rows),
               "at": now.isoformat(),
               "scope": "all-immediate-code-git-repositories-plus-linked-worktrees",
               "reconciliation": "full" if force_full else "incremental",
               "full-reconcile-seconds": FULL_RECONCILE_SECONDS,
+              "full-fingerprint-seconds": FULL_FINGERPRINT_SECONDS,
               "repos": rows}
     write_cache(args.state, report,
                 now.isoformat() if force_full else cache.get("last-full-at"))

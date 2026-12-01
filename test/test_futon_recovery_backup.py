@@ -1,11 +1,18 @@
 import json
+import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
+from datetime import datetime, timedelta, timezone
 
 
 SCRIPT = Path(__file__).parents[1] / "scripts" / "futon-recovery-backup.py"
+SPEC = importlib.util.spec_from_file_location("futon_recovery_backup", SCRIPT)
+RECOVERY = importlib.util.module_from_spec(SPEC)
+SPEC.loader.exec_module(RECOVERY)
 
 
 def sh(*args, cwd=None):
@@ -97,13 +104,75 @@ class RecoveryBackupTest(unittest.TestCase):
             self.assertEqual("unchanged-skip", second["repos"][0]["recovery-mode"])
             self.assertEqual(0, second["repos"][0]["timings"]["push"]["wall-seconds"])
             self.assertEqual(0, second["repos"][0]["timings"]["push"]["cpu-seconds"])
+            cached = json.loads(state.read_text())["repos"][str(repo)]
+            with mock.patch.object(
+                    RECOVERY, "recovery_fingerprint",
+                    side_effect=AssertionError("full fingerprint called on stat-key hit")) as full:
+                row = RECOVERY.backup_repo(repo, [str(h) for h in hubs],
+                                           RECOVERY.MAX_UNTRACKED_BYTES, cached)
+            full.assert_not_called()
+            self.assertEqual("unchanged-skip", row["recovery-mode"])
+            self.assertEqual("stat-key-hit", row["timings"]["fingerprint"]["mode"])
 
             (repo / "wip").write_text("two\n")
             changed = invoke()
             self.assertEqual("full", changed["repos"][0]["recovery-mode"])
+
+            (repo / "tracked").write_text("committed\n")
+            sh("git", "add", "tracked", cwd=repo)
+            sh("git", "commit", "-m", "new commit", cwd=repo)
+            self.assertEqual("full", invoke()["repos"][0]["recovery-mode"])
+
+            (repo / "tracked").write_text("tracked edit\n")
+            self.assertEqual("full", invoke()["repos"][0]["recovery-mode"])
+
+            fresh = repo / "fresh-untracked"
+            fresh.write_text("new\n")
+            self.assertEqual("full", invoke()["repos"][0]["recovery-mode"])
+            fresh.unlink()
+            self.assertEqual("full", invoke()["repos"][0]["recovery-mode"])
+
+            (repo / "tracked").write_text("staged only\n")
+            sh("git", "add", "tracked", cwd=repo)
+            self.assertEqual("full", invoke()["repos"][0]["recovery-mode"])
             forced = invoke("--full")
             self.assertEqual("full", forced["reconciliation"])
             self.assertEqual("full", forced["repos"][0]["recovery-mode"])
+
+    def test_same_size_and_mtime_is_caught_by_periodic_full_fingerprint(self):
+        with tempfile.TemporaryDirectory(prefix="recovery-stat-age-") as td:
+            root = Path(td)
+            code, repo = root / "code", root / "code" / "project"
+            code.mkdir()
+            self._repo(repo)
+            hidden = repo / "untracked"
+            hidden.write_text("first\n")
+            hubs = [str(root / "hub1"), str(root / "hub2")]
+            start = datetime(2026, 1, 1, tzinfo=timezone.utc)
+            first = RECOVERY.backup_repo(
+                repo, hubs, RECOVERY.MAX_UNTRACKED_BYTES, force_full=True, now=start)
+            cached = {"fingerprint": first["recovery-fingerprint"],
+                      "stat-key": first["recovery-stat-key"],
+                      "full-fingerprint-at": first["full-fingerprint-at"],
+                      "ok": first["ok"], "row": first}
+            original = hidden.stat()
+            hidden.write_text("other\n")
+            os.utime(hidden, ns=(original.st_atime_ns, original.st_mtime_ns))
+
+            with mock.patch.object(
+                    RECOVERY, "recovery_fingerprint",
+                    side_effect=AssertionError("fingerprint ran before age bound")) as full:
+                early = RECOVERY.backup_repo(
+                    repo, hubs, RECOVERY.MAX_UNTRACKED_BYTES, cached,
+                    now=start + timedelta(hours=1))
+            full.assert_not_called()
+            self.assertEqual("unchanged-skip", early["recovery-mode"])
+
+            late = RECOVERY.backup_repo(
+                repo, hubs, RECOVERY.MAX_UNTRACKED_BYTES, cached,
+                now=start + timedelta(hours=7))
+            self.assertEqual("full", late["recovery-mode"])
+            self.assertEqual("full", late["timings"]["fingerprint"]["mode"])
 
     def test_failed_hub_receipt_is_never_reused_for_skip(self):
         with tempfile.TemporaryDirectory(prefix="recovery-failed-") as td:
