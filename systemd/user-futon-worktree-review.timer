@@ -1,0 +1,11 @@
+[Unit]
+Description=Schedule daily Inbox Zero linked-worktree retirement review
+
+[Timer]
+OnCalendar=*-*-* 04:15:00
+AccuracySec=15m
+Persistent=true
+Unit=futon-worktree-review.service
+
+[Install]
+WantedBy=timers.target

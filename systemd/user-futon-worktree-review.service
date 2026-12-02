@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily Inbox Zero linked-worktree retirement review
+ConditionPathExists=%h/code/futon0/scripts/futon-sync.clj
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/code/futon0
+ExecStart=/bin/bash -c 'set -euo pipefail; d="%h/storage/inbox-zero/worktree-review"; mkdir -p "$d"; f="$d/$(date -u +%%F).json"; /usr/local/bin/bb scripts/futon-sync.clj inventory --json > "$f.tmp"; mv "$f.tmp" "$f"; cp "$f" "$d/latest.json"'

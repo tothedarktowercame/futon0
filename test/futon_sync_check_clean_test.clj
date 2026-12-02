@@ -9,7 +9,7 @@
 ;; runtime load-file -- and a linter that is permanently red on a file stops
 ;; being read. The order matters: load-file's defs replace these unbound vars,
 ;; so declaring after it would leave them unbound.
-(declare repo-status fetch? clean-verdict cmd-check-clean inventory-report
+(declare repo-status fetch? clean-verdict cmd-check-clean inventory-report extra-worktrees
          repair-fixture-audit scratch-report cmd-scratch trash-path! cmd-hygiene
          maintain-repo!)
 
@@ -183,7 +183,7 @@
               (is (= 4 (:clause failure)))
               (is (= "no-default-branch" (:reason failure))))))
 
-        (testing "j: merged worktree fails clause 5 as dead"
+        (testing "j: merged worktree is daily-review debt, not an hourly failure"
           (let [repo (init-repo! root "dead-worktree" true)
                 wt (fs/path root "dead-worktree-agent")]
             (git! repo "worktree" "add" "-b" "already-done" (str wt) "main")
@@ -195,10 +195,14 @@
                   json-reasons (mapv :reason
                                      (get-in (json/parse-string json-out true)
                                              [:repos 0 :failures]))]
-              (is (some #(and (= 5 (:clause %))
-                              (= "dead-worktree" (:reason %))) failures))
-              (is (re-find #"clause 5: dead worktree" human))
-              (is (some #{"dead-worktree"} json-reasons)))))
+              (is (empty? failures))
+              (is (not (re-find #"clause 5" human)))
+              (is (not (some #{"dead-worktree"} json-reasons)))
+              (spit (str (fs/path repo "stale-main.txt")) "old")
+              (.setLastModified (java.io.File. (str (fs/path repo "stale-main.txt"))) 0)
+              (is (= "stale-working-tree"
+                     (-> (status repo "dead-worktree")
+                         (clean-verdict now) :failures first :reason))))))
 
         (testing "k: worktree with unmerged commit is INFO, not failure"
           (let [repo (init-repo! root "live-worktree" true)
@@ -207,18 +211,13 @@
             (commit! wt "unmerged")
             (let [verdict (clean-verdict (status repo "live-worktree") now)]
               (is (:clean verdict))
-              (is (some #(= "unmerged-worktree" (:reason %)) (:info verdict))))))
+              (is (empty? (:info verdict))))))
 
-        (testing "l: detached ancestor worktree fails clause 5 as dead"
+        (testing "l: detached ancestor worktree is outside the hourly gate"
           (let [repo (init-repo! root "detached-dead" true)
                 wt (fs/path root "detached-dead-agent")]
             (git! repo "worktree" "add" "--detach" (str wt) "main")
-            (let [failure (some #(when (= "dead-worktree" (:reason %)) %)
-                                (:failures (clean-verdict
-                                             (status repo "detached-dead") now)))
-                  worktree (first (:worktrees failure))]
-              (is (= 5 (:clause failure)))
-              (is (= "detached" (:branch worktree))))))
+            (is (:clean (clean-verdict (status repo "detached-dead") now)))))
 
         (testing "m: detached worktree with unmerged commit is INFO"
           (let [repo (init-repo! root "detached-live" true)
@@ -229,7 +228,7 @@
                   info (some #(when (= "unmerged-worktree" (:reason %)) %)
                              (:info verdict))]
               (is (:clean verdict))
-              (is (= "detached" (get-in info [:worktree :branch]))))))
+              (is (nil? info)))))
 
         (testing "n: durable off-sibling worktree with unmerged work is INFO, not failure"
           ;; Revised 2026-09-01 during review. The original assertion demanded a
@@ -246,8 +245,7 @@
             (commit! wt "unmerged off-tree work")
             (let [verdict (clean-verdict (status repo "off-tree") now)]
               (is (:clean verdict))
-              (is (some #(= "worktree-off-sibling-tree" (:reason %))
-                        (:info verdict))))))
+              (is (empty? (:info verdict))))))
 
         (testing "n2: relocated dead worktree is inventoried without blocking canonical clean"
           (let [repo (init-repo! root "off-tree-dead" true)
@@ -260,8 +258,7 @@
                   info (some #(when (= "worktree-off-sibling-tree" (:reason %)) %)
                              (:info verdict))]
               (is (:clean verdict))
-              (is (= 1 (get-in info [:worktree :dirty-count])))
-              (is (true? (get-in info [:worktree :dead]))))))
+              (is (nil? info)))))
 
         (testing "o: no extra worktrees leaves the verdict unchanged"
           (let [repo (init-repo! root "no-extra-worktrees" true)
@@ -291,13 +288,11 @@
           (fs/create-dirs orphan)
           (init-repo! root "unlisted" false)
           (testing "real cherry-picked work is visible as retirement debt"
-            (let [s (status repo "main-repo")
-                  w (first (:worktrees s))]
+            (let [w (first (extra-worktrees (str repo) "main"
+                                             (System/currentTimeMillis)))]
               (is (false? (:dead w)))
               (is (= "patch-equivalent" (:integration w)))
-              (is (= 1 (:equivalent-commits w)))
-              (is (some #(= "patch-equivalent-worktree" (:reason %))
-                        (:failures (clean-verdict s))))))
+              (is (= 1 (:equivalent-commits w)))))
           (testing "census finds non-Git copies, unlisted repos and missing manifest entries"
             (let [report (inventory-report repos [(str root)])
                   kinds (into {} (map (juxt :path :kind) (:directories report)))]
@@ -313,11 +308,15 @@
                    (get-in (inventory-report repos [(str root)]) [:worktrees 0 :next-action]))))
           (testing "new unmatched work is not a redundant checkout"
             (commit! wt "new work")
-            (is (= "unmerged" (:integration (first (:worktrees (status repo "main-repo")))))))
+            (is (= "unmerged" (:integration (first (extra-worktrees
+                                                       (str repo) "main"
+                                                       (System/currentTimeMillis)))))))
           (testing "unique merge commits prevent patch-equivalence classification"
             (git! wt "reset" "--hard" "HEAD~1")
             (git! wt "merge" "--no-ff" "main" "-m" "unique merge")
-            (is (= "unmerged" (:integration (first (:worktrees (status repo "main-repo")))))))
+            (is (= "unmerged" (:integration (first (extra-worktrees
+                                                       (str repo) "main"
+                                                       (System/currentTimeMillis)))))))
           (testing "a vanished linked checkout is a typed census finding"
             (let [gone (fs/path root "vanished-agent-copy")]
               (git! repo "worktree" "add" "-b" "vanished-agent-copy" (str gone) "main")
@@ -349,12 +348,11 @@
                 absent-failure (first (get-in by-name ["absent" :failures]))
                 human (with-out-str (cmd-check-clean repos {}))]
             (is (false? (:clean parsed)))
-            (is (= "worktree-unavailable" (:reason owner-failure)))
-            (is (= (str gone) (get-in owner-failure [:worktrees 0 :path])))
-            (is (true? (get-in owner-failure [:worktrees 0 :checkout-missing])))
+            (is (nil? owner-failure))
+            (is (true? (get-in by-name ["owner" :clean])))
             (is (= "repository-unavailable" (:reason absent-failure)))
             (is (false? (get-in by-name ["absent" :available])))
-            (is (re-find #"owner review before prune" human))
+            (is (not (re-find #"owner review before prune" human)))
             (is (re-find #"unavailable: .*absent-repository" human)))))
       (finally (fs/delete-tree root)))))
 
@@ -389,14 +387,10 @@
                           failures)
         ephemeral (some #(when (= "worktree-on-ephemeral-path" (:reason %)) %)
                         failures)]
-    (is (false? (:clean verdict)))
-    (is (= ["worktree-unavailable" "worktree-on-ephemeral-path"]
-           (mapv :reason failures)))
-    (is (= [vanished-tmp vanished-durable]
-           (mapv :path (:worktrees unavailable))))
-    (is (true? (get-in unavailable [:worktrees 0 :ephemeral-path])))
-    (is (false? (get-in unavailable [:worktrees 1 :ephemeral-path])))
-    (is (= [live-tmp] (mapv :path (:worktrees ephemeral))))))
+    (is (:clean verdict))
+    (is (empty? failures))
+    (is (nil? unavailable))
+    (is (nil? ephemeral))))
 
 (deftest maintain-clean-configures-existing-upstream-and-pushes
   (let [root (fs/create-temp-dir {:prefix "inbox-maintain-"})]

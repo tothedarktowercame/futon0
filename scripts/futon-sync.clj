@@ -8,7 +8,8 @@
 ;;   futon-sync scratch   — audit known scratch residues; optionally trash safe ones
 ;;     --root PATH       — repeat to select roots (default: home and code)
 ;;     --all / --json    — include every path (human output otherwise capped)
-;;   futon-sync check-clean — gate the five-clause inbox-zero definition
+;;   futon-sync check-clean — gate the four-clause hourly inbox-zero definition
+;; Clause 5 (linked-worktree retirement) belongs to the daily `inventory` review.
 ;;   futon-sync review   — show dirty/untracked file details for cleanup triage
 ;;   futon-sync pull     — bulk pull --rebase --autostash
 ;;   futon-sync push     — push all repos ahead of origin (with confirmation)
@@ -357,8 +358,7 @@
         dirty-files (mapv :path dirty)
         untracked (mapv #(subs % 3) (filterv #(str/starts-with? % "??") entries))
         noisy-files (filterv noisy? untracked)
-        bulk-dirs (bulk-untracked-dirs untracked)
-        worktrees (extra-worktrees path default (System/currentTimeMillis))]
+        bulk-dirs (bulk-untracked-dirs untracked)]
     (assoc repo
            :branch (or branch "?")
            :default-branch default
@@ -379,7 +379,6 @@
            :noisy-files noisy-files
            :noisy-suggestions (into #{} (keep noisy?) noisy-files)
            :bulk-dirs bulk-dirs
-           :worktrees worktrees
            :clean? (and (zero? (count dirty))
                         (zero? (count untracked))
                         (zero? ahead) (zero? behind)))))
@@ -430,7 +429,8 @@
   (if age-unknown "age unknown" (format "%.1fh old" age-hours)))
 
 (defn clean-verdict
-  "Five-clause inbox-zero verdict for one result from repo-status."
+  "Four-clause hourly inbox-zero verdict for one result from repo-status.
+  Linked-worktree retirement is reported only by the daily inventory review."
   ([status] (clean-verdict status (System/currentTimeMillis)))
   ([status now-ms]
    (let [paths (concat (:dirty-files status) (:untracked status))
@@ -439,64 +439,7 @@
                                  (> (:age-ms %) clean-window-ms))
                             aged)
          oldest (oldest-unpushed status now-ms)
-         ;; Only an EPHEMERAL path is a failure. /tmp does not survive a reboot,
-         ;; so a checkout there is work that exists in one place and is scheduled
-         ;; for deletion -- the same cost clause 3 is about. A worktree merely
-         ;; off the sibling tree but under a durable path is an organisational
-         ;; choice: apm-lean keeps ~157 frame checkouts under apm-frames/ and
-         ;; failing all of them would condemn ordinary practice, which is the
-         ;; mistake clause 4 already made once.
-         tmp-root (str (fs/path (System/getProperty "java.io.tmpdir")))
-         ;; Preserve pathname provenance even when a vanished /tmp checkout is
-         ;; classified only as unavailable.  That lets the owner distinguish
-         ;; volatile, probably unrecoverable registrations from durable paths
-         ;; that may merely have moved, without double-counting a failure.
-         worktrees (mapv #(assoc % :ephemeral-path
-                                (str/starts-with? (str (:path %))
-                                                  (str tmp-root "/")))
-                         (:worktrees status))
-         ;; ...unless the main checkout is ITSELF under the temp dir, which is
-         ;; what a test fixture looks like. Without this guard the rule fires on
-         ;; every scaffolded repo and the check can only be exercised against the
-         ;; real stack.
-         ephemeral-applies? (not (str/starts-with? (str (:abs-path status))
-                                                   (str tmp-root "/")))
-         ;; An absent checkout is already represented by the stronger typed
-         ;; unavailable finding below.  Its old pathname may still be under
-         ;; /tmp, but there is no ephemeral checkout left to classify; counting
-         ;; both obscures the one owner action (review, then prune registration).
-         ephemeral? (fn [w] (and ephemeral-applies?
-                                 (not (:checkout-missing w))
-                                 (not (:sibling w))
-                                 (:ephemeral-path w)))
-         ephemeral-worktrees (filterv ephemeral? worktrees)
-         off-tree-info (filterv #(and (not (:checkout-missing %))
-                                      (not (:sibling %))
-                                      (not (ephemeral? %)))
-                                worktrees)
-         ;; Relocation is the settlement action for preserved worktrees. Once a
-         ;; checkout is in durable worktree storage it must remain inventoried,
-         ;; but its age or patch relationship must not keep the canonical repo
-         ;; red. Sibling checkouts still block retirement, and /tmp still fails
-         ;; separately because it is not durable storage.
-         unavailable-worktrees (filterv :checkout-missing worktrees)
-         available-worktrees (remove :checkout-missing worktrees)
-         dead-worktrees (filterv #(and (:sibling %) (:dead %)) available-worktrees)
-         equivalent-worktrees (filterv #(and (:sibling %)
-                                             (= "patch-equivalent" (:integration %)))
-                                       available-worktrees)
-         unknown-worktrees (filterv #(and (:sibling %)
-                                          (= "unknown" (:integration %)))
-                                    available-worktrees)
-         live-worktrees (filterv #(and (:default-branch status)
-                                      (not (:dead %)) (:sibling %)
-                                      (not (#{"patch-equivalent" "unknown"} (:integration %))))
-                                 available-worktrees)
          failures (cond-> []
-                    (seq unavailable-worktrees)
-                    (conj {:clause 5 :reason "worktree-unavailable"
-                           :worktrees unavailable-worktrees})
-
                     (seq old-files)
                     (conj {:clause 1 :reason "stale-working-tree"
                            :files old-files})
@@ -515,23 +458,7 @@
                     (conj {:clause 4
                            :reason (if (:no-default status)
                                      "no-default-branch"
-                                     "no-upstream")})
-
-                    (seq dead-worktrees)
-                    (conj {:clause 5 :reason "dead-worktree"
-                           :worktrees dead-worktrees})
-
-                    (seq equivalent-worktrees)
-                    (conj {:clause 5 :reason "patch-equivalent-worktree"
-                           :worktrees equivalent-worktrees})
-
-                    (seq unknown-worktrees)
-                    (conj {:clause 5 :reason "worktree-comparison-failed"
-                           :worktrees unknown-worktrees})
-
-                    (seq ephemeral-worktrees)
-                    (conj {:clause 5 :reason "worktree-on-ephemeral-path"
-                           :worktrees ephemeral-worktrees}))]
+                                     "no-upstream")}))]
      {:repo (:label status)
       :path (:abs-path status)
       :clean (empty? failures)
@@ -544,34 +471,14 @@
               (conj {:reason "head-not-default"
                      :message (str "HEAD is not the default branch ("
                                    (:default-branch status) ")")})
-              true
-              (into (map (fn [worktree]
-                           {:reason "unmerged-worktree"
-                            :message (str "unmerged worktree " (:path worktree)
-                                          " (" (:branch worktree) ", newest "
-                                          (age-str (:newest worktree)) ", "
-                                          (or (:dirty-count worktree) "unknown")
-                                          " dirty files)")
-                            :worktree worktree})
-                         live-worktrees))
-              true
-              (into (map (fn [worktree]
-                           {:reason "worktree-off-sibling-tree"
-                            :message (str "worktree off the sibling tree "
-                                          (:path worktree)
-                                          " (" (or (:branch worktree) "detached") ")")
-                            :worktree worktree})
-                         off-tree-info)))
+              )
       :comparison (if (and fetch? (nil? (:fetch-error status)))
                     "fetched-remote-ref"
                     "last-known-remote-ref")
       :fetch-error (:fetch-error status)
       :failures failures})))
 
-(defn- worktree-id [{:keys [path branch head-short]}]
-  (str path " (" branch ", " (or head-short "HEAD unknown") ")"))
-
-(defn- failure-str [{:keys [clause reason files behind error oldest worktrees]}]
+(defn- failure-str [{:keys [clause reason files behind error oldest]}]
   (case clause
     1 (str "clause 1: "
            (str/join ", " (map #(str (:path %) " (" (age-str %) ")") files)))
@@ -584,24 +491,7 @@
            (when-let [sha (:sha oldest)] (str " (" (subs sha 0 12) ")")))
     4 (if (= reason "no-default-branch")
         "clause 4: no default branch"
-        "clause 4: no upstream configured for default branch")
-    5 (let [n (count worktrees)
-            ;; Cap the inline list. This check runs hourly into journald and
-            ;; apm-lean alone has 88 dead worktrees -- printing them all put a
-            ;; four-thousand-character line in the log, which is a report nobody
-            ;; can read. The full set stays in --json.
-            shown (take 6 worktrees)]
-        (str "clause 5: "
-             (case reason
-               "dead-worktree" "dead worktree"
-               "patch-equivalent-worktree" "patch-equivalent worktree (review retirement)"
-               "worktree-comparison-failed" "worktree comparison failed"
-               "worktree-unavailable" "registered worktree checkout unavailable (owner review before prune)"
-               "worktree on an ephemeral path")
-             " (" n "): "
-             (str/join ", " (map worktree-id shown))
-             (when (> n (count shown))
-               (str ", +" (- n (count shown)) " more (--json for the full list)"))))))
+        "clause 4: no upstream configured for default branch")))
 
 (defn- unavailable-repo-verdict [repo]
   {:repo (:label repo)

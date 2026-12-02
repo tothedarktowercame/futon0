@@ -35,8 +35,10 @@ manifest repositories and unreadable roots are reported and give a nonzero exit.
 An inability to enumerate worktrees fails the command rather than reporting zero.
 
 Worktrees carry their comparison HEAD, integration evidence, dirt count, lock
-and prunable markers, and a next review action. `check-clean` now also fails
-clause 5 for **patch-equivalent worktrees** and **failed worktree comparisons**.
+and prunable markers, and a next review action. Linked-worktree retirement was
+moved out of the hourly four-clause `check-clean` gate on 2026-12-02; the daily
+`inventory --json` review reports unavailable, dead, patch-equivalent,
+comparison-failed, and ephemeral-path worktrees instead.
 Patch equivalence uses real `git cherry` results; unique merge commits prevent
 that classification. This detects cherry-picked branches that ancestry alone
 leaves classified as unfinished indefinitely.
@@ -960,7 +962,7 @@ recorded as the shape of the fix, and as this document's own next item.
 
 Audited on 2026-09-12 while both Claude and Codex usage were exhausted. The
 mechanism was in better shape than feared (wired hourly since 2026-09-01,
-fetches before comparing, five clauses implemented), but it had become its own
+fetches before comparing, the then-five clauses implemented), but it had become its own
 warning realized in inverted form: **248 consecutive hourly failures into
 journald with `OnFailure=` empty** — a permanently red lamp nobody watched.
 Repairs made same day:
