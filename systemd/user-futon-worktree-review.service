@@ -5,4 +5,4 @@ ConditionPathExists=%h/code/futon0/scripts/futon-sync.clj
 [Service]
 Type=oneshot
 WorkingDirectory=%h/code/futon0
-ExecStart=/bin/bash -c 'set -euo pipefail; d="%h/storage/inbox-zero/worktree-review"; mkdir -p "$d"; f="$d/$(date -u +%%F).json"; /usr/local/bin/bb scripts/futon-sync.clj inventory --json > "$f.tmp"; mv "$f.tmp" "$f"; cp "$f" "$d/latest.json"'
+ExecStart=/bin/bash -c 'set -uo pipefail; d="%h/storage/inbox-zero/worktree-review"; mkdir -p "$d"; f="$d/$(date -u +%%F).json"; /usr/local/bin/bb scripts/futon-sync.clj inventory --json > "$f.tmp" || true; /usr/bin/python3 -m json.tool "$f.tmp" >/dev/null; mv "$f.tmp" "$f"; cp "$f" "$d/latest.json"'
