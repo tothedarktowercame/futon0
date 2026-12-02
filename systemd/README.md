@@ -94,19 +94,9 @@ the timer's next firing with `systemctl --user status`.  `check-clean` exiting
 nonzero is a successful execution of a failing gate, not a failed installation;
 the service's `OnFailure` path runs the delta consumer in either case.
 
-Linked-worktree retirement is a separate daily review, not part of that hourly
-gate. Install its units by copy, matching the gate units above:
-
-```bash
-cp systemd/user-futon-worktree-review.service ~/.config/systemd/user/futon-worktree-review.service
-cp systemd/user-futon-worktree-review.timer ~/.config/systemd/user/futon-worktree-review.timer
-systemctl --user daemon-reload
-systemctl --user enable --now futon-worktree-review.timer
-systemctl --user start futon-worktree-review.service
-```
-
-The service writes dated JSON plus `latest.json` under
-`~/storage/inbox-zero/worktree-review/`; it only inventories and never prunes.
+Inbox Zero covers the checkouts under `~/code`, not linked worktrees (Joe,
+2026-12-02). `futon-sync inventory` lists worktrees on demand; nothing runs it
+on a schedule.
 
 ## Vitality scanner timer
 

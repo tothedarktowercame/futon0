@@ -36,9 +36,10 @@ An inability to enumerate worktrees fails the command rather than reporting zero
 
 Worktrees carry their comparison HEAD, integration evidence, dirt count, lock
 and prunable markers, and a next review action. Linked-worktree retirement was
-moved out of the hourly four-clause `check-clean` gate on 2026-12-02; the daily
-`inventory --json` review reports unavailable, dead, patch-equivalent,
-comparison-failed, and ephemeral-path worktrees instead.
+moved out of the hourly four-clause `check-clean` gate on 2026-12-02: Inbox Zero
+covers the checkouts under `~/code`, not linked worktrees (Joe). `inventory
+--json` still reports unavailable, dead, patch-equivalent, comparison-failed and
+ephemeral-path worktrees when someone runs it; nothing runs it on a schedule.
 Patch equivalence uses real `git cherry` results; unique merge commits prevent
 that classification. This detects cherry-picked branches that ancestry alone
 leaves classified as unfinished indefinitely.
