@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
-"""Copy all Zone Git branches and per-worktree WIP to two recovery hubs.
+"""Copy all Zone Git branches and main-checkout WIP to two recovery hubs.
 
 Recovery refs are deliberately separate from publication refs.  Repositories
 are discovered from every immediate Git checkout under ~/code (except storage
-and lean4), then de-duplicated by Git common directory.  Linked worktrees from
-any location are included by `git worktree list`.
+and lean4), then de-duplicated by Git common directory.  Every branch is copied
+from the common Git repository, but uncommitted state is read only from the
+main checkout discovered under ~/code; linked worktrees are never walked.
 """
 
 from __future__ import annotations
@@ -86,18 +87,10 @@ def discover(code: Path):
     return list(groups.values())
 
 
-def worktree_records(repo: Path):
-    out = git(repo, "worktree", "list", "--porcelain", check=True).stdout
-    records = []
-    for block in out.strip().split("\n\n"):
-        fields = dict(line.split(" ", 1) for line in block.splitlines() if " " in line)
-        if "worktree" in fields:
-            records.append({"path": Path(fields["worktree"]), "head": fields.get("HEAD", "")})
-    return records
-
-
-def worktrees(repo: Path):
-    return [record["path"] for record in worktree_records(repo)]
+def main_worktree(repo: Path):
+    """The checkout placed under ~/code, without enumerating linked worktrees."""
+    top = git(repo, "rev-parse", "--show-toplevel", check=True).stdout.strip()
+    return Path(top)
 
 
 def worktree_index(path: Path):
@@ -133,31 +126,27 @@ def recovery_fingerprint(repo: Path, hubs, cutoff: int):
                "refs/heads", "refs/tags", check=True).stdout
     digest.update(refs.encode())
     env = dict(os.environ, GIT_OPTIONAL_LOCKS="0")
-    for record in worktree_records(repo):
-        wt = record["path"]
-        digest.update(str(wt.resolve()).encode())
-        digest.update(b"\0")
-        if not wt.exists():
-            digest.update(b"unavailable\0")
-            continue
-        status = git(wt, "status", "--porcelain=v1", "-z", "-uall",
-                     env=env, check=True).stdout
-        digest.update(status.encode())
-        # This includes staged and unstaged tracked content.  Hashing the patch
-        # reads WIP but does not populate the object store or a temporary index.
-        patch = git(wt, "diff", "HEAD", "--binary", "--no-ext-diff",
+    wt = main_worktree(repo)
+    digest.update(str(wt.resolve()).encode())
+    digest.update(b"\0")
+    status = git(wt, "status", "--porcelain=v1", "-z", "-uall",
+                 env=env, check=True).stdout
+    digest.update(status.encode())
+    # This includes staged and unstaged tracked content.  Hashing the patch
+    # reads WIP but does not populate the object store or a temporary index.
+    patch = git(wt, "diff", "HEAD", "--binary", "--no-ext-diff",
+                env=env, check=True).stdout
+    digest.update(patch.encode())
+    untracked = git(wt, "ls-files", "-z", "-o", "--exclude-standard",
                     env=env, check=True).stdout
-        digest.update(patch.encode())
-        untracked = git(wt, "ls-files", "-z", "-o", "--exclude-standard",
-                        env=env, check=True).stdout
-        for name in filter(None, untracked.split("\0")):
-            candidate = wt / name
-            if candidate.is_file() and candidate.stat().st_size <= cutoff:
-                digest.update(name.encode())
-                digest.update(b"\0")
-                with candidate.open("rb") as stream:
-                    for chunk in iter(lambda: stream.read(1024 * 1024), b""):
-                        digest.update(chunk)
+    for name in filter(None, untracked.split("\0")):
+        candidate = wt / name
+        if candidate.is_file() and candidate.stat().st_size <= cutoff:
+            digest.update(name.encode())
+            digest.update(b"\0")
+            with candidate.open("rb") as stream:
+                for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+                    digest.update(chunk)
     return digest.hexdigest()
 
 
@@ -168,30 +157,26 @@ def recovery_stat_key(repo: Path, hubs, cutoff: int):
     refs = git(repo, "for-each-ref", "--format=%(refname)%00%(objectname)",
                "refs/heads", "refs/tags", check=True).stdout
     digest.update(refs.encode())
-    for record in worktree_records(repo):
-        wt = record["path"]
-        digest.update(str(wt.resolve()).encode())
+    wt = main_worktree(repo)
+    digest.update(str(wt.resolve()).encode())
+    digest.update(b"\0")
+    digest.update(git(wt, "rev-parse", "HEAD", check=True).stdout.strip().encode())
+    index = worktree_index(wt)
+    try:
+        stat = index.stat()
+        digest.update(f"index\0{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
+    except FileNotFoundError:
+        digest.update(b"index-missing\0")
+    names = git(wt, "ls-files", "-z", "-m", "-o", "--exclude-standard",
+                check=True).stdout
+    for name in filter(None, names.split("\0")):
+        digest.update(name.encode())
         digest.update(b"\0")
-        if not wt.exists():
-            digest.update(b"unavailable\0")
-            continue
-        digest.update(record["head"].encode())
-        index = worktree_index(wt)
         try:
-            stat = index.stat()
-            digest.update(f"index\0{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
+            stat = (wt / name).lstat()
+            digest.update(f"{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
         except FileNotFoundError:
-            digest.update(b"index-missing\0")
-        names = git(wt, "ls-files", "-z", "-m", "-o", "--exclude-standard",
-                    check=True).stdout
-        for name in filter(None, names.split("\0")):
-            digest.update(name.encode())
-            digest.update(b"\0")
-            try:
-                stat = (wt / name).lstat()
-                digest.update(f"{stat.st_size}\0{stat.st_mtime_ns}\0".encode())
-            except FileNotFoundError:
-                digest.update(b"missing\0")
+            digest.update(b"missing\0")
     return digest.hexdigest()
 
 
@@ -296,7 +281,7 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False, now=Non
     if migrated_legacy:
         git(repo, "update-ref", "refs/backup/wip-legacy", legacy.stdout.strip(), check=True)
         git(repo, "update-ref", "-d", "refs/backup/wip", check=True)
-    for wt in worktrees(repo):
+    for wt in (main_worktree(repo),):
         row = {"path": str(wt), "key": ref_key(wt)}
         ref = f"refs/backup/wip/{row['key']}"
         if not wt.exists():
@@ -320,10 +305,10 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False, now=Non
             readable_tags.append(tag)
         else:
             excluded_tags.append({"ref": tag, "reason": "target-object-unavailable"})
-    specs = ["+refs/heads/*:refs/backup/branches/*",
-             "+refs/backup/wip/*:refs/backup/wip/*",
-             *[f"+{tag}:refs/backup/tags/{tag.removeprefix('refs/tags/')}"
-               for tag in readable_tags]]
+    reconcile_specs = ["+refs/heads/*:refs/backup/branches/*",
+                       *[f"+{tag}:refs/backup/tags/{tag.removeprefix('refs/tags/')}"
+                         for tag in readable_tags]]
+    wip_specs = ["+refs/backup/wip/*:refs/backup/wip/*"]
     push_wall_start = time.monotonic()
     push_cpu_start = cpu_time()
     for hub in hubs:
@@ -341,9 +326,13 @@ def backup_repo(repo: Path, hubs, cutoff, cached=None, force_full=False, now=Non
             git(repo, "push", "--no-verify", remote, *migration_specs)
             # Recovery copies bypass publication hooks by design: their refs
             # are private to the hubs and do not publish forbidden history.
-            p = git(repo, "push", "--no-verify", "--prune", remote, *specs)
-            outcomes.append({"hub": hub, "ok": p.returncode == 0,
-                             "error": p.stderr.strip() if p.returncode else None})
+            reconciled = git(repo, "push", "--no-verify", "--prune", remote,
+                             *reconcile_specs)
+            wip = git(repo, "push", "--no-verify", remote, *wip_specs)
+            ok = reconciled.returncode == 0 and wip.returncode == 0
+            errors = [p.stderr.strip() for p in (reconciled, wip) if p.returncode]
+            outcomes.append({"hub": hub, "ok": ok,
+                             "error": "; ".join(errors) if errors else None})
         except Exception as exc:
             outcomes.append({"hub": hub, "ok": False, "error": str(exc)})
     push_timing = {
@@ -414,7 +403,7 @@ def main():
             for repo in discover(args.code)]
     report = {"ok": all(r["ok"] for r in rows),
               "at": now.isoformat(),
-              "scope": "all-immediate-code-git-repositories-plus-linked-worktrees",
+              "scope": "all-immediate-code-git-repositories-main-checkout-wip",
               "reconciliation": "full" if force_full else "incremental",
               "full-reconcile-seconds": FULL_RECONCILE_SECONDS,
               "full-fingerprint-seconds": FULL_FINGERPRINT_SECONDS,

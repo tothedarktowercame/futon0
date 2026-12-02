@@ -109,8 +109,10 @@ The outage showed that zone could go dark with no way to look at its console.
 
 - **Zone-only git work.** *Done 11-05:* the unified `futon-clean-worker.timer`
   runs at most every 15 minutes (plus post-commit requests), publishes Clean
-  branches, and copies branches, tags, and per-worktree WIP refs to bare repos
-  on metameso and lucy.  Successful recovery fingerprints let unchanged repos
+  branches, and copies branches, tags, and each repository's main-checkout WIP
+  ref to bare repos on metameso and lucy. Linked worktrees are not walked;
+  their committed branches are still copied from the common Git repository.
+  Successful recovery fingerprints let unchanged repos
   skip object construction and pushes; changed or failed repos take the full
   path, and a full reconciliation runs at least daily.  The 02:30 timer invokes
   this same worker as a backstop.

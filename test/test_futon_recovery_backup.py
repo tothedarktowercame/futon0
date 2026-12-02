@@ -21,7 +21,7 @@ def sh(*args, cwd=None):
 
 
 class RecoveryBackupTest(unittest.TestCase):
-    def test_three_worktrees_get_distinct_wip_refs_on_two_hubs(self):
+    def test_linked_worktree_wip_is_untouched_but_its_committed_branch_is_pushed(self):
         with tempfile.TemporaryDirectory(prefix="recovery-backup-") as td:
             tmp_path = Path(td)
             code = tmp_path / "code"
@@ -33,46 +33,56 @@ class RecoveryBackupTest(unittest.TestCase):
             (repo / "base.txt").write_text("base\n")
             sh("git", "add", "base.txt", cwd=repo)
             sh("git", "commit", "-m", "base", cwd=repo)
-            wt1, wt2 = tmp_path / "worktrees" / "one", tmp_path / "worktrees" / "two"
+            wt1 = tmp_path / "worktrees" / "one"
             wt1.parent.mkdir()
             sh("git", "worktree", "add", "-b", "one", str(wt1), cwd=repo)
-            sh("git", "worktree", "add", "-b", "two", str(wt2), cwd=repo)
             (repo / "main-wip.txt").write_text("main\n")
+            (repo / "base.txt").write_text("main edit\n")
+            (wt1 / "base.txt").write_text("linked commit\n")
+            sh("git", "add", "base.txt", cwd=wt1)
+            sh("git", "commit", "-m", "linked branch commit", cwd=wt1)
+            (wt1 / "base.txt").write_text("linked uncommitted edit\n")
             (wt1 / "one-wip.txt").write_text("one\n")
-            (wt2 / "two-wip.txt").write_text("two\n")
             hub1, hub2 = tmp_path / "hub1", tmp_path / "hub2"
             legacy = sh("git", "rev-parse", "HEAD", cwd=repo)
-            sh("git", "update-ref", "refs/backup/wip", legacy, cwd=repo)
             for hub in (hub1, hub2):
                 bare = hub / "project.git"
                 sh("git", "init", "--bare", str(bare))
                 sh("git", "push", str(bare),
-                   "+refs/backup/wip:refs/backup/wip", cwd=repo)
+                   f"{legacy}:refs/backup/wip/retired-linked", cwd=repo)
             receipt = tmp_path / "receipt.json"
             state = tmp_path / "state.json"
-            sh("python3", str(SCRIPT), "--code", str(code),
-               "--hub", str(hub1), "--hub", str(hub2),
-               "--state", str(state), "--receipt", str(receipt))
-            report = json.loads(receipt.read_text())
+            with mock.patch.object(RECOVERY, "git", wraps=RECOVERY.git) as git_calls:
+                row = RECOVERY.backup_repo(
+                    repo, [str(hub1), str(hub2)], RECOVERY.MAX_UNTRACKED_BYTES,
+                    force_full=True)
+            linked = str(wt1)
+            self.assertFalse(any(str(call.args[0]) == linked for call in git_calls.call_args_list))
+            report = {"repos": [row]}
             rows = report["repos"][0]["worktrees"]
             refs = {row["ref"] for row in rows}
-            self.assertEqual(3, len(rows))
-            self.assertEqual(3, len(refs))
+            self.assertEqual(1, len(rows))
+            self.assertEqual(1, len(refs))
             self.assertTrue(all(row["status"] == "written" for row in rows))
             for hub in (hub1, hub2):
                 bare = hub / "project.git"
                 backed = set(sh("git", "for-each-ref", "--format=%(refname)",
                                 "refs/backup/wip", cwd=bare).splitlines())
-                self.assertEqual(refs, backed)
-                self.assertEqual(legacy, sh("git", "rev-parse",
-                                            "refs/backup/wip-legacy", cwd=bare))
+                self.assertEqual(refs | {"refs/backup/wip/retired-linked"}, backed)
+                self.assertEqual(
+                    sh("git", "rev-parse", "one", cwd=repo),
+                    sh("git", "rev-parse", "refs/backup/branches/one", cwd=bare))
                 missing_legacy_name = subprocess.run(
                     ["git", "rev-parse", "-q", "--verify", "refs/backup/wip"],
                     cwd=bare).returncode
                 self.assertNotEqual(0, missing_legacy_name)
+            snap = next(iter(refs))
+            snapshot_tree = sh("git", "ls-tree", "-r", "--name-only", snap, cwd=repo)
+            self.assertIn("main-wip.txt", snapshot_tree)
+            self.assertNotIn("one-wip.txt", snapshot_tree)
             self.assertEqual(20 * 1024 * 1024,
                              report["repos"][0]["untracked-cutoff-bytes"])
-            self.assertTrue(report["repos"][0]["legacy-wip-migrated"])
+            self.assertFalse(report["repos"][0]["legacy-wip-migrated"])
 
     def test_successful_unchanged_repo_skips_but_changed_wip_and_full_do_not(self):
         with tempfile.TemporaryDirectory(prefix="recovery-skip-") as td:
