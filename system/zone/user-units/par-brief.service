@@ -1,0 +1,8 @@
+[Unit]
+Description=Daily PAR brief (futon3c scripts/par_brief.py): last 24 h of 象 wants and 馬 observations -> ~/storage/par/briefs/
+
+[Service]
+Type=oneshot
+WorkingDirectory=/home/joe/code/futon3c/scripts
+TimeoutStartSec=600
+ExecStart=/usr/bin/python3 /home/joe/code/futon3c/scripts/par_brief.py

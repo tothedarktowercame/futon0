@@ -1,0 +1,9 @@
+[Unit]
+Description=Write the PAR brief once a day (06:00 UTC), ready for a morning debrief
+
+[Timer]
+OnCalendar=*-*-* 06:00:00 UTC
+Persistent=true
+
+[Install]
+WantedBy=timers.target
