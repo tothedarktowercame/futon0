@@ -1,8 +1,8 @@
 ;;; load-light.el --- Mode-line flame when system load exceeds the cores -*- lexical-binding: t; -*-
 
 ;;; Commentary:
-;; Shows "🔥67/32" in the mode line while the 1-minute load average is above
-;; the number of cores, and nothing otherwise.  Reads `load-average' (no
+;; Shows "🔥67/32" at the left end of the mode line while the 1-minute load
+;; average is above the number of cores, and nothing otherwise.  Reads `load-average' (no
 ;; subprocess, no file I/O beyond what Emacs does itself) every
 ;; `load-light-interval' seconds.  Hover for the 1/5/15-minute averages.
 ;;
@@ -41,7 +41,7 @@ nil means the number of cores, from `num-processors'."
   (let* ((avgs (condition-case nil (load-average t) (error nil)))
          (cores (load-light--cores))
          (new (if (and avgs (> (car avgs) cores))
-                  (propertize (format " 🔥%.0f/%d" (car avgs) cores)
+                  (propertize (format "🔥%.0f/%d " (car avgs) cores)
                               'face 'load-light-face
                               'help-echo (apply #'format "load %.1f %.1f %.1f (1/5/15 min) on %d cores"
                                                 (append avgs (list cores))))
@@ -57,11 +57,18 @@ nil means the number of cores, from `num-processors'."
   (when load-light--timer
     (cancel-timer load-light--timer)
     (setq load-light--timer nil))
+  ;; Leftmost in the default mode line, so narrow windows still show it.
+  ;; Buffers with their own buffer-local `mode-line-format' do not.
   (setq global-mode-string (delq 'load-light--string global-mode-string))
+  (setq-default mode-line-format
+                (delq 'load-light--string (default-value 'mode-line-format)))
   (setq load-light--string "")
   (when load-light-mode
-    (unless global-mode-string (setq global-mode-string '("")))
-    (setq global-mode-string (append global-mode-string '(load-light--string)))
+    (let ((fmt (default-value 'mode-line-format)))
+      (setq-default mode-line-format
+                    (if (equal (car-safe fmt) "%e")
+                        (cons "%e" (cons 'load-light--string (cdr fmt)))
+                      (cons 'load-light--string fmt))))
     (load-light--update)
     (setq load-light--timer
           (run-with-timer load-light-interval load-light-interval
