@@ -200,6 +200,7 @@ reviewed over time rather than inferred from scattered commits.
 3. Optional automation: copy `systemd/user-git-vitality.service` and `systemd/user-git-vitality.timer` into `~/.config/systemd/user/` as `git-vitality.service`/`git-vitality.timer`, then run `systemctl --user daemon-reload && systemctl --user enable --now git-vitality.timer` for an hourly refresh.
 
 ## Zoom R4 ingest
+- **The Zoom can also be read from phone1 over USB**, through the ssh tunnel with no laptop: see `README-zoom.md`.
 - `scripts/zoom_sync.py --source /media/$USER/ZOOMR4 --dest ~/code/storage/zoomr4` copies WAV recordings off the Zoom R4, converts to MP3 when `ffmpeg` is present, and now normalizes `~/code/storage/zoomr4/meta/zoom_sync_index.json` as the single catalog (schema fields include SHA, recorder project, derived tags, mp3 path, duration/channel counts via `ffprobe`, and the curation status). The helper still regenerates `~/code/storage/zoomr4/meta/zoom_titles.json` for legacy callers but every edit flows through the catalog. Override the locations with `ZOOM_SYNC_META_DIR` or `ZOOM_SYNC_INDEX`/`ZOOM_SYNC_TITLES`.
 - Add `--delete-from-recorder` to remove recorder files whose catalog status is `archive` or `trash` and clean up any empty recorder project directories. This honors `--dry-run`, so you can see the deletion list without touching the SD card.
 - Add `--rename-hold` to rename recorder files for `hold` entries using the catalog title (sanitized, extension preserved). This also respects `--dry-run`.
