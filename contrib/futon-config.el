@@ -37,6 +37,13 @@
 (when (require 'futon4a-sessionista nil t)
   (global-sessionista-mode 1))
 
+;; M-x anders-np-mode: phone2's Anders EP player in the mode line; <next> takes
+;; a timestamped listening note while it plays.  Joe 2026-12-04: "add it to the
+;; futon config ... so I always have it".  Autoloaded, not switched on: the mode
+;; opens an ssh connection to phone2 and retries while the phone is away.
+(autoload 'anders-np-mode "/home/joe/notes/anders-eps/anders-np" nil t)
+(autoload 'anders-np-note "/home/joe/notes/anders-eps/anders-np" nil t)
+
 ;; M-x report-futon-bug: one-line bug report with context gathered for you.
 (autoload 'report-futon-bug "report-futon-bug" nil t)
 (autoload 'futon-bug-feed-attach "report-futon-bug" nil t)
