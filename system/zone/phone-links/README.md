@@ -24,3 +24,8 @@ Limits:
 - The buffer opens in whichever frame the Emacs server has selected, which may
   not be the frame in front of you.
 - `open-on-phone` only helps for addresses the phone can reach itself.
+
+A shared web address may carry a link for Emacs after `#emacs=`, for example
+`https://zone.hyperreal.enterprises/wip/cascade-live.html#emacs=wm-r://R5`.
+Sharing that page to Termux opens `wm-r://R5` in Emacs. A browser shares the
+page's own address, so this is how a page hands Emacs a link.

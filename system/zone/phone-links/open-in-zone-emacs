@@ -8,12 +8,17 @@
 #   arxana://...  docbook://...     -> arxana-docbook-open-uri
 #   wm-r://R5                       -> the War Machine checklist Org file, at that row
 #   file:///abs/path  or  /abs/path -> find-file-other-window (optional #search-text after the path)
+#   https://any.page/...#emacs=LINK  -> LINK, as above (so a web page shared
+#                                       from a browser can carry a link for Emacs)
 # Anything else is refused and shown in the echo area; exit status 2.
 set -u
 [ $# -eq 1 ] || { echo "usage: open-in-zone-emacs BASE64-OF-LINK" >&2; exit 1; }
 case "$1" in *[!A-Za-z0-9+/=]*) echo "not base64" >&2; exit 1 ;; esac
 out=$(emacsclient --eval "
-(let* ((link (string-trim (decode-coding-string (base64-decode-string \"$1\") 'utf-8)))
+(let* ((raw (string-trim (decode-coding-string (base64-decode-string \"$1\") 'utf-8)))
+       (link (if (string-match \"\\\\\`https?://[^#]*#emacs=\\\\(.+\\\\)\\\\'\" raw)
+                 (url-unhex-string (match-string 1 raw))
+               raw))
        (checklist (expand-file-name \"~/storage/cascade-live/wm-r-checklist.org\")))
   (cond
    ((string-match-p \"\\\\\`\\\\(arxana\\\\|docbook\\\\)://\" link)
