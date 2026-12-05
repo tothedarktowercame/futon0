@@ -1,0 +1,40 @@
+#!/bin/sh
+# Open a link in the Emacs running on zone. Called over SSH from a phone.
+#
+#   open-in-zone-emacs BASE64-OF-LINK
+#
+# The link travels base64-encoded so that no shell or Lisp quoting applies to
+# it. Recognised links:
+#   arxana://...  docbook://...     -> arxana-docbook-open-uri
+#   wm-r://R5                       -> the War Machine checklist Org file, at that row
+#   file:///abs/path  or  /abs/path -> find-file-other-window (optional #search-text after the path)
+# Anything else is refused and shown in the echo area; exit status 2.
+set -u
+[ $# -eq 1 ] || { echo "usage: open-in-zone-emacs BASE64-OF-LINK" >&2; exit 1; }
+case "$1" in *[!A-Za-z0-9+/=]*) echo "not base64" >&2; exit 1 ;; esac
+out=$(emacsclient --eval "
+(let* ((link (string-trim (decode-coding-string (base64-decode-string \"$1\") 'utf-8)))
+       (checklist (expand-file-name \"~/storage/cascade-live/wm-r-checklist.org\")))
+  (cond
+   ((string-match-p \"\\\\\`\\\\(arxana\\\\|docbook\\\\)://\" link)
+    (arxana-docbook-open-uri link) \"opened\")
+   ((string-match \"\\\\\`wm-r://\\\\([A-Za-z0-9-]+\\\\)\\\\'\" link)
+    (let ((row (match-string 1 link)))
+      (find-file-other-window checklist)
+      (goto-char (point-min))
+      (if (re-search-forward (concat \"^| *\" (regexp-quote row) \" *|\") nil t)
+          (progn (beginning-of-line) \"opened\")
+        \"opened the checklist; no such row\")))
+   ((string-match \"\\\\\`\\\\(?:file://\\\\)?\\\\(/[^#]*\\\\)\\\\(?:#\\\\(.*\\\\)\\\\)?\\\\'\" link)
+    (let ((path (match-string 1 link)) (search (match-string 2 link)))
+      (if (not (file-exists-p path))
+          (progn (message \"phone link: no such file %s\" path) \"refused: no such file\")
+        (find-file-other-window path)
+        (when (and search (> (length search) 0))
+          (goto-char (point-min))
+          (search-forward (url-unhex-string search) nil t))
+        \"opened\")))
+   (t (message \"phone link refused: %s\" link) \"refused: unrecognised link\")))
+") || exit 1
+echo "$out"
+case "$out" in *refused*) exit 2 ;; esac

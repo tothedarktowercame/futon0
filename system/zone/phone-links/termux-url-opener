@@ -1,0 +1,10 @@
+#!/data/data/com.termux/files/usr/bin/sh
+# Lives at ~/bin/termux-url-opener on the phone. Termux runs it with the link
+# as $1 when a link is shared to Termux from another app.
+# Source: futon0/system/zone/phone-links/ on zone.
+link=$1
+encoded=$(printf %s "$link" | base64 | tr -d '\n')
+ssh -o BatchMode=yes -o ConnectTimeout=10 zone \
+  "/home/joe/code/futon0/system/zone/phone-links/open-in-zone-emacs $encoded"
+status=$?
+[ $status -eq 0 ] || { echo "link not opened (status $status): $link"; sleep 4; }
