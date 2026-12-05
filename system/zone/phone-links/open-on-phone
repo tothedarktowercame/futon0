@@ -2,9 +2,11 @@
 # Open a web address in the browser of a phone reached down its reverse tunnel.
 #   open-on-phone URL [phone1|phone2]     (default phone2)
 # Only http(s) addresses; the phone must be able to reach the address itself.
+# Gives up after 20 seconds: a bound tunnel port with a sleeping phone behind it
+# accepts the connection and then says nothing.
 set -u
 url=${1:?usage: open-on-phone URL [phone1|phone2]}
 phone=${2:-phone2}
 case "$url" in http://*|https://*) ;; *) echo "refused: not an http(s) address" >&2; exit 2 ;; esac
 case "$url" in *[\'\"\ \;\&\|\`\$\<\>]*) echo "refused: address has shell characters" >&2; exit 2 ;; esac
-exec ssh -o BatchMode=yes -o ConnectTimeout=10 "$phone" "termux-open-url '$url'"
+exec timeout 20 ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 "$phone" "termux-open-url '$url'"
