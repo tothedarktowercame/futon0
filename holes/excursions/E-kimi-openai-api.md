@@ -1,0 +1,1 @@
+ Can you help me figure out how I could run openai agents using my available openai credits?  I have a key in ~/.openai-key  and I have an established way to use Claude Platform API credits, it would be great if I could just copy most of that for the OpenAI platform.  A nice outcome would be if I could launch an "openai" REPL similar to the existing Codex REPL
