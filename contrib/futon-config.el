@@ -136,6 +136,7 @@
         "../futon3c/emacs/kimi-repl.el"
         "../futon3c/emacs/agent-repl-park.el"
         "../futon3c/emacs/futon-url.el"
+        "../futon3c/emacs/futon-expensive-grant.el"
         "../futon3c/emacs/claude-repl-bootstrap.el"
         "../futon3c/emacs/claude-repl-jobs.el"
         "../futon3c/emacs/agent-repl-registry.el"
@@ -264,6 +265,7 @@
 (require 'turn-stepper)       ; 象 stepper side window (M-x turn-stepper in a REPL buffer)
 (require 'xiang-trace)        ; 象 lifecycle trace; violations show beside the 象 lighter
 (require 'xiaoxiang-preview)  ; 小象 draft preview (M-x xiaoxiang-preview)
+(require 'futon-expensive-grant) ; M-x futon-grant-expensive / futon-revoke-expensive (E-expensive-model-grant)
 
 ;; Shared Agency WS observer (single socket, one ordered reader): HUD +
 ;; completion bubbles + park-ready fast-path.  Connects as the `emacs-hud'
