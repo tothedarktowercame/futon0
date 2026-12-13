@@ -264,6 +264,8 @@
 (require 'session-mode)       ; deterministic NNexus markup of the live buffer (M-x session-mode)
 (require 'turn-stepper)       ; 象 stepper side window (M-x turn-stepper in a REPL buffer)
 (require 'xiang-trace)        ; 象 lifecycle trace; violations show beside the 象 lighter
+(require 'giraffe-reread-modeline) ; 颈 Giraffe reread queue in the modeline
+(giraffe-reread-modeline-mode 1)
 (require 'xiaoxiang-preview)  ; 小象 draft preview (M-x xiaoxiang-preview)
 (require 'futon-expensive-grant) ; M-x futon-grant-expensive / futon-revoke-expensive (E-expensive-model-grant)
 
