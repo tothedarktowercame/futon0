@@ -125,3 +125,96 @@ Last run: all 12 pass (Emacs 29.3 on lucy, 2026-10-07).
 - Future work: have `tt-frame` detect an unresponsive daemon (say after 5 s) and
   restart it; more than two monitors; an Agency hook so an agent can "type" into
   a screen the same way.
+
+## Teletype as a terminal (2026-12-14)
+
+The next form of teletype: one Emacs holds all the state (a daemon on Zone), and
+another Emacs (the native Emacs on a phone) is a *terminal* onto it. Keys go in and a
+picture of the frame comes out, as with a tty, but in Emacs's own terms: key events
+rather than escape sequences, and windows with text, faces, point and mode lines
+rather than characters and cursor moves. The phone draws the picture in its GUI with
+its own fonts. Nothing is shared or synced except what is on screen; that is what
+separates this from buffer-sharing tools (Rudel, crdt.el), where each Emacs runs its
+own commands and only edits travel.
+
+Code: `contrib/teletype/tt-mirror.el` (one file, both sides).
+
+### Use
+
+On the host (any Emacs with a server running):
+
+```elisp
+(load "~/code/futon0/contrib/teletype/tt-mirror.el")
+(tt-mirror-host-start 7099)      ; makes the mirrored frame and serves it on localhost:7099
+```
+
+On the terminal (e.g. Emacs on phone2, which runs Termux's ssh):
+
+```elisp
+(load ".../tt-mirror.el")
+(setq tt-mirror-ssh-host "zone")
+(tt-mirror-start)                ; tunnel + mirror + typing, reconnecting on its own
+```
+
+`*tt-mirror*` then shows the host frame, and every key typed there runs on the host.
+`C-]` gives the keys back to the local Emacs (and again to resume); `M-x
+tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
+(github.com/holtzermann17/emacs-extra-keys) works for sticky Ctrl/Meta/Hyper/Super.
+
+### How it works
+
+- **Host frame on a pty the host holds.** `tt-mirror-host-start` runs `emacsclient
+  -t` on a pseudo-terminal owned by the host Emacs. That frame has a real terminal,
+  so the host's own command loop reads its keys: prompts, prefix keys, `C-g` and
+  recursive edits behave as on any tty, and the read-primitive advice of
+  `teletype.el` is not needed. The frame is made asynchronously: the server cannot
+  make it while still answering the request that asked for it.
+- **Keys in.** The terminal sends each key event; the host writes the bytes an
+  xterm would send into the pty. Modifiers a tty cannot encode (Super, Hyper, Alt,
+  Shift on non-letters, Control on non-ASCII) go through Emacs's own `C-x @` prefixes,
+  which `function-key-map` turns back into modifiers. Unmodified Home/End are sent
+  as SS3 (`ESC O H/F`), which is what `xterm.el` decodes.
+- **Picture out.** Every 0.1 s the host snapshots the frame: for each window its
+  edges, its screen rows (from `vertical-motion`, so they wrap or are cut exactly
+  where the host does, with tabs expanded), point as row and column, and the mode
+  line; plus the minibuffer, its point, and the echo area. A changed snapshot goes to
+  each terminal as one line of printed Lisp; an idle host sends nothing.
+- **Drawing.** The terminal lays each window into its rectangle, so side-by-side
+  windows share lines, with the `|` divider and the `\` and `$` continuation marks a
+  tty draws. The terminal's own cursor is put where the host's is, including in the
+  minibuffer. Its window size is sent to the host, which resizes the pty, so the host
+  frame always matches the phone window (the keyboard opening or closing included).
+  While `tt-mirror-start` runs, the terminal frame's menu bar is hidden.
+- **Staying connected.** A phone drops connections whenever the network changes or
+  Android pauses the app. `tt-mirror-start` restarts the ssh tunnel and the
+  connection every 2 s until both are up.
+
+### Tests
+
+`contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
+`contrib/teletype/test-relay.sh` (21 checks; host-held pty, terminal does all the
+typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
+the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
+resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by
+side windows with the divider at the host's column, tab stops, the cursor in the right
+window, `$` on cut lines, and reconnecting after the host drops the terminal. All pass
+(Emacs 32.0.50 on Zone, 2026-12-14). Checked on phone2 (Emacs 31.1, Android 17) with
+screenshots through `phone-screenshot`'s adb route.
+
+### Seam note
+
+The canonical transport would be the Agency WS (`futon3c/emacs/futon-agency-ws.el`),
+but it carries `peripheral_event` frames from server to a registered client only
+(`futon3c/src/futon3c/transport/peripheral_events.clj`). A terminal <-> host relay
+over it needs server work: client-sent frames routed to another client. The snapshot
+and key formats do not depend on the transport, so the TCP socket over ssh can be
+swapped later.
+
+### Not yet
+
+- Overlays (region, hl-line, isearch highlighting) do not travel; faces travel by name,
+  so a face the terminal does not define shows as plain text.
+- Horizontal scrolling (`window-hscroll`) is ignored.
+- Mouse clicks in the mirror are not relayed.
+- One host frame per host Emacs; several terminals can watch it, and all can type.
+- Who may type (consent) once agents can be controllers; local echo if latency hurts.
