@@ -8,7 +8,7 @@ set -u
 HERE=${TT_MIRROR_TEST_HERE:-$(cd "$(dirname "$0")" && pwd)}
 CACHE=$(mktemp -d /tmp/tt-relay-cache.XXXXXX)
 export TT_MIRROR_CACHE_DIRECTORY=$CACHE
-H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 )); SLOW_PID= ; K= ; U= ; R= ; M= ; DESK=
+H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 )); SLOW_PID= ; K= ; U= ; R= ; M= ; Q= ; V= ; DESK=
 fail=0
 check() {  # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: $2"; echo "     got:  $3"; fail=1; fi
@@ -21,6 +21,8 @@ cleanup() {
   [ -z "$U" ] || emacsclient -s "$U" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$R" ] || emacsclient -s "$R" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$M" ] || emacsclient -s "$M" -e '(kill-emacs)' >/dev/null 2>&1
+  [ -z "$Q" ] || emacsclient -s "$Q" -e '(kill-emacs)' >/dev/null 2>&1
+  [ -z "$V" ] || emacsclient -s "$V" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$DESK" ] || tmux kill-session -t "$DESK" 2>/dev/null
   rmdir "$CACHE" >/dev/null 2>&1 || true
 }
@@ -75,6 +77,22 @@ send '?d' 0.5
 NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
 check "terminal keys use the authenticated input channel" '(t "d" 0)' \
   "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
+check "first snapshot reports connected" 't' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connected" (buffer-string)) t))')"
+
+# The public mode command always targets *tt-mirror*, even when evaluated
+# elsewhere.  Its inactive header is local UI, so advertised host size stays
+# unchanged while the picture is visibly dimmed.
+SIZE_ON=$(emacsclient -s "$H" -e '(cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame))')
+emacsclient -s "$T" -e '(with-current-buffer (get-buffer-create "before") (tt-mirror-input-mode -1))' >/dev/null; sleep 0.5
+check "input mode off shows a header and dims the mirror" '(nil t t)' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (list tt-mirror--buffer-input-mode (and header-line-format t) (and tt-mirror--inactive-face-remap t)))')"
+SIZE_OFF=$(emacsclient -s "$H" -e '(cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame))')
+emacsclient -s "$T" -e '(with-current-buffer (get-buffer-create "before") (tt-mirror-input-mode 1))' >/dev/null; sleep 0.5
+check "remote input-mode enable targets the mirror and clears both cues" '(t nil nil)' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (list tt-mirror--buffer-input-mode header-line-format tt-mirror--inactive-face-remap))')"
+SIZE_AGAIN=$(emacsclient -s "$H" -e '(cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame))')
+check "inactive header does not change advertised host size" "$SIZE_ON $SIZE_ON" "$SIZE_OFF $SIZE_AGAIN"
 
 # C-z is `suspend-frame' on this tty.  The mirrored frame must refuse it
 # without letting its pty hang up, while the advice is conditional elsewhere.
@@ -134,13 +152,13 @@ send '?\C-x ?b ?* ?s ?c ?r ?a ?t ?c ?h ?* (quote return)' 0.4
 emacsclient -s "$T" -e '(when (and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection)) (delete-process tt-mirror--input-connection))' >/dev/null; sleep 0.3
 send '?f' 0.5
 NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
-check "input loss disconnects both channels and drops typed keys" '(nil nil "d" 0 t)' \
-  "($(emacsclient -s "$T" -e '(process-live-p tt-mirror--input-connection)' 2>/dev/null || echo nil) $(emacsclient -s "$T" -e '(process-live-p tt-mirror--connection)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)) $(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "not connected (reconnecting)" (buffer-string)) t))'))"
+check "input loss disconnects both channels and queues typed keys" '(nil nil "d" 0 1 t)' \
+  "($(emacsclient -s "$T" -e '(process-live-p tt-mirror--input-connection)' 2>/dev/null || echo nil) $(emacsclient -s "$T" -e '(process-live-p tt-mirror--connection)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)) $(emacsclient -s "$T" -e '(length tt-mirror--queued-events)') $(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connecting…" (buffer-string)) t))'))"
 sleep 2.5
 send '?g' 0.5
 NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
-check "retry restores both channels and direct input" '(t t "dg" 0)' \
-  "($(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
+check "retry restores both channels and flushes queued input" '(t t "dfg" 0 0)' \
+  "($(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)) $(emacsclient -s "$T" -e '(length tt-mirror--queued-events)'))"
 
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "display-test")) (erase-buffer) (insert "abcdef") (add-text-properties 2 6 (list (quote display) (propertize "XY" (quote face) (quote bold)))) (goto-char 6))' >/dev/null; sleep 0.5
 check "string display replaces its whole run" '"aXYf"' \
@@ -516,11 +534,11 @@ check "phone frame switch does not replace the mirror window buffer" "$MIRROR_BU
 tmux kill-session -t "$DESK" 2>/dev/null; DESK=; sleep 0.3
 emacsclient -s "$H" -e '(select-frame tt-mirror--frame)' >/dev/null
 
-# Disconnected: a key is not dropped silently.
+# Disconnected: input mode keeps the key until the paired reconnect.
 emacsclient -s "$T" -e '(delete-process tt-mirror--connection)' >/dev/null
-check "a key with no connection says so"           't' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?x) (with-current-buffer "*Messages*" (save-excursion (goto-char (point-max)) (forward-line -1) (and (looking-at ".*not connected") t))))')"
+check "a key during reconnect is queued"           '(1 t)' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?x) (list (length tt-mirror--queued-events) (with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connecting…" (buffer-string)) t))))')"
 sleep 3
-check "and it reconnects"                          't' "$(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--connection) t)')"
+check "and it reconnects and flushes"              '(t 0)' "$(emacsclient -s "$T" -e '(list (and (process-live-p tt-mirror--connection) t) (length tt-mirror--queued-events))')"
 # The kill-terminal interception is conditional on the selected frame.  Use
 # a fake different frame and fake original function rather than actually
 # killing this private daemon.
@@ -543,6 +561,27 @@ check "and the share is off the screen"           '(nil nil "before")' "$(emacsc
 check "and says why"                               't' "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "stopped mirroring" (buffer-substring (max (point-min) (- (point-max) 300)) (point-max))) t))')"
 check "host stop removes phoneclient and private files" '(t nil) gone gone' \
   "$(emacsclient -s "$H" -e '(list (boundp (quote tt-mirror--phoneclient)) (and (boundp (quote tt-mirror--phoneclient)) (process-live-p tt-mirror--phoneclient)))' 2>/dev/null) $([ -z "$CLEAN_SOCKET" ] || [ ! -e "$CLEAN_SOCKET" ] && echo gone || echo present) $([ -n "$CLEAN_TOKEN" ] && [ ! -e "$CLEAN_TOKEN" ] && echo gone || echo present)"
+
+# Start the terminal two seconds before its host.  Input mode owns the keys
+# immediately, queues them without prediction, and flushes them in order only
+# after the first authenticated snapshot marks both channels connected.
+Q=ttr-delay-host-$$; V=ttr-delay-term-$$; QPORT=$((PORT + 7))
+emacs -Q --daemon="$V" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
+emacsclient -s "$V" -e "(progn (setq tt-mirror-ssh-host nil) (tt-mirror-start $QPORT))" >/dev/null
+emacsclient -s "$V" -e '(dolist (e (string-to-list "abc")) (tt-mirror-send-event e))' >/dev/null
+check "keys wait without local echo while connecting" '(3 nil t)' \
+  "$(emacsclient -s "$V" -e '(list (length tt-mirror--queued-events) tt-mirror--predictions (with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connecting…" (buffer-string)) t)))')"
+sleep 2
+emacs -Q --daemon="$Q" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
+emacsclient -s "$Q" -e "(tt-mirror-host-start $QPORT 50 12)" >/dev/null
+emacsclient -s "$Q" -e '(with-current-buffer "*scratch*" (erase-buffer))' >/dev/null
+sleep 3
+check "queued connecting keys arrive in order after the first snapshot" '("abc" 0 t)' \
+  "($(emacsclient -s "$Q" -e '(with-current-buffer "*scratch*" (buffer-substring-no-properties (point-min) (point-max)))') $(emacsclient -s "$V" -e '(length tt-mirror--queued-events)') $(emacsclient -s "$V" -e '(with-current-buffer "*Messages*" (let ((text (buffer-string))) (and (string-match "tt-mirror: connecting…" text) (string-match "tt-mirror: connected" text (match-end 0)) t)))'))"
+emacsclient -s "$V" -e '(tt-mirror-quit)' >/dev/null
+check "quit drops any queued input" 'nil' "$(emacsclient -s "$V" -e 'tt-mirror--queued-events')"
+emacsclient -s "$Q" -e '(kill-emacs)' >/dev/null 2>&1; Q=
+emacsclient -s "$V" -e '(kill-emacs)' >/dev/null 2>&1; V=
 
 # Kill a helper in its own mirror so this destructive lifecycle check cannot
 # perturb the longstanding relay/P3 sequence above.

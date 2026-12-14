@@ -303,12 +303,20 @@ local, so `extra-keys.el`
   `tt-mirror-start` replaced shown again and the mirror's buffers killed, "the host
   stopped mirroring" in the echo area. (A first version left the last picture on
   screen, which read as still attached.) Before, the phone kept reconnecting to
-  nothing and every key went nowhere, which looked like a hang. While a dropped
-  connection is being restored, a key says "not connected (reconnecting); C-] gives
-  the keys back here" instead of vanishing.
+  nothing and every key went nowhere, which looked like a hang.
 - **Staying connected.** A phone drops connections whenever the network changes or
   Android pauses the app. `tt-mirror-start` restarts the ssh tunnel and the
-  connection every 2 s until both are up.
+  connection every 2 s until both are up. The echo area says "tt-mirror:
+  connecting…" during startup and each reconnect, then "tt-mirror: connected"
+  when the first snapshot arrives. While input mode owns the keys, as many as 256
+  events typed during that interval wait without local echo and are sent in order;
+  further events are rejected with an "input queue full; key dropped" message.
+  Quitting discards the queue.
+- **Where keys go.** `tt-mirror-input-mode` always targets `*tt-mirror*`, even when
+  invoked from another buffer. With input mode off, a header says that keys stay
+  on the phone and the picture is dimmed; C-] turns host input back on and removes
+  both cues. The status header is local UI and does not change the size advertised
+  to the host.
 - **Latency.** Phone to Zone is about 250 ms there and back (pings over the tunnel,
   2026-12-14: 215-350 ms; ICMP alone averages 216 ms), and every key waits for it.
   Three things keep that from feeling worse than it is:
@@ -337,7 +345,7 @@ local, so `extra-keys.el`
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only),
 `contrib/teletype/test-phoneclient.sh` (9 checks; authenticated raw input, rejection,
 busy `C-g`, parent-death cleanup, backpressure and acknowledgement state), and
-`contrib/teletype/test-relay.sh` (140 checks; helper-owned pty, terminal does all the
+`contrib/teletype/test-relay.sh` (147 checks; helper-owned pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by

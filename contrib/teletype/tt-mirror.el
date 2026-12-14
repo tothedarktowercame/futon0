@@ -38,6 +38,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'face-remap)
 (require 'seq)
 
 (defgroup tt-mirror nil
@@ -1069,6 +1070,10 @@ The pty owner applies TIOCSWINSZ and sends SIGWINCH back to Emacs."
 
 (defvar tt-mirror--connection nil "The connection to the host.")
 (defvar tt-mirror--want nil "Non-nil while `tt-mirror-start' should keep things up.")
+(defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
+(defvar tt-mirror--queued-events nil "Events typed while reconnecting, oldest first.")
+(defvar tt-mirror-input-queue-limit 256
+  "Maximum events retained while a terminal connection is coming up.")
 
 (defvar tt-mirror--partial "" "Unparsed input from the host.")
 (defvar tt-mirror-last-snapshot nil "The last snapshot received.")
@@ -1508,7 +1513,11 @@ The host's bottom line goes to the local minibuffer window instead when
       (condition-case err
           (progn
             (tt-mirror-render latest)
-            (setq tt-mirror-last-snapshot latest))
+            (setq tt-mirror-last-snapshot latest)
+            (unless tt-mirror--connected
+              (setq tt-mirror--connected t)
+              (message "tt-mirror: connected")
+              (tt-mirror--flush-queued-events)))
         (error
          (unless tt-mirror--terminal-filter-error-reported
            (setq tt-mirror--terminal-filter-error-reported t)
@@ -1571,8 +1580,8 @@ The host's bottom line goes to the local minibuffer window instead when
   "Mark input PROC unavailable and reconnect both mirror channels."
   (when (or (null proc) (eq proc tt-mirror--input-connection))
     (setq tt-mirror--input-connection nil)
-    (message "tt-mirror: not connected%s"
-             (if tt-mirror--want " (reconnecting)" ""))
+    (setq tt-mirror--connected nil)
+    (when tt-mirror--want (message "tt-mirror: connecting…"))
     ;; The snapshot and input channels share a token and client id.  Tear
     ;; down the pair so the ordinary snapshot retry recreates both.
     (when (process-live-p tt-mirror--connection)
@@ -1602,6 +1611,8 @@ The host's bottom line goes to the local minibuffer window instead when
         (set-process-sentinel proc #'tt-mirror--input-sentinel)
         (setq tt-mirror--input-connection proc)
         (process-send-string proc (format "HELLO %s %s\n" token client-id))
+        (when tt-mirror--connected
+          (run-at-time 0 nil #'tt-mirror--flush-queued-events))
         proc)
     (error (tt-mirror--input-lost) nil)))
 
@@ -1637,6 +1648,7 @@ different local file.")
                      (read-number "Port: " tt-mirror-default-port)))
   (setq tt-mirror--partial ""
         tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil
+        tt-mirror--connected nil
         tt-mirror--terminal-filter-error-reported nil)
   (tt-mirror--close-input)
   ;; Connect before fetching the token: the connection fails at once when
@@ -1666,6 +1678,12 @@ different local file.")
 
 ;;;; Terminal side: input
 
+(defun tt-mirror--input-mode-active-p ()
+  "Non-nil when the mirror buffer currently owns typed keys."
+  (and (get-buffer "*tt-mirror*")
+       (buffer-local-value 'tt-mirror--buffer-input-mode
+                           (get-buffer "*tt-mirror*"))))
+
 (defun tt-mirror--send-input-line (line)
   "Send LINE to direct input, returning non-nil on success."
   (if (not (process-live-p tt-mirror--input-connection))
@@ -1674,22 +1692,41 @@ different local file.")
         (progn (process-send-string tt-mirror--input-connection line) t)
       (error (tt-mirror--input-lost tt-mirror--input-connection) nil))))
 
+(defun tt-mirror--send-event-now (event)
+  "Send EVENT immediately, returning non-nil if accepted by input transport."
+  (let ((print-escape-newlines t) (print-escape-control-characters t))
+    (setq tt-mirror--sent (1+ tt-mirror--sent))
+    (if (tt-mirror--send-input-line
+         (format "KEY %d %s\n" tt-mirror--sent
+                 (tt-mirror--hex-bytes (tt-mirror-encode event))))
+        (progn (tt-mirror--predict event) t)
+      nil)))
+
+(defun tt-mirror--flush-queued-events ()
+  "Send queued events in order once both authenticated channels are ready."
+  (while (and tt-mirror--queued-events tt-mirror--connected
+              (process-live-p tt-mirror--connection)
+              (process-live-p tt-mirror--input-connection))
+    (let ((event (car tt-mirror--queued-events)))
+      (if (tt-mirror--send-event-now event)
+          (setq tt-mirror--queued-events (cdr tt-mirror--queued-events))
+        (setq tt-mirror--connected nil)))))
+
 (defun tt-mirror-send-event (event)
   "Send EVENT to the host, where it is typed into the mirrored frame.
 With no connection, say so rather than drop the key silently."
   (when (tt-mirror--sendable-event-p event)
-    (unless (and (process-live-p tt-mirror--connection)
-                 (process-live-p tt-mirror--input-connection))
-      (message "tt-mirror: not connected%s; C-] gives the keys back here"
-               (if tt-mirror--want " (reconnecting)" "")))
-    (when (and (process-live-p tt-mirror--connection)
-               (process-live-p tt-mirror--input-connection))
-      (let ((print-escape-newlines t) (print-escape-control-characters t))
-        (setq tt-mirror--sent (1+ tt-mirror--sent))
-        (when (tt-mirror--send-input-line
-               (format "KEY %d %s\n" tt-mirror--sent
-                       (tt-mirror--hex-bytes (tt-mirror-encode event))))
-          (tt-mirror--predict event))))))
+    (cond
+     ((and tt-mirror--connected
+           (process-live-p tt-mirror--connection)
+           (process-live-p tt-mirror--input-connection))
+      (tt-mirror--send-event-now event))
+     ((and tt-mirror--want (tt-mirror--input-mode-active-p))
+      (if (>= (length tt-mirror--queued-events) tt-mirror-input-queue-limit)
+          (message "tt-mirror: connecting… input queue full; key dropped")
+        (setq tt-mirror--queued-events
+              (nconc tt-mirror--queued-events (list event)))))
+     (t (message "tt-mirror: not connected")))))
 
 (defun tt-mirror--sendable-event-p (event)
   "Return non-nil if EVENT can round-trip over the wire and be encoded."
@@ -1748,6 +1785,14 @@ window (see `tt-mirror-own-minibuffer')."
              ;; The host's bottom line is shown in the local minibuffer
              ;; window, not in this one.
              (lines (+ (window-body-height w)
+                       ;; The inactive-state header is terminal UI, not a
+                       ;; host snapshot row.  Preserve the advertised mirror
+                       ;; geometry while it occupies a local window line.
+                       (if (and (not (buffer-local-value
+                                     'tt-mirror--buffer-input-mode
+                                     (get-buffer "*tt-mirror*")))
+                                (> (window-header-line-height w) 0))
+                           1 0)
                        (if (tt-mirror--own-mini-window) 1 0))))
         (unless (tt-mirror--send-input-line
                  (format "SIZE %d %d\n" cols lines))
@@ -1770,13 +1815,42 @@ window (see `tt-mirror-own-minibuffer')."
     map)
   "Every key goes to the host, except C-] and clicks on the bars.")
 
-(define-minor-mode tt-mirror-input-mode
+(defvar-local tt-mirror--inactive-face-remap nil)
+(defvar-local tt-mirror--buffer-input-mode nil)
+
+(defun tt-mirror--update-input-appearance ()
+  "Show clearly whether keys in the current mirror buffer stay local."
+  (if tt-mirror--buffer-input-mode
+      (progn
+        (setq-local header-line-format nil)
+        (when tt-mirror--inactive-face-remap
+          (face-remap-remove-relative tt-mirror--inactive-face-remap)
+          (setq tt-mirror--inactive-face-remap nil)))
+    (setq-local header-line-format
+                (propertize " keys stay on the phone — C-] sends them to the host "
+                            'face 'header-line))
+    (unless tt-mirror--inactive-face-remap
+      (setq tt-mirror--inactive-face-remap
+            (face-remap-add-relative 'default 'shadow))))
+  (force-mode-line-update t)
+  (tt-mirror-send-size))
+
+(define-minor-mode tt-mirror--buffer-input-mode
   "Type into the mirrored host frame.  C-] stops."
   :lighter " ⌨→host"
-  (when tt-mirror-input-mode
+  :keymap tt-mirror-input-mode-map
+  (when tt-mirror--buffer-input-mode
     (unless (or tt-mirror--want (process-live-p tt-mirror--connection))
-      (setq tt-mirror-input-mode nil)
-      (user-error "Not connected; use M-x tt-mirror-connect"))))
+      (setq tt-mirror--buffer-input-mode nil)
+      (user-error "Not connected; use M-x tt-mirror-connect")))
+  (tt-mirror--update-input-appearance))
+
+(defun tt-mirror-input-mode (&optional arg)
+  "Toggle host input in `*tt-mirror*', regardless of the current buffer."
+  (interactive)
+  (with-current-buffer (get-buffer-create "*tt-mirror*")
+    (tt-mirror--buffer-input-mode
+     (if (null arg) 'toggle arg))))
 
 ;;;; Terminal side: staying connected
 ;;;
@@ -1848,6 +1922,13 @@ The host frame has its own; the line is better given to the mirror.")
   (when (and tt-mirror--want (not (timerp tt-mirror--retry-timer)))
     (setq tt-mirror--retry-timer (run-at-time 2 nil #'tt-mirror--ensure))))
 
+(defun tt-mirror--connection-sentinel (proc _event)
+  "Mark snapshot PROC disconnected and arrange a paired reconnect."
+  (when (and (eq proc tt-mirror--connection) (not (process-live-p proc)))
+    (setq tt-mirror--connection nil tt-mirror--connected nil)
+    (when tt-mirror--want (message "tt-mirror: connecting…"))
+    (tt-mirror--schedule-retry)))
+
 (defun tt-mirror--ensure ()
   "Bring up whichever of the tunnel and the connection is down."
   (setq tt-mirror--retry-timer nil)
@@ -1859,7 +1940,7 @@ The host frame has its own; the line is better given to the mirror.")
       (condition-case nil
           (let ((proc (tt-mirror-connect "localhost" tt-mirror--port)))
             (setq tt-mirror--tunnel-failure-reported nil)
-            (set-process-sentinel proc (lambda (_p _e) (tt-mirror--schedule-retry))))
+            (set-process-sentinel proc #'tt-mirror--connection-sentinel))
         ;; The tunnel may not be listening yet.
         (error (tt-mirror--schedule-retry))))))
 
@@ -1870,7 +1951,10 @@ input on, and reconnects whenever the tunnel or connection drops."
   (interactive (list (read-number "Port: " tt-mirror-default-port)))
   (setq tt-mirror--want t
         tt-mirror--port (or port tt-mirror-default-port)
-        tt-mirror--tunnel-failure-reported nil)
+        tt-mirror--tunnel-failure-reported nil
+        tt-mirror--connected nil
+        tt-mirror--queued-events nil)
+  (message "tt-mirror: connecting…")
   (when (and tt-mirror-hide-menu-bar (null tt-mirror--saved-menu-bar))
     (setq tt-mirror--saved-menu-bar
           (cons (selected-frame) (frame-parameter nil 'menu-bar-lines)))
@@ -1900,7 +1984,8 @@ screen read as still being attached (2026-12-14)."
              (other-buffer mirror t (window-frame w)))))
       (kill-buffer mirror)))
   (setq tt-mirror--saved-buffer nil)
-  (setq tt-mirror--want nil)
+  (setq tt-mirror--want nil tt-mirror--connected nil
+        tt-mirror--queued-events nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
   (setq tt-mirror--retry-timer nil)
   (tt-mirror--close-input)
