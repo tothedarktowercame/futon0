@@ -32,6 +32,15 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- D1 done (design note only): 3bc47aec, `holes/D1-tt-mirror-pty-helper.md`.
+  Recommends a helper process that owns and drains the pty, in five packets
+  D1a-D1e. Reviewed by rerunning its experiments: the 60,000-redisplay M1
+  workload hangs in `wait_woken` with Emacs owning the pty and finishes
+  `(59999 t)` with the helper draining it; a C-g experiment of claude-29's
+  own (`M-: (while t)` typed through the helper, then byte 07) interrupted
+  the busy daemon. Waiting for Joe's decision before D1a. Side finding: a
+  daemon stuck this way also ignores SIGTERM (its shutdown writes to the
+  same full pty), so cleanup needs SIGKILL.
 - P6 done: 1c5fdf7f (keys numbered per connection; ack from post-command-hook
   in the mirror frame; :self-insert nil while this-command-keys-vector is
   non-empty; unreadable events not sent). Reviewed with a raw client: after
