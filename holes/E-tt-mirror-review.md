@@ -32,6 +32,8 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P5 done: 035da1a0 (default port 7097 everywhere; tunnel ssh BatchMode,
+  one failure message per streak). Reviewed: no 7099 left in the file or README.
 - P4 done: 8305a483, review fix in the next commit (after 20 failed ticks in
   a row the host now stops mirroring with (:bye) rather than only cancelling
   the timer, which left terminals frozen while their keys still ran).
