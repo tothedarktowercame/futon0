@@ -32,6 +32,21 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- Live findings, 2026-12-14 evening (deployed from pinned copies under
+  ~/storage/tt-mirror-deploy/, not the working checkout, after a version skew
+  between loaded Lisp and the checkout's phoneclient broke a restart):
+  (1) D1c makes the terminal's client id with `tt-mirror--new-token`, i.e.
+  `openssl`, which Android Emacs cannot find; the error escaped after the
+  connection was open, so every retry left an open connection with no hello
+  on both sides. Hotfixed in ea78c858-cid with a pure-Elisp
+  `tt-mirror--new-client-id`; to be ported to main after D1d. (2) The host
+  never drops a connection that sends no hello: needs a hello timeout.
+  (3) C-z typed on the phone suspends the mirror's tty frame, which closes
+  phoneclient's pty and ends mirroring; needs the P3 treatment. (4) C--,
+  C-/, C-2 are encoded as `C-x @ c`, which fails after a prefix key (`C-x
+  C--` inserted "@c-"); use xterm modifyOtherKeys (`ESC [27;5;45~`).
+  (5) The test scripts leave hundreds of token/socket/acks files in
+  ~/.cache/tt-mirror; tests should use a private directory.
 - D1c done: 0ca79381 (snapshot hello carries a random client id; the
   terminal sends KEY n hex and SIZE over phoneclient's input socket, through
   a second ssh forward to the Unix socket; the host advances :acked from
