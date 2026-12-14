@@ -142,6 +142,14 @@ check "mirror keeps only the host's windows"        "$(emacsclient -s "$H" -e '(
 check "cursor drawn after upc, none in the mirror"  '(8 nil)' "$(emacsclient -s "$T" -e '(list (with-current-buffer " *tt-mirror-mini*" (tt-mirror--cursor-pos)) (with-current-buffer "*tt-mirror*" (tt-mirror--cursor-pos)))')"
 check "a guess typed there lands there"             '"M-x upcQ"' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max))))')"
 send '?\C-g' 0.6
+# A long message wraps on the host and its minibuffer window grows: the
+# terminal shows the same rows, with no blank lines and no wider row.
+emacsclient -s "$H" -e '(progn (setq resize-mini-windows (quote grow-only)) (run-at-time 0.1 nil (lambda () (message "Evidence emacs-0b4622598514222c4494fb2b58e267d6 queued for durable retry (substrate busy, attempt 3 of 10)"))))' >/dev/null; sleep 1
+HM=$(emacsclient -s "$H" -e '(window-height (minibuffer-window tt-mirror--frame))')
+check "long message: host minibuffer grew"          'yes' "$([ "$HM" -gt 1 ] && echo yes || echo no)"
+check "mirror + local line = host frame height"     "$(emacsclient -s "$H" -e '(frame-height tt-mirror--frame)')" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (+ 2 (cl-count ?\n (buffer-string))))')"
+check "the wrapped rows end the mirror"             't' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (point-max)) (forward-line -1) (and (looking-at "Evidence") t)))')"
+check "local minibuffer line fits the width"        't' "$(emacsclient -s "$T" -e '(<= (with-current-buffer " *tt-mirror-mini*" (string-width (buffer-string))) (car (plist-get tt-mirror-last-snapshot :size)))')"
 emacsclient -s "$T" -e '(progn (tt-mirror-quit) (setq tt-mirror-own-minibuffer nil))' >/dev/null
 check "quitting gives the minibuffer window back"   '" *Minibuf-0*"' "$(emacsclient -s "$T" -e '(buffer-name (window-buffer (minibuffer-window)))')"
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8

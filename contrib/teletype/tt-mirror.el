@@ -176,6 +176,9 @@ not reach it."
           :minibuffer (with-current-buffer (window-buffer mini)
                         (tt-mirror--faces-only (buffer-string)))
           :minibuffer-active (minibuffer-window-active-p mini)
+          ;; How many lines the bottom area has: a long message makes the
+          ;; minibuffer window grow (`resize-mini-windows').
+          :mini-rows (window-height mini)
           :minibuffer-selected (eq selected mini)
           :minibuffer-point (with-current-buffer (window-buffer mini)
                               (- (window-point mini) (point-min)))
@@ -528,20 +531,55 @@ buffer is unknown until the host says.")
 (defvar-local tt-mirror--shown-tick nil
   "`buffer-modified-tick' when `tt-mirror--shown' was last right.")
 
+(defun tt-mirror--wrap (text width)
+  "Split TEXT into screen rows WIDTH columns wide, as a tty wraps them.
+A row that continues ends in a backslash in the last column.  Return a
+list of (ROW . START), START being ROW's offset in TEXT."
+  (let ((rows nil) (offset 0))
+    (dolist (line (split-string text "\n"))
+      (let ((rest line))
+        (while (> (string-width rest) width)
+          (let ((head (truncate-string-to-width rest (1- width))))
+            (push (cons (concat head "\\") offset) rows)
+            (setq offset (+ offset (length head))
+                  rest (substring rest (length head)))))
+        (push (cons rest offset) rows)
+        (setq offset (+ offset (length rest) 1))))
+    (nreverse rows)))
+
 (defun tt-mirror--lines (snap)
-  "Return (LINES POINT-LINE POINT-COL) for SNAP, minibuffer included.
-POINT-COL is a column on the frame lines and a character offset in the
-minibuffer."
+  "Return (LINES POINT-LINE POINT-COL IN-MINI) for SNAP, minibuffer included.
+POINT-COL is a display column on the frame lines and a character index
+on a minibuffer line.  The bottom area is wrapped into as many rows as
+the host's minibuffer window has, so the lines fill the frame exactly."
   (pcase-let ((`(,lines ,cline ,ccol) (tt-mirror--compose snap)))
     (let* ((mini (plist-get snap :minibuffer))
            (echo (plist-get snap :echo))
            (bottom (if (plist-get snap :minibuffer-active) mini
                      (if (string-empty-p echo) mini echo)))
-           (n (length lines)))
-      (when (plist-get snap :minibuffer-selected)
-        (setq cline n ccol (plist-get snap :minibuffer-point)))
-      (list (vconcat lines (split-string bottom "\n")) cline ccol
-            (and cline (>= cline n))))))
+           (width (or (car (plist-get snap :size)) 80))
+           (rows (tt-mirror--wrap bottom width))
+           (want (or (plist-get snap :mini-rows) (length rows)))
+           (n (length lines))
+           (in-mini (plist-get snap :minibuffer-selected)))
+      ;; Which row the cursor is on, if it is in the minibuffer.
+      (let ((prow (and in-mini
+                       (let ((pt (plist-get snap :minibuffer-point)) (i 0) (hit 0))
+                         (dolist (r rows) (when (>= pt (cdr r)) (setq hit i))
+                                 (setq i (1+ i)))
+                         hit))))
+        ;; Show WANT rows: from the top for a message; for a prompt, the
+        ;; ones that end with the cursor's row, as the host scrolls them.
+        (let ((first (if (and prow (>= prow want)) (1+ (- prow want)) 0)))
+          (setq rows (seq-take (nthcdr first rows) want))
+          (when prow (setq prow (- prow first))))
+        (while (< (length rows) want) (setq rows (append rows (list (cons "" 0)))))
+        (when in-mini
+          (let ((r (nth prow rows)))
+            (setq cline (+ n prow)
+                  ccol (min (- (plist-get snap :minibuffer-point) (cdr r))
+                            (length (car r))))))
+        (list (vconcat lines (mapcar #'car rows)) cline ccol in-mini)))))
 
 (defun tt-mirror--draw-lines (new)
   "Make the buffer show the strings in vector NEW, one per line.
@@ -683,6 +721,7 @@ of its width (2026-12-14).  Point stays at the start of the line.")
   (let ((buf (get-buffer-create " *tt-mirror-mini*")))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
+        (setq-local truncate-lines t)
         (erase-buffer)
         (insert text)
         (if (not col)
