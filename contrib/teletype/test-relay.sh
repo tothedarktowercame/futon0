@@ -119,6 +119,14 @@ check "password cursor is after the stars" '"pw: *******"' \
   "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (tt-mirror--cursor-pos)) (buffer-substring-no-properties (line-beginning-position) (point))))')"
 send '?\C-g' 0.5
 
+# phoneclient closes the key channel when its key queue overflows; the host
+# must then stop mirroring rather than drop keys silently.
+emacsclient -s "$H" -e '(delete-process tt-mirror--phoneclient-control)' >/dev/null; sleep 0.5
+check "a closed key channel stops mirroring" '(nil nil)' \
+  "$(emacsclient -s "$H" -e '(list tt-mirror--server (process-live-p tt-mirror--phoneclient))')"
+emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 70 14)" >/dev/null; sleep 0.5
+emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
+
 check "host and terminal interactive defaults agree" '((7097) (7097) 7097)' \
   "$(emacsclient -s "$T" -e '(condition-case nil (cl-letf (((symbol-function (quote read-number)) (lambda (_ default) default))) (list (eval (cadr (interactive-form (quote tt-mirror-host-start)))) (eval (cadr (interactive-form (quote tt-mirror-start)))) tt-mirror--port)) (error nil))')"
 

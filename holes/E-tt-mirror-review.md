@@ -32,6 +32,19 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- D1a done: code in ef99d8ec + 8c3af4ba (`phoneclient` owns and drains the
+  pty; keys and SIZE go over a mode-600 control socket; old `sleep` pty
+  removed). Note: ef99d8ec was claude-29's queue-table commit, made with
+  `git commit -a` while codex-24 was mid-packet, so it swept codex-24's
+  uncommitted tt-mirror.el/README edits into origin before `phoneclient`
+  itself existed; main was broken on origin until 8c3af4ba. Lesson: never
+  `commit -a` in a checkout where a dispatched agent is working. Reviewed:
+  60,000-redisplay M1 workload at 250x80 completes `(59999 t)` through
+  `tt-mirror-host-start`; socket 600 in a 700 directory; no phoneclient
+  left after stop. Review fix in the next commit: the control connection had
+  no sentinel, so when phoneclient closed it (key-queue overflow, e.g. a big
+  paste) keys would be dropped silently while snapshots continued; now the
+  host stops mirroring with a message.
 - D1 approved by Joe (2026-12-14), all five packets; the helper is to be
   called `phoneclient`, after emacsclient. D1a dispatched.
 - P9 done: fac5e9e0 (tab lines, header lines and mode-line presence drawn

@@ -624,6 +624,18 @@ it redisplays, so the delay is not zero."
              (string-trim event))
     (tt-mirror-stop)))
 
+(defun tt-mirror--control-sentinel (proc event)
+  "Stop mirroring when the control connection PROC to `phoneclient' closes.
+Otherwise keys would be dropped without a word while snapshots go on;
+phoneclient closes it when its bounded key queue overflows."
+  (when (and (eq proc tt-mirror--phoneclient-control)
+             (not (process-live-p proc))
+             (not tt-mirror--phoneclient-stopping)
+             (not tt-mirror--phoneclient-starting))
+    (message "tt-mirror: phoneclient closed the key channel (%s); stopped mirroring"
+             (string-trim event))
+    (tt-mirror-stop)))
+
 (defun tt-mirror--stop-phoneclient ()
   "Stop exactly the owned helper and remove its frame and socket."
   (let ((proc tt-mirror--phoneclient)
@@ -860,7 +872,8 @@ tty rather than with `emacsclient -t', which would select it on arrival."
           (setq tt-mirror--phoneclient-control
                 (make-network-process
                  :name "tt-mirror-phoneclient-control"
-                 :family 'local :service socket :coding 'binary :noquery t))
+                 :family 'local :service socket :coding 'binary :noquery t
+                 :sentinel #'tt-mirror--control-sentinel))
           (set-process-query-on-exit-flag tt-mirror--phoneclient-control nil)
           (process-send-string proc "READY\n")
           (setq tt-mirror--phoneclient-starting nil)
