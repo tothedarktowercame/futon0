@@ -211,6 +211,10 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
   minibuffer. Its window size is sent to the host, which resizes the pty, so the host
   frame always matches the phone window (the keyboard opening or closing included).
   While `tt-mirror-start` runs, the terminal frame's menu bar is hidden.
+- **Glyphs.** The phone's default font (Droid Sans Mono) has no box drawing, so the
+  REPLs' `─` rules showed as boxes with hex codes, and the only fonts that have them
+  are proportional. `*tt-mirror*` gets a display table that shows U+2500..U+259F as
+  `- | + #`, as a plain tty would, for the characters this Emacs cannot display.
 - **Staying connected.** A phone drops connections whenever the network changes or
   Android pauses the app. `tt-mirror-start` restarts the ssh tunnel and the
   connection every 2 s until both are up.
@@ -221,7 +225,11 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
   - the terminal replaces only the lines that changed, so redisplay redraws only
     those rather than the whole window;
   - **local echo**, as in mosh: a printable key is drawn at the cursor at once,
-    underlined (`tt-mirror-prediction`), and the host's snapshot replaces it. The
+    and the host's snapshot replaces it. The guess is plain text; it is underlined
+    (`tt-mirror-prediction`) only when the host is late, i.e. slower than twice its
+    smoothed confirmation time, within 0.3-1.0 s (`tt-mirror-prediction-flag-delay`).
+    At first every guess was underlined, which Joe found much more frequent than in
+    mosh. The
     host says in each snapshot whether such a key would just insert itself
     (`:self-insert`: the buffer is writable and `a` runs `self-insert-command`) and
     how many keys it has read (`:acked`, counted when no input is pending). After a
@@ -233,7 +241,7 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
-`contrib/teletype/test-relay.sh` (33 checks; host-held pty, terminal does all the
+`contrib/teletype/test-relay.sh` (37 checks; host-held pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by

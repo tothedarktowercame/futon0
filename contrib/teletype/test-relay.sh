@@ -85,16 +85,27 @@ send '?z' 0.3
 check "snapshot pushed after a command, not polled" 't' "$(emacsclient -s "$T" -e '(= (plist-get tt-mirror-last-snapshot :acked) tt-mirror--sent)')"
 # Local echo: a printable key shows before the host has answered (one eval,
 # so no host output can arrive in between), marked as a guess ...
-check "printable key echoed before the host answers" '(81 t)' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (list (char-before) (eq (get-text-property (1- (point)) (quote face)) (quote tt-mirror-prediction)))))')"
+check "printable key echoed before the host answers" '(81 t)' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (list (char-before) (get-text-property (1- (point)) (quote tt-mirror-prediction)))))')"
 sleep 0.4
 # ... and the host's answer replaces the guess.
-check "the guess is replaced by the host's text"  '("zQ" nil)' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (list (save-excursion (goto-char (point-min)) (buffer-substring-no-properties (point) (+ (point) 2))) (text-property-any (point-min) (point-max) (quote face) (quote tt-mirror-prediction))))')"
+check "the guess is replaced by the host's text"  '("zQ" nil)' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (list (save-excursion (goto-char (point-min)) (buffer-substring-no-properties (point) (+ (point) 2))) (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t)))')"
+# The guess is plain text while the host answers in its usual time, and
+# underlined only once it is late: hold the host up for 1.5 s.
+(emacsclient -s "$H" -e '(sleep-for 1.5)' >/dev/null &) ; sleep 0.2
+check "a guess starts plain"                       'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?R) (with-current-buffer "*tt-mirror*" (get-text-property (1- (point)) (quote face))))')"
+sleep 0.7
+check "and is underlined when the host is late"    'tt-mirror-prediction' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (get-text-property (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t) (quote face)))')"
+sleep 1.2
+check "until the host's text replaces it"          'nil' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t))')"
+send '(quote backspace)' 0.4
+# Box drawing the terminal's font lacks is drawn in ASCII, as a tty would.
+check "undisplayable box drawing shown as ASCII"   '([45] [124] [43] [35] nil)' "$(emacsclient -s "$T" -e '(let ((tb (cl-letf (((symbol-function (quote char-displayable-p)) (lambda (c) (eq c ?a)))) (tt-mirror--fallback-table)))) (list (aref tb ?─) (aref tb ?│) (aref tb ?┌) (aref tb ?█) (aref tb ?a)))')"
 # No guess after a key whose effect is unknown until the host answers ...
-check "no echo while a prefix key is unanswered"  'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?\C-x) (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote face) (quote tt-mirror-prediction))))')"
+check "no echo while a prefix key is unanswered"  'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?\C-x) (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t)))')"
 send '?\C-g' 0.4
 # ... or where the key would not insert itself.
 send '?\C-x ?b ?* ?M ?e ?s ?s ?a ?g ?e ?s ?* (quote return)' 0.5
-check "no echo in a read-only buffer"             'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?a) (with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote face) (quote tt-mirror-prediction))))')"
+check "no echo in a read-only buffer"             'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?a) (with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t)))')"
 send '?\C-x ?b ?f ?a ?s ?t (quote return)' 0.5
 # Only changed lines are redrawn: a marker on the bottom line survives a
 # keystroke (erasing the buffer would send it to the start).

@@ -497,7 +497,17 @@ divider, as a tty does.  The minibuffer is the last line."
       (list lines cursor-line cursor-col))))
 
 (defface tt-mirror-prediction '((t :underline t))
-  "Face for keys echoed locally before the host has answered.")
+  "Face for locally echoed keys the host is slow to confirm.")
+
+(defvar tt-mirror-prediction-flag-delay '(0.3 . 1.0)
+  "When to underline a locally echoed key the host has not confirmed.
+A guess is underlined once it is older than twice the usual time the
+host takes to confirm a key, kept within (MIN . MAX) seconds.  As in
+mosh, guesses normally show as plain text, and the underline means the
+network is slower than usual.")
+
+(defvar tt-mirror--confirm-time nil
+  "Smoothed seconds from sending a key to the host confirming it.")
 
 (defvar tt-mirror-predict t
   "Non-nil means echo printable keys at once, before the host answers.
@@ -553,16 +563,66 @@ redraws only those."
     (setq tt-mirror--shown new
           tt-mirror--shown-tick (buffer-modified-tick))))
 
+(defun tt-mirror--flag-after ()
+  "Seconds after which an unconfirmed guess is underlined."
+  (let ((lo (car tt-mirror-prediction-flag-delay))
+        (hi (cdr tt-mirror-prediction-flag-delay)))
+    (min hi (max lo (* 2 (or tt-mirror--confirm-time lo))))))
+
+(defvar tt-mirror--flag-timer nil)
+
+(defun tt-mirror--flag-late ()
+  "Redraw so that guesses now overdue are underlined."
+  (setq tt-mirror--flag-timer nil)
+  (when (and tt-mirror--predictions tt-mirror-last-snapshot)
+    (tt-mirror-render tt-mirror-last-snapshot)))
+
 (defun tt-mirror--show-predictions ()
-  "Insert the pending predictions at point, leaving point after them."
+  "Insert the pending predictions at point, leaving point after them.
+Each carries the property `tt-mirror-prediction'; one the host is late
+to confirm is also underlined (see `tt-mirror-prediction-flag-delay')."
   (when tt-mirror--predictions
-    (let ((line (count-lines (point-min) (line-beginning-position))))
+    (let ((line (count-lines (point-min) (line-beginning-position)))
+          (now (float-time))
+          (after (tt-mirror--flag-after))
+          (pending nil))
       (dolist (p (reverse tt-mirror--predictions))
-        (insert (propertize (string (nth 1 p)) 'face 'tt-mirror-prediction)))
+        (let ((late (>= (- now (nth 2 p)) after)))
+          (unless late (setq pending t))
+          (insert (propertize (string (nth 1 p))
+                              'tt-mirror-prediction t
+                              'face (and late 'tt-mirror-prediction)))))
+      (when (and pending (not tt-mirror--flag-timer))
+        (setq tt-mirror--flag-timer
+              (run-at-time after nil #'tt-mirror--flag-late)))
       ;; That line no longer matches what was drawn: redraw it next time.
       (when (< line (length tt-mirror--shown))
         (aset tt-mirror--shown line nil))
       (setq tt-mirror--shown-tick (buffer-modified-tick)))))
+
+(defun tt-mirror--fallback-table ()
+  "A display table showing undisplayable line-drawing characters in ASCII.
+The host draws rules and boxes with U+2500..U+259F; a font without them
+\(Droid Sans Mono, the Android default) shows each as a box with its
+code in it.  As a plain tty would, show - | + # instead.  Only
+characters this Emacs cannot display are mapped."
+  (let ((table (make-display-table)))
+    (dotimes (i (- #x25A0 #x2500))
+      (let ((c (+ #x2500 i)))
+        (unless (char-displayable-p c)
+          (aset table c
+                (vector
+                 (cond ((>= c #x2580) ?#)
+                       ((memq c '(#x2500 #x2501 #x2504 #x2505 #x2508 #x2509
+                                  #x254C #x254D #x2550 #x2574 #x2576 #x2578
+                                  #x257A #x257C #x257E))
+                        ?-)
+                       ((memq c '(#x2502 #x2503 #x2506 #x2507 #x250A #x250B
+                                  #x254E #x254F #x2551 #x2575 #x2577 #x2579
+                                  #x257B #x257D #x257F))
+                        ?|)
+                       (t ?+)))))))
+    table))
 
 (defun tt-mirror--place-point ()
   "Show this buffer's point in its windows, anchored at the top."
@@ -577,6 +637,15 @@ redraws only those."
           (acked (or (plist-get snap :acked) 0))
           (now (float-time)))
       ;; Predictions the host has now read are in the snapshot itself.
+      ;; The newest one confirmed says how long the host takes.
+      (let ((done (seq-find (lambda (p) (<= (nth 0 p) acked))
+                            tt-mirror--predictions)))
+        (when done
+          (let ((took (- now (nth 2 done))))
+            (setq tt-mirror--confirm-time
+                  (if tt-mirror--confirm-time
+                      (+ (* 0.875 tt-mirror--confirm-time) (* 0.125 took))
+                    took)))))
       ;; A guess older than two seconds was wrong; drop it.
       (setq tt-mirror--predictions
             (seq-filter (lambda (p) (and (> (nth 0 p) acked)
@@ -587,6 +656,8 @@ redraws only those."
         (setq-local mode-line-format nil
                     truncate-lines t
                     cursor-in-non-selected-windows nil)
+        (unless buffer-display-table
+          (setq buffer-display-table (tt-mirror--fallback-table)))
         (goto-char (point-min))
         (when cline
           (forward-line cline)
