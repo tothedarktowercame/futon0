@@ -32,6 +32,10 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- D1c dispatched. Checked first by claude-29: phone2's OpenSSH (10.6p2)
+  forwards a local TCP port to a mode-600 Unix socket on Zone
+  (`ssh -L 7399:/tmp/....sock zone`); bytes went both ways. This was the
+  untested assumption in the D1 note's wire shape.
 - D1b done: 8cca1d17 (phoneclient's mode-600 `PORT.input.sock`: HELLO
   token+client id first, token checked with `hmac.compare_digest`, numbered
   keys strictly increasing, per-client 32 KiB and global 64 KiB queue
