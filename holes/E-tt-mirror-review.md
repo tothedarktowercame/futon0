@@ -119,6 +119,16 @@ by claude-29 before the next is sent. Already done: E1 (= D1), E2 (P1), E3
 | Q14 | L4: two phones on two monitors as terminals onto one Zone daemon; "send buffer to the other screen", "take the keyboard" | Joe's window-manager idea | Waits for phone1's screen |
 | Q15 | Agency websocket transport | E12 | Server work, unsized; ask Joe before starting |
 
+| Q16 | Keys go to the host only while the `*tt-mirror*` window is selected (today `tt-mirror-input-mode` is global, with a `[t]` binding), plus a phone-side key to move between the mirror and the phone's own windows | Joe: "a carve-out so eww, which doesn't need Zone at all, just runs locally" | Lets local apps sit beside the mirror |
+| Q17 | The host hands URLs to the phone: `browse-url` called from the mirror frame sends `(:browse URL)`, and the phone opens it in its own eww (or Android's browser) | as Q16 | Links in notmuch mail, REPLs and org open on the phone; the same message can later carry other "open it locally" cases |
+
+Order with Joe's additions (2026-12-14): Q1, Q2, Q16, Q17, then Q3 onward.
+After deploying, try `M-x notmuch` through the mirror as the first real
+case: notmuch runs in emacs-graph already, so it should work as it stands;
+expect images in HTML mail and overlay highlighting (Q3) to be missing.
+Also after deploying, not a packet: program the Kinesis to send Hyper and
+Super, which the phone's Emacs passes through (`C-x @` today).
+
 Not queued: L3 (a local copy of the whole buffer). Commands would run on
 the phone, which breaks for process buffers, and TRAMP already covers files.
 
