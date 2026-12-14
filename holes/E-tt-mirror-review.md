@@ -32,6 +32,8 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- D1 approved by Joe (2026-12-14), all five packets; the helper is to be
+  called `phoneclient`, after emacsclient. D1a dispatched.
 - P9 done: fac5e9e0 (tab lines, header lines and mode-line presence drawn
   per window; cursor offset by the top rows). Reviewed with side-by-side
   windows in a private host, left with header-line-format "HDR", right with
