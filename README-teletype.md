@@ -222,6 +222,11 @@ local, so `extra-keys.el`
   picture is sent immediately. Numbered heartbeats use the same one-outstanding
   rule when the frame is idle, and a terminal that does not acknowledge either a
   snapshot or heartbeat within five seconds is disconnected.
+- **Fault containment.** Malformed terminal messages are ignored one line at a
+  time, without losing later input from the same read. Snapshot and rendering
+  errors are reported once rather than on every poll; after 20 consecutive host
+  snapshot failures, the snapshot timer stops while the host Emacs and mirror
+  service remain alive for inspection or an explicit stop.
 - **Drawing.** The terminal lays each window into its rectangle, so side-by-side
   windows share lines, with the `|` divider and the `\` and `$` continuation marks a
   tty draws. The terminal's own cursor is put where the host's is, including in the

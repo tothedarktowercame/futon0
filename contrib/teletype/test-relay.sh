@@ -46,6 +46,27 @@ emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sle
 check "host transport processes do not query on exit" '(nil nil nil)' \
   "$(emacsclient -s "$H" -e '(mapcar (function process-query-on-exit-flag) (list (car tt-mirror--clients) tt-mirror--server tt-mirror--pty))')"
 
+# Bad authenticated lines in one write must not discard the valid key after
+# them.  Invalid sizes must neither resize the frame nor discard later input.
+send '?\C-x ?b ?b ?a ?d ?- ?i ?n ?p ?u ?t (quote return)' 0.5
+emacsclient -s "$T" -e '(progn (process-send-string tt-mirror--connection "(:key [1 2])\n(:key\ngarbage)\n(:key 86)\n") (setq tt-mirror--sent (1+ tt-mirror--sent)))' >/dev/null; sleep 0.5
+check "bad key lines are ignored and a later key runs" '"V"' "$(hostbuf bad-input)"
+OLD_SIZE=$(emacsclient -s "$H" -e '(cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame))')
+emacsclient -s "$T" -e '(progn (process-send-string tt-mirror--connection "(:size nil :cols \"x\" :lines 5)\n(:size nil :cols 999999999 :lines 999999999)\n(:key 87)\n") (setq tt-mirror--sent (1+ tt-mirror--sent)))' >/dev/null; sleep 0.5
+check "bad sizes are ignored and a later key runs" "(\"VW\" $OLD_SIZE)" \
+  "$(emacsclient -s "$H" -e '(list (with-current-buffer "bad-input" (buffer-string)) (cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame)))')"
+
+check "wide characters always make wrapping progress" 't' \
+  "$(timeout 2 emacs -Q --batch -l "$HERE/tt-mirror.el" --eval '(princ (let ((wide (tt-mirror--wrap "日本語" 2)) (one (tt-mirror--wrap "abc" 1))) (and (equal (apply (function concat) (mapcar (function car) wide)) "日本語") (seq-every-p (lambda (r) (<= (string-width (car r)) 2)) wide) (equal (mapcar (function car) one) (list "a" "b" "c")) (condition-case nil (progn (tt-mirror--wrap "x" 0) nil) (error t)))))' 2>/dev/null || echo timed-out)"
+
+check "terminal filter recovers after a malformed line" 't' \
+  "$(emacsclient -s "$T" -e '(condition-case nil (let ((snap tt-mirror-last-snapshot)) (with-current-buffer "*tt-mirror*" (let ((inhibit-read-only t)) (erase-buffer) (setq tt-mirror--shown nil))) (tt-mirror--filter tt-mirror--connection (concat "(:seq\n" (prin1-to-string snap) "\n")) (and (equal tt-mirror-last-snapshot snap) (> (with-current-buffer "*tt-mirror*" (buffer-size)) 0))) (error nil))')"
+
+# Exercise tick containment synchronously: one message per failure streak,
+# recovery resets the count, and the configured limit cancels the timer.
+check "tick failures are contained, reset, and stop the timer" '(2 1 0 nil nil)' \
+  "$(emacsclient -s "$H" -e '(let* ((start (with-current-buffer "*Messages*" (point-max))) first-count first-logs reset reset-reported stopped) (cancel-timer tt-mirror--timer) (setq tt-mirror--timer (run-at-time 60 60 (function ignore)) tt-mirror-tick-error-limit 3 tt-mirror--tick-errors 0) (cl-letf (((symbol-function (quote tt-mirror-snapshot)) (lambda (_) (error "tick-boom")))) (dotimes (_ 2) (condition-case nil (tt-mirror--tick) (error nil)))) (setq first-count tt-mirror--tick-errors first-logs (with-current-buffer "*Messages*" (how-many "tt-mirror: tick failed" start (point-max)))) (tt-mirror--tick) (setq reset tt-mirror--tick-errors reset-reported tt-mirror--tick-error-reported) (cl-letf (((symbol-function (quote tt-mirror-snapshot)) (lambda (_) (error "tick-boom")))) (dotimes (_ 3) (condition-case nil (tt-mirror--tick) (error nil)))) (setq stopped (timerp tt-mirror--timer)) (setq tt-mirror-tick-error-limit 20 tt-mirror--tick-errors 0 tt-mirror--tick-error-reported nil tt-mirror--timer (run-at-time 0 tt-mirror-interval (function tt-mirror--tick))) (list first-count first-logs reset reset-reported stopped))')"
+
 send '?\C-x ?b ?n ?o ?t ?e ?s (quote return)' 0.6
 send '?h ?e ?l ?l ?o ?\s ?w ?o ?r ?l ?d'
 check "typing lands in the host buffer"      '"hello world"'          "$(hostbuf notes)"

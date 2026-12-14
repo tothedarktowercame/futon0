@@ -58,6 +58,12 @@
   "Seconds to wait for a terminal to acknowledge an outstanding message.")
 (defvar tt-mirror-heartbeat-interval 1
   "Idle seconds before sending a heartbeat to a terminal.")
+(defvar tt-mirror-tick-error-limit 20
+  "Consecutive snapshot tick errors before the host timer is cancelled.")
+(defvar tt-mirror--tick-errors 0)
+(defvar tt-mirror--tick-error-reported nil)
+(defvar tt-mirror--host-filter-error-reported nil)
+(defvar tt-mirror--terminal-filter-error-reported nil)
 (defvar tt-mirror--keys-written 0 "Keys written into the host frame's pty.")
 (defvar tt-mirror--acked 0
   "Keys the host frame has read, as of the last snapshot.")
@@ -290,6 +296,22 @@ for the heartbeat's answer before its snapshot could go."
     (tt-mirror--send proc snapshot)))
 
 (defun tt-mirror--tick ()
+  "Run one protected host tick, cancelling its timer after repeated errors."
+  (condition-case err
+      (prog1 (tt-mirror--tick-1)
+        (setq tt-mirror--tick-errors 0
+              tt-mirror--tick-error-reported nil))
+    (error
+     (setq tt-mirror--tick-errors (1+ tt-mirror--tick-errors))
+     (unless tt-mirror--tick-error-reported
+       (setq tt-mirror--tick-error-reported t)
+       (message "tt-mirror: tick failed: %s" (error-message-string err)))
+     (when (>= tt-mirror--tick-errors tt-mirror-tick-error-limit)
+       (when (timerp tt-mirror--timer) (cancel-timer tt-mirror--timer))
+       (setq tt-mirror--timer nil))
+     nil)))
+
+(defun tt-mirror--tick-1 ()
   "Offer the latest snapshot to clients and enforce client liveness."
   (when (and tt-mirror--clients (frame-live-p tt-mirror--frame))
     ;; With no input pending, every key written to the pty has been read
@@ -326,6 +348,7 @@ The snapshot is taken from a timer so that redisplay, which moves
 `window-start', has run first: `read_char' runs zero-delay timers before
 it redisplays, so the delay is not zero."
   (when (and tt-mirror--clients
+             (timerp tt-mirror--timer)
              (eq (selected-frame) tt-mirror--frame)
              (not tt-mirror--tick-soon))
     (setq tt-mirror--tick-soon
@@ -359,6 +382,9 @@ it redisplays, so the delay is not zero."
   (set-frame-parameter frame 'menu-bar-lines 0)
   (setq tt-mirror--frame frame
         tt-mirror--last nil
+        tt-mirror--tick-errors 0
+        tt-mirror--tick-error-reported nil
+        tt-mirror--host-filter-error-reported nil
         tt-mirror--server
         (make-network-process :name "tt-mirror" :server t
                               :host 'local :service port
@@ -475,68 +501,79 @@ it redisplays, so the delay is not zero."
       (t ""))
      'utf-8)))
 
+(defun tt-mirror--valid-event-p (event)
+  "Return non-nil when EVENT has a supported shape and can be encoded."
+  (and (or (integerp event) (and (symbolp event) event))
+       (condition-case nil
+           (progn (tt-mirror-encode event) t)
+         (error nil))))
+
+(defun tt-mirror--host-line (proc line)
+  "Validate and dispatch one complete LINE received from PROC."
+  (let* ((parsed (ignore-errors (read-from-string line)))
+         (msg (car-safe parsed))
+         (complete (and parsed
+                        (string-match-p "\\`[[:space:]]*\\'"
+                                        (substring line (cdr parsed))))))
+    (if (not (process-get proc 'tt-mirror-authenticated))
+        (if (and complete (proper-list-p msg) (= (length msg) 2)
+                 (eq (car msg) :hello)
+                 (tt-mirror--same-token-p (cadr msg) tt-mirror--token))
+            (progn
+              (process-put proc 'tt-mirror-authenticated t)
+              (process-put proc 'tt-mirror-next-seq 0)
+              (process-put proc 'tt-mirror-outstanding nil)
+              (process-put proc 'tt-mirror-last-snapshot nil)
+              (process-put proc 'tt-mirror-last-send (float-time))
+              (push proc tt-mirror--clients)
+              (setq tt-mirror--keys-written 0 tt-mirror--acked 0)
+              (when (frame-live-p tt-mirror--frame)
+                (tt-mirror--send proc (tt-mirror-snapshot tt-mirror--frame))))
+          (delete-process proc))
+      (when (and complete (proper-list-p msg))
+        (pcase (car-safe msg)
+          (:got
+           (when (and (= (length msg) 2) (integerp (cadr msg))
+                      (process-get proc 'tt-mirror-outstanding)
+                      (>= (cadr msg) (process-get proc 'tt-mirror-outstanding)))
+             (process-put proc 'tt-mirror-outstanding nil)
+             (process-put proc 'tt-mirror-heartbeat-outstanding nil)
+             (process-put proc 'tt-mirror-outstanding-at nil)
+             (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
+          (:key
+           (when (and (= (length msg) 2)
+                      (tt-mirror--valid-event-p (cadr msg))
+                      (process-live-p tt-mirror--pty))
+             (when (frame-live-p tt-mirror--frame)
+               (select-frame tt-mirror--frame 'norecord))
+             (process-send-string tt-mirror--pty (tt-mirror-encode (cadr msg)))
+             (setq tt-mirror--keys-written (1+ tt-mirror--keys-written))))
+          (:ping
+           (when (and (= (length msg) 2) (numberp (cadr msg)))
+             (process-send-string proc (format "(:pong %S)\n" (cadr msg)))))
+          (:size
+           (let ((cols (plist-get msg :cols)) (lines (plist-get msg :lines)))
+             (when (and (= (length msg) 6) (integerp cols) (integerp lines)
+                        (<= 1 cols 1000) (<= 1 lines 1000))
+               (tt-mirror--resize cols lines)))))))))
+
 (defun tt-mirror--host-filter (proc string)
-  "Authenticate PROC, then handle key, ping and size lines from it."
-  (let ((buf (concat (or (process-get proc 'partial) "") string)))
+  "Commit complete lines from STRING, then safely dispatch each one."
+  (let ((buf (concat (or (process-get proc 'partial) "") string)) lines)
     (while (string-match "\n" buf)
-      (let ((line (substring buf 0 (match-beginning 0))))
-        (setq buf (substring buf (match-end 0)))
-        (let* ((parsed (ignore-errors (read-from-string line)))
-               (msg (car-safe parsed))
-               (complete (and parsed
-                              (string-match-p "\\`[[:space:]]*\\'"
-                                              (substring line (cdr parsed))))))
-          (if (not (process-get proc 'tt-mirror-authenticated))
-              (if (and complete
-                       (eq (car-safe msg) :hello)
-                       (consp (cdr msg)) (null (cddr msg))
-                       (tt-mirror--same-token-p (cadr msg) tt-mirror--token))
-                  (progn
-                    (process-put proc 'tt-mirror-authenticated t)
-                    (process-put proc 'tt-mirror-next-seq 0)
-                    (process-put proc 'tt-mirror-outstanding nil)
-                    (process-put proc 'tt-mirror-last-snapshot nil)
-                    (process-put proc 'tt-mirror-last-send (float-time))
-                    (push proc tt-mirror--clients)
-                    (setq tt-mirror--keys-written 0 tt-mirror--acked 0)
-                    (when (frame-live-p tt-mirror--frame)
-                      (tt-mirror--send proc
-                                       (tt-mirror-snapshot tt-mirror--frame))))
-                (delete-process proc))
-            (pcase (car-safe msg)
-              (:got
-               ;; Answers arrive in order, so one for the outstanding
-               ;; message or a later one frees the slot.
-               (when (and (integerp (cadr msg))
-                          (process-get proc 'tt-mirror-outstanding)
-                          (>= (cadr msg)
-                              (process-get proc 'tt-mirror-outstanding)))
-                 (process-put proc 'tt-mirror-outstanding nil)
-                 (process-put proc 'tt-mirror-heartbeat-outstanding nil)
-                 (process-put proc 'tt-mirror-outstanding-at nil)
-                 ;; If the frame changed while this client was waiting,
-                 ;; give it the latest picture immediately.
-                 (when tt-mirror--last
-                   (tt-mirror--offer proc tt-mirror--last))))
-              (:key
-               ;; Emacs inserts a switch-frame only when input comes from a
-               ;; frame other than the last one input came from, so if
-               ;; something else (an emacsclient --eval, say) selected another
-               ;; frame since, these keys would run there.  Select ours.
-               (when (process-live-p tt-mirror--pty)
-                 (when (frame-live-p tt-mirror--frame)
-                   (select-frame tt-mirror--frame 'norecord))
-                 (process-send-string tt-mirror--pty
-                                      (tt-mirror-encode (plist-get msg :key)))
-                 (setq tt-mirror--keys-written (1+ tt-mirror--keys-written))))
-              ;; Round-trip measurement: answer at once.
-              (:ping (process-send-string
-                      proc (format "(:pong %S)\n" (plist-get msg :ping))))
-              ;; The terminal's window size: the host frame takes it.
-              (:size (tt-mirror--resize (plist-get msg :cols)
-                                        (plist-get msg :lines))))))))
-    (when (process-live-p proc)
-      (process-put proc 'partial buf))))
+      (push (substring buf 0 (match-beginning 0)) lines)
+      (setq buf (substring buf (match-end 0))))
+    ;; Preserve the remainder before a handler can signal.
+    (when (process-live-p proc) (process-put proc 'partial buf))
+    (dolist (line (nreverse lines))
+      (when (process-live-p proc)
+        (condition-case err
+            (tt-mirror--host-line proc line)
+          (error
+           (unless tt-mirror--host-filter-error-reported
+             (setq tt-mirror--host-filter-error-reported t)
+             (message "tt-mirror: host input failed: %s"
+                      (error-message-string err)))))))))
 
 (defun tt-mirror-host-start (port &optional cols lines)
   "Make a frame on a pseudo-terminal held by this Emacs and mirror it on PORT.
@@ -684,13 +721,19 @@ buffer is unknown until the host says.")
 (defun tt-mirror--wrap (text width)
   "Split TEXT into screen rows WIDTH columns wide, as a tty wraps them.
 A row that continues ends in a backslash in the last column.  Return a
-list of (ROW . START), START being ROW's offset in TEXT."
+list of (ROW . START), START being ROW's offset in TEXT.
+WIDTH must be positive.  When one character fills or exceeds WIDTH, it
+occupies a row without a continuation mark so wrapping always advances."
+  (unless (and (integerp width) (> width 0))
+    (error "tt-mirror: wrap width must be a positive integer"))
   (let ((rows nil) (offset 0))
     (dolist (line (split-string text "\n"))
       (let ((rest line))
         (while (> (string-width rest) width)
-          (let ((head (truncate-string-to-width rest (1- width))))
-            (push (cons (concat head "\\") offset) rows)
+          (let* ((head (truncate-string-to-width rest (max 0 (1- width))))
+                 (head (if (string-empty-p head) (substring rest 0 1) head))
+                 (mark (if (<= (1+ (string-width head)) width) "\\" "")))
+            (push (cons (concat head mark) offset) rows)
             (setq offset (+ offset (length head))
                   rest (substring rest (length head)))))
         (push (cons rest offset) rows)
@@ -948,30 +991,47 @@ The host's bottom line goes to the local minibuffer window instead when
                                   (and in-own-mini cc))))))))
 
 (defun tt-mirror--filter (proc string)
-  "Read complete snapshot lines from STRING and draw the latest."
-  (setq tt-mirror--partial (concat tt-mirror--partial string))
-  (let (latest)
-    (while (string-match "\n" tt-mirror--partial)
-      (let* ((line (substring tt-mirror--partial 0 (match-beginning 0)))
-             (msg (progn
-                    (setq tt-mirror--partial
-                          (substring tt-mirror--partial (match-end 0)))
-                    (car (read-from-string line)))))
-        (pcase (car-safe msg)
-          (:pong (push (round (* 1000 (- (float-time) (nth 1 msg))))
-                       tt-mirror--pings))
-          (:heartbeat
-           (process-send-string proc (format "(:got %S)\n" (cadr msg))))
-          (:bye (setq latest nil)
-                (run-at-time 0 nil #'tt-mirror--detach
-                             "tt-mirror: the host stopped mirroring; detached"))
-          (_ (when (plist-member msg :seq)
-               (process-send-string
-                proc (format "(:got %S)\n" (plist-get msg :seq))))
-             (setq latest msg)))))
+  "Read complete lines from STRING and safely draw the latest snapshot."
+  (let ((buf (concat tt-mirror--partial string)) lines latest)
+    (while (string-match "\n" buf)
+      (push (substring buf 0 (match-beginning 0)) lines)
+      (setq buf (substring buf (match-end 0))))
+    ;; Preserve an incomplete last line before parsing or rendering can fail.
+    (setq tt-mirror--partial buf)
+    (dolist (line (nreverse lines))
+      (condition-case err
+          (let* ((parsed (read-from-string line))
+                 (msg (car parsed)))
+            (unless (string-match-p "\\`[[:space:]]*\\'"
+                                    (substring line (cdr parsed)))
+              (error "trailing data"))
+            (pcase (car-safe msg)
+              (:pong (push (round (* 1000 (- (float-time) (nth 1 msg))))
+                           tt-mirror--pings))
+              (:heartbeat
+               (process-send-string proc (format "(:got %S)\n" (cadr msg))))
+              (:bye (setq latest nil)
+                    (run-at-time 0 nil #'tt-mirror--detach
+                                 "tt-mirror: the host stopped mirroring; detached"))
+              (_ (when (plist-member msg :seq)
+                   (process-send-string
+                    proc (format "(:got %S)\n" (plist-get msg :seq))))
+                 (setq latest msg))))
+        (error
+         (unless tt-mirror--terminal-filter-error-reported
+           (setq tt-mirror--terminal-filter-error-reported t)
+           (message "tt-mirror: terminal input failed: %s"
+                    (error-message-string err))))))
     (when latest
-      (setq tt-mirror-last-snapshot latest)
-      (tt-mirror-render latest))))
+      (condition-case err
+          (progn
+            (tt-mirror-render latest)
+            (setq tt-mirror-last-snapshot latest))
+        (error
+         (unless tt-mirror--terminal-filter-error-reported
+           (setq tt-mirror--terminal-filter-error-reported t)
+           (message "tt-mirror: terminal render failed: %s"
+                      (error-message-string err))))))))
 
 (defun tt-mirror-ping (&optional n)
   "Measure the round trip to the host N times (default 5); show the times."
@@ -1018,7 +1078,8 @@ different local file.")
   (interactive (list (read-string "Host: " "localhost")
                      (read-number "Port: " 7099)))
   (setq tt-mirror--partial ""
-        tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil)
+        tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil
+        tt-mirror--terminal-filter-error-reported nil)
   ;; Connect before fetching the token: the connection fails at once when
   ;; the tunnel is down, while the (blocking) fetch would wait on the network
   ;; at every retry.
