@@ -19,6 +19,7 @@ trap cleanup EXIT
 send() { emacsclient -s "$T" -e "(dolist (e (list $1)) (tt-mirror-send-event e))" >/dev/null; sleep "${2:-0.4}"; }
 hostbuf() { emacsclient -s "$H" -e "(with-current-buffer \"$1\" (buffer-substring-no-properties (point-min) (point-max)))"; }
 mirror() { emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-substring-no-properties (point-min) (point-max)))'; }
+mirrorline() { emacsclient -s "$T" -e "(with-current-buffer \"*tt-mirror*\" (save-excursion (goto-char (point-min)) (forward-line $(($1 - 1))) (buffer-substring-no-properties (line-beginning-position) (line-end-position))))"; }
 
 emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" \
   --eval '(global-set-key (kbd "H-a") (lambda () (interactive) (insert "[hyper]")))' \
@@ -71,6 +72,33 @@ check "folded outline sends no body text" 'no' \
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "display-newline-test")) (erase-buffer) (insert "LXR") (put-text-property 2 3 (quote display) "a\nb") (goto-char (point-max)))' >/dev/null; sleep 0.5
 check "a display newline cannot split a snapshot row" 'nil' \
   "$(emacsclient -s "$T" -e '(string-match-p "\n" (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))')"
+
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "chrome-test")) (erase-buffer) (dotimes (i 20) (insert (format "L%02d\n" (1+ i)))) (setq-local header-line-format "HDR" tab-line-format nil mode-line-format "MODE") (goto-char (point-min)) (set-window-start nil (point-min)))' >/dev/null; sleep 0.5
+check "header occupies the first window row" 'yes' \
+  "$(case "$(mirrorline 1)" in *'HDR'*) echo yes;; *) echo no;; esac)"
+check "text follows the header" 'yes' \
+  "$(case "$(mirrorline 2)" in *'L01'*) echo yes;; *) echo no;; esac)"
+check "mode line stays at the window bottom" 'yes' \
+  "$(case "$(mirrorline 13)" in *'MODE'*) echo yes;; *) echo no;; esac)"
+check "header layout keeps the frame height" '14' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
+
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "chrome-test" (setq-local header-line-format nil) (tab-line-mode 1) (setq-local tab-line-format "TAB" mode-line-format "MODE")) (set-window-start nil (point-min)))' >/dev/null; sleep 0.5
+check "tab line is above the text" 'yes' \
+  "$(case "$(mirrorline 1)|$(mirrorline 2)|$(mirrorline 13)" in *'TAB'*'L01'*'MODE'*) echo yes;; *) echo no;; esac)"
+
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "chrome-test" (tab-line-mode -1) (setq-local tab-line-format nil mode-line-format nil)) (set-window-start nil (point-min)))' >/dev/null; sleep 0.5
+check "no-mode-line window keeps its last text row" 'yes' \
+  "$(case "$(mirrorline 13)" in *'L13'*) echo yes;; *) echo no;; esac)"
+check "no-mode-line layout keeps the frame height" '14' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
+
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (delete-other-windows) (let ((left (selected-window)) (right (split-window-right)) (lb (get-buffer-create "chrome-left")) (rb (get-buffer-create "chrome-right"))) (set-window-buffer left lb) (set-window-buffer right rb) (with-current-buffer lb (erase-buffer) (insert "LEFT1\nLEFT2\n") (setq-local header-line-format "HDR-L" mode-line-format "LMODE")) (with-current-buffer rb (erase-buffer) (insert "RIGHT1\nRIGHT2\n") (setq-local header-line-format nil mode-line-format "RMODE")) (set-window-start left 1) (set-window-start right 1)))' >/dev/null; sleep 0.5
+check "side-by-side header columns stay aligned" 'yes' \
+  "$(case "$(mirrorline 1)|$(mirrorline 2)" in *'HDR-L'*'RIGHT1'*'|'*'LEFT1'*'RIGHT2'*) echo yes;; *) echo no;; esac)"
+check "side-by-side chrome keeps the frame height" '14' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (delete-other-windows) (switch-to-buffer (get-buffer-create "display-newline-test")))' >/dev/null; sleep 0.3
 
 # Capture incoming bytes before the terminal filter parses them: the password
 # must be absent from the wire itself, not merely hidden by terminal drawing.

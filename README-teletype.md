@@ -234,6 +234,10 @@ local, so `extra-keys.el`
   folds that request an ellipsis send `...` once for the hidden run. Snapshot
   rows never contain embedded newlines. Other display forms remain plain
   underlying text for now.
+- **Window chrome.** Each window snapshot includes any tab line and header line
+  above its text, plus whether the host actually has a mode line below it. The
+  terminal fits those lines to the window width and preserves their faces, so
+  windows with different chrome remain aligned with the host.
 - **Fault containment.** Malformed terminal messages are ignored one line at a
   time, without losing later input from the same read. Snapshot and rendering
   errors are reported once rather than on every poll; after 20 consecutive host

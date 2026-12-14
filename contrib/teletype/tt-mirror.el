@@ -298,18 +298,29 @@ the host wraps them."
 (defun tt-mirror--window (w)
   "Snapshot of window W."
   (pcase-let ((`(,rows ,prow ,pcol) (tt-mirror--rows w)))
-    (list :buffer (buffer-name (window-buffer w))
-          :edges (window-edges w)
-          ;; Long lines are cut, not wrapped: by `truncate-lines', or
-          ;; because the window is narrow (`truncate-partial-width-windows').
-          :truncate (with-current-buffer (window-buffer w)
-                      (or truncate-lines (truncated-partial-width-window-p w)))
-          :rows rows
-          :point-row prow
-          :point-col pcol
-          :mode-line (with-current-buffer (window-buffer w)
-                       (tt-mirror--faces-only
-                        (format-mode-line mode-line-format nil w))))))
+    (with-current-buffer (window-buffer w)
+      (let ((tab (and (> (window-tab-line-height w) 0)
+                      tab-line-format))
+            (header (and (> (window-header-line-height w) 0)
+                         header-line-format))
+            (mode (> (window-mode-line-height w) 0)))
+        (list :buffer (buffer-name)
+              :edges (window-edges w)
+              ;; Long lines are cut, not wrapped: by `truncate-lines', or
+              ;; because the window is narrow (`truncate-partial-width-windows').
+              :truncate (or truncate-lines
+                            (truncated-partial-width-window-p w))
+              :tab-line (and tab (tt-mirror--faces-only
+                                  (format-mode-line tab 'tab-line w)))
+              :header-line (and header (tt-mirror--faces-only
+                                        (format-mode-line header
+                                                          'header-line w)))
+              :rows rows
+              :point-row prow
+              :point-col pcol
+              :mode-line-present mode
+              :mode-line (and mode (tt-mirror--faces-only
+                                    (format-mode-line mode-line-format nil w))))))))
 
 (defmacro tt-mirror--minibuffer-stays (&rest body)
   "Run BODY without letting a frame switch move an active minibuffer.
@@ -813,8 +824,23 @@ divider, as a tty does.  The minibuffer is the last line."
                    (width (- right left))
                    (divider (< right frame-cols))
                    (body-width (if divider (1- width) width))
-                   (rows (plist-get w :rows)))
-        (cl-loop for line from top below (1- bottom)
+                   (rows (plist-get w :rows))
+                   (tab (plist-get w :tab-line))
+                   (header (plist-get w :header-line))
+                   (mode (plist-get w :mode-line-present))
+                   (text-top (+ top (if tab 1 0) (if header 1 0)))
+                   (text-bottom (- bottom (if mode 1 0))))
+        (cl-loop for (face . chrome)
+                 in (delq nil (list (and tab (cons 'tab-line tab))
+                                    (and header (cons 'header-line header))))
+                 for line from top
+                 do (let ((fitted (tt-mirror--fit chrome body-width)))
+                      (add-face-text-property 0 (length fitted) face t fitted)
+                      (aset segs line
+                            (cons (cons left
+                                        (concat fitted (if divider "|" "")))
+                                  (aref segs line)))))
+        (cl-loop for line from text-top below text-bottom
                  for i from 0
                  do (aset segs line
                           (cons (cons left
@@ -823,11 +849,13 @@ divider, as a tty does.  The minibuffer is the last line."
                                                               (plist-get w :truncate))
                                               (if divider "|" "")))
                                 (aref segs line))))
-        (let ((ml (tt-mirror--fit (plist-get w :mode-line) width)))
-          (add-face-text-property 0 (length ml) 'mode-line t ml)
-          (aset segs (1- bottom) (cons (cons left ml) (aref segs (1- bottom)))))
+        (when mode
+          (let ((ml (tt-mirror--fit (or (plist-get w :mode-line) "") width)))
+            (add-face-text-property 0 (length ml) 'mode-line t ml)
+            (aset segs (1- bottom)
+                  (cons (cons left ml) (aref segs (1- bottom))))))
         (when (and (plist-get w :selected) (plist-get w :point-row))
-          (setq cursor-line (+ top (plist-get w :point-row))
+          (setq cursor-line (+ text-top (plist-get w :point-row))
                 cursor-col (+ left (plist-get w :point-col))))))
     (let ((lines
            (cl-loop for line below (1- nlines)
