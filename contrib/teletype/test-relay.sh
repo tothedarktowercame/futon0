@@ -46,6 +46,27 @@ emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sle
 check "host transport processes do not query on exit" '(nil nil nil)' \
   "$(emacsclient -s "$H" -e '(mapcar (function process-query-on-exit-flag) (list (car tt-mirror--clients) tt-mirror--server tt-mirror--pty))')"
 
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "display-test")) (erase-buffer) (insert "abcdef") (add-text-properties 2 6 (list (quote display) (propertize "XY" (quote face) (quote bold)))) (goto-char 6))' >/dev/null; sleep 0.5
+check "string display replaces its whole run" '"aXYf"' \
+  "$(emacsclient -s "$T" -e '(substring-no-properties (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))')"
+check "display replacement keeps its face" 'bold' \
+  "$(emacsclient -s "$T" -e '(get-text-property 1 (quote face) (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))')"
+check "cursor column follows displayed width" '3' \
+  "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
+
+# Capture incoming bytes before the terminal filter parses them: the password
+# must be absent from the wire itself, not merely hidden by terminal drawing.
+emacsclient -s "$T" -e '(progn (setq ttr-wire "") (set-process-filter tt-mirror--connection (lambda (p s) (setq ttr-wire (concat ttr-wire s)) (tt-mirror--filter p s))))' >/dev/null
+emacsclient -s "$T" -e '(dolist (e (append (kbd "M-:") (string-to-list "(setq pw (read-passwd \"pw: \"))") (list (quote return)))) (tt-mirror-send-event e))' >/dev/null; sleep 0.6
+emacsclient -s "$T" -e '(dolist (e (string-to-list "hunter2")) (tt-mirror-send-event e))' >/dev/null; sleep 0.6
+check "password plaintext is absent from raw snapshots" 'nil' \
+  "$(emacsclient -s "$T" -e '(and (string-match-p "hunter2" ttr-wire) t)')"
+check "password prompt shows stars" 'yes' \
+  "$(case "$(mirror)" in *'pw: *******'*) echo yes;; *) echo no;; esac)"
+check "password cursor is after the stars" '"pw: *******"' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (tt-mirror--cursor-pos)) (buffer-substring-no-properties (line-beginning-position) (point))))')"
+send '?\C-g' 0.5
+
 check "host and terminal interactive defaults agree" '((7097) (7097) 7097)' \
   "$(emacsclient -s "$T" -e '(condition-case nil (cl-letf (((symbol-function (quote read-number)) (lambda (_ default) default))) (list (eval (cadr (interactive-form (quote tt-mirror-host-start)))) (eval (cadr (interactive-form (quote tt-mirror-start)))) tt-mirror--port)) (error nil))')"
 

@@ -123,6 +123,48 @@
         (setq pos next)))
     out))
 
+(defun tt-mirror--displayed-string (string &optional point depth)
+  "Return (DISPLAYED MAPPED-POINT) for STRING.
+Each run whose `display' property is an eq-identical string is replaced
+once by that string.  POINT, when non-nil, is a character offset in
+STRING and is mapped to the corresponding offset in DISPLAYED."
+  (let ((pos 0) (len (length string)) (out "") mapped
+        (depth (or depth 0)))
+    (while (< pos len)
+      (let* ((display (get-text-property pos 'display string))
+             (next (next-single-property-change pos 'display string len)))
+        ;; Be explicit about Emacs's one replacement for an eq-identical run.
+        (while (and (< next len)
+                    (eq (get-text-property next 'display string) display))
+          (setq next (next-single-property-change next 'display string len)))
+        (let* ((replacement
+                (if (and (stringp display) (< depth 8))
+                    (car (tt-mirror--displayed-string display nil (1+ depth)))
+                  (substring string pos next)))
+               (face (get-text-property pos 'face string))
+               (out-start (length out)))
+          ;; A replacement keeps its own faces; inherit the covered text's
+          ;; face only when the replacement supplies none.
+          (when (and face (> (length replacement) 0)
+                     (not (text-property-not-all
+                           0 (length replacement) 'face nil replacement)))
+            (setq replacement (copy-sequence replacement))
+            (put-text-property 0 (length replacement) 'face face replacement))
+          (when (and point (null mapped))
+            (cond
+             ((<= point pos) (setq mapped out-start))
+             ((<= point next)
+              (setq mapped (+ out-start (length replacement))))))
+          (setq out (concat out replacement)
+                pos next))))
+    (list out (and point (or mapped (length out))))))
+
+(defun tt-mirror--displayed-faces (string &optional point)
+  "Apply string-valued display properties in STRING, retaining faces.
+Return (STRING MAPPED-POINT); see `tt-mirror--displayed-string'."
+  (pcase-let ((`(,shown ,mapped) (tt-mirror--displayed-string string point)))
+    (list (tt-mirror--faces-only shown) mapped)))
+
 (defun tt-mirror--expand-tabs (row start-col)
   "Return ROW with tabs replaced by spaces, as if it began at START-COL.
 Faces are kept.  Needed because a window's rows are drawn inside a
@@ -165,7 +207,8 @@ the host wraps them."
                  (eol (and (> e b) (eq (char-before e) ?\n)))
                  (text-end (if eol (1- e) e))
                  (row (tt-mirror--expand-tabs
-                       (tt-mirror--faces-only (buffer-substring b text-end))
+                       (car (tt-mirror--displayed-faces
+                             (buffer-substring b text-end)))
                        start-col)))
             (when (and (null point-row) (<= b pt)
                        (or (< pt e) (= moved 0) (and (= pt e) (eobp))))
@@ -216,6 +259,10 @@ not reach it."
   "The body of `tt-mirror-snapshot'."
   (let* ((mini (minibuffer-window frame))
          (selected (frame-selected-window frame))
+         (mini-display
+          (with-current-buffer (window-buffer mini)
+            (tt-mirror--displayed-faces
+             (buffer-string) (- (window-point mini) (point-min)))))
          (in-key-sequence (and (eq (selected-frame) frame)
                                (> (length (this-command-keys-vector)) 0)))
          (windows (sort (window-list frame 'no-minibuf)
@@ -229,15 +276,13 @@ not reach it."
                              (append (tt-mirror--window w)
                                      (list :selected (eq w selected))))
                            windows)
-          :minibuffer (with-current-buffer (window-buffer mini)
-                        (tt-mirror--faces-only (buffer-string)))
+          :minibuffer (car mini-display)
           :minibuffer-active (minibuffer-window-active-p mini)
           ;; How many lines the bottom area has: a long message makes the
           ;; minibuffer window grow (`resize-mini-windows').
           :mini-rows (window-height mini)
           :minibuffer-selected (eq selected mini)
-          :minibuffer-point (with-current-buffer (window-buffer mini)
-                              (- (window-point mini) (point-min)))
+          :minibuffer-point (cadr mini-display)
           ;; The echo area is one for the whole Emacs.  Show it only when
           ;; the last input came from this frame, as a terminal of its own
           ;; would; otherwise the desk's "Quit" turns up on the phone.
