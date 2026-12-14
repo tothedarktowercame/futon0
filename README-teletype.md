@@ -186,6 +186,14 @@ local, so `extra-keys.el`
   Unix control socket; `phoneclient` writes them without blocking and handles
   resize plus SIGWINCH. Stopping the mirror closes the helper's stdin and waits for
   that exact child, leaving no control socket or pty owner behind.
+- **Direct input channel.** `phoneclient` also listens on a separate mode-600
+  `PORT.input.sock` for the terminal path used by the next packet. Its first line
+  must authenticate with the mirror's per-run token and a 128-bit client id;
+  numbered keys must then increase strictly. The helper reads the token file once
+  when its host frame is ready (a new token starts a new helper), bounds every line
+  and its nonblocking input queue, and atomically publishes fully written key
+  numbers in a mode-600 `PORT.acks` file. D1b's existing terminal still sends keys
+  through Lisp; connecting the terminal to this channel is D1c.
 - **The right frame.** Emacs inserts a switch-frame only when input comes from a
   frame other than the last one input came from, so after anything else selected
   another frame (an `emacsclient --eval`, which emacs-graph gets constantly) the
@@ -308,8 +316,10 @@ local, so `extra-keys.el`
 
 ### Tests
 
-`contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
-`contrib/teletype/test-relay.sh` (108 checks; helper-owned pty, terminal does all the
+`contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only),
+`contrib/teletype/test-phoneclient.sh` (5 checks; authenticated raw input, rejection,
+backpressure and acknowledgement state), and `contrib/teletype/test-relay.sh`
+(109 checks; helper-owned pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by

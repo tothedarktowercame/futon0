@@ -595,7 +595,10 @@ it redisplays, so the delay is not zero."
 (defvar tt-mirror--phoneclient nil "The pty-owning helper process.")
 (defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
 (defvar tt-mirror--phoneclient-socket nil "Its Unix control socket path.")
+(defvar tt-mirror--phoneclient-input-socket nil "Its authenticated input socket.")
+(defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
 (defvar tt-mirror--phoneclient-slave nil "Slave tty published at startup.")
+(defvar tt-mirror--phoneclient-ready nil "Non-nil after it loads the host token.")
 (defvar tt-mirror--phoneclient-starting nil)
 (defvar tt-mirror--phoneclient-stopping nil)
 (defvar tt-mirror--pty nil
@@ -605,14 +608,24 @@ it redisplays, so the delay is not zero."
   "Return the private `phoneclient' control socket for PORT."
   (expand-file-name (format "~/.cache/tt-mirror/%d.ctl" port)))
 
+(defun tt-mirror-phoneclient-input-socket (port)
+  "Return the authenticated `phoneclient' input socket for PORT."
+  (expand-file-name (format "~/.cache/tt-mirror/%d.input.sock" port)))
+
+(defun tt-mirror-phoneclient-acks-file (port)
+  "Return the `phoneclient' written-key state file for PORT."
+  (expand-file-name (format "~/.cache/tt-mirror/%d.acks" port)))
+
 (defun tt-mirror--phoneclient-filter (proc string)
-  "Read the slave tty name published by PROC."
+  "Read the slave tty name and readiness lines published by PROC."
   (let ((text (concat (or (process-get proc 'partial) "") string)))
-    (if (string-match "\\`\\([^\n]+\\)\n" text)
-        (progn
-          (setq tt-mirror--phoneclient-slave (match-string 1 text))
-          (process-put proc 'partial (substring text (match-end 0))))
-      (process-put proc 'partial text))))
+    (while (string-match "\\`\\([^\n]+\\)\n" text)
+      (let ((line (match-string 1 text)))
+        (if tt-mirror--phoneclient-slave
+            (when (equal line "READY") (setq tt-mirror--phoneclient-ready t))
+          (setq tt-mirror--phoneclient-slave line)))
+      (setq text (substring text (match-end 0))))
+    (process-put proc 'partial text)))
 
 (defun tt-mirror--phoneclient-sentinel (proc event)
   "Tear down the mirror when its pty owner PROC exits unexpectedly."
@@ -641,6 +654,8 @@ phoneclient closes it when its bounded key queue overflows."
   (let ((proc tt-mirror--phoneclient)
         (control tt-mirror--phoneclient-control)
         (socket tt-mirror--phoneclient-socket)
+        (input-socket tt-mirror--phoneclient-input-socket)
+        (acks-file tt-mirror--phoneclient-acks-file)
         (tt-mirror--phoneclient-stopping t))
     (when (frame-live-p tt-mirror--frame)
       (ignore-errors (delete-frame tt-mirror--frame t)))
@@ -656,11 +671,16 @@ phoneclient closes it when its bounded key queue overflows."
       (when (process-live-p proc)
         (ignore-errors (delete-process proc))))
     (when socket (ignore-errors (delete-file socket)))
+    (when input-socket (ignore-errors (delete-file input-socket)))
+    (when acks-file (ignore-errors (delete-file acks-file)))
     (setq tt-mirror--frame nil
           tt-mirror--phoneclient nil tt-mirror--pty nil
           tt-mirror--phoneclient-control nil
           tt-mirror--phoneclient-socket nil
-          tt-mirror--phoneclient-slave nil)))
+          tt-mirror--phoneclient-input-socket nil
+          tt-mirror--phoneclient-acks-file nil
+          tt-mirror--phoneclient-slave nil
+          tt-mirror--phoneclient-ready nil)))
 
 (defconst tt-mirror--xterm-keys
   '((up . "A") (down . "B") (right . "C") (left . "D")
@@ -840,16 +860,25 @@ tty rather than with `emacsclient -t', which would select it on arrival."
   (tt-mirror-host-stop)
   (let* ((cols (or cols 80)) (lines (or lines 30))
          (socket (tt-mirror-phoneclient-socket port))
+         (input-socket (tt-mirror-phoneclient-input-socket port))
+         (acks-file (tt-mirror-phoneclient-acks-file port))
+         (token-file (expand-file-name (tt-mirror-token-file port)))
          (proc nil) (frame nil)
          (tt-mirror--phoneclient-starting t))
     (condition-case err
         (progn
           (setq tt-mirror--phoneclient-slave nil
+                tt-mirror--phoneclient-ready nil
                 tt-mirror--phoneclient-socket socket
+                tt-mirror--phoneclient-input-socket input-socket
+                tt-mirror--phoneclient-acks-file acks-file
                 proc (make-process
                       :name "tt-mirror-phoneclient"
                       :command (list tt-mirror--phoneclient-program
                                      "--socket" socket
+                                     "--input-socket" input-socket
+                                     "--acks" acks-file
+                                     "--token-file" token-file
                                      "--cols" (number-to-string cols)
                                      "--lines" (number-to-string lines)
                                      "--emacs-pid" (number-to-string (emacs-pid)))
@@ -875,9 +904,17 @@ tty rather than with `emacsclient -t', which would select it on arrival."
                  :family 'local :service socket :coding 'binary :noquery t
                  :sentinel #'tt-mirror--control-sentinel))
           (set-process-query-on-exit-flag tt-mirror--phoneclient-control nil)
-          (process-send-string proc "READY\n")
-          (setq tt-mirror--phoneclient-starting nil)
           (tt-mirror-serve frame port)
+          ;; `tt-mirror-serve' has now created the token file atomically.
+          (process-send-string proc "READY\n")
+          (let ((until (+ (float-time) 5.0)))
+            (while (and (process-live-p proc)
+                        (not tt-mirror--phoneclient-ready)
+                        (< (float-time) until))
+              (accept-process-output proc 0.05)))
+          (unless (and (process-live-p proc) tt-mirror--phoneclient-ready)
+            (error "phoneclient did not load the mirror token"))
+          (setq tt-mirror--phoneclient-starting nil)
           frame)
       (error
        (setq tt-mirror--phoneclient-starting nil)
