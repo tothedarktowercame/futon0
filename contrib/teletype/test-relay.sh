@@ -43,6 +43,8 @@ check "a wrong token gets no snapshot and closes" '("" closed)' "$WRONG"
 
 emacs -Q --daemon="$T" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
+check "host transport processes do not query on exit" '(nil nil nil)' \
+  "$(emacsclient -s "$H" -e '(mapcar (function process-query-on-exit-flag) (list (car tt-mirror--clients) tt-mirror--server tt-mirror--pty))')"
 
 send '?\C-x ?b ?n ?o ?t ?e ?s (quote return)' 0.6
 send '?h ?e ?l ?l ?o ?\s ?w ?o ?r ?l ?d'
@@ -225,12 +227,20 @@ emacsclient -s "$T" -e '(delete-process tt-mirror--connection)' >/dev/null
 check "a key with no connection says so"           't' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?x) (with-current-buffer "*Messages*" (save-excursion (goto-char (point-max)) (forward-line -1) (and (looking-at ".*not connected") t))))')"
 sleep 3
 check "and it reconnects"                          't' "$(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--connection) t)')"
-# Stopping on the host (here, as Joe did, by typing M-x tt-mirror-stop RET
-# from the terminal) detaches the terminal cleanly instead of leaving it
-# retrying with its keys going nowhere.
+# The kill-terminal interception is conditional on the selected frame.  Use
+# a fake different frame and fake original function rather than actually
+# killing this private daemon.
+check "C-x C-c interception is inactive in another frame" 't' \
+  "$(emacsclient -s "$H" -e '(and (fboundp (quote tt-mirror--kill-terminal)) (cl-letf (((symbol-function (quote selected-frame)) (lambda () (quote other)))) (let (called) (tt-mirror--kill-terminal (lambda (&rest _) (setq called t))) called)))')"
+
+# C-x C-c, followed by y in case the old kill-emacs process prompt appears,
+# must stop the mirror but not this host daemon.  Bound every host probe so a
+# killed or wedged daemon fails instead of hanging the suite.
 emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (tt-mirror-input-mode 1))' >/dev/null
-send '?\M-x ?t ?t ?- ?m ?i ?r ?r ?o ?r ?- ?s ?t ?o ?p (quote return)' 1.5
-check "host stopped serving"                       'nil' "$(emacsclient -s "$H" -e 'tt-mirror--server')"
+send '?\C-x ?\C-c ?y' 1.5
+check "C-x C-c leaves the host daemon alive"      'alive' "$(timeout 3 emacsclient -s "$H" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead)"
+check "host stopped serving"                       'nil' "$(timeout 3 emacsclient -s "$H" -e 'tt-mirror--server' || echo dead)"
+check "kill-terminal advice is removed on stop"   'nil' "$(emacsclient -s "$H" -e '(advice-member-p (function tt-mirror--kill-terminal) (quote save-buffers-kill-terminal))')"
 check "terminal detached: no retry, no connection" '(nil nil nil)' "$(emacsclient -s "$T" -e '(list tt-mirror--want (timerp tt-mirror--retry-timer) (process-live-p tt-mirror--connection))')"
 check "and the share is off the screen"           '(nil nil "before")' "$(emacsclient -s "$T" -e '(list (get-buffer "*tt-mirror*") (get-buffer " *tt-mirror-mini*") (buffer-name (window-buffer (selected-window))))')"
 check "and says why"                               't' "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "stopped mirroring" (buffer-substring (max (point-min) (- (point-max) 300)) (point-max))) t))')"

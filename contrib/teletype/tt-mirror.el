@@ -338,10 +338,17 @@ it redisplays, so the delay is not zero."
   "Sentinel for the server: track new and closed connections."
   (if (process-live-p proc)
       (progn
+        (set-process-query-on-exit-flag proc nil)
         ;; Keys and snapshots are small; Nagle would hold them back.
         (ignore-errors (set-network-process-option proc :nodelay t))
         (process-put proc 'tt-mirror-authenticated nil))
     (setq tt-mirror--clients (delq proc tt-mirror--clients))))
+
+(defun tt-mirror--kill-terminal (original &rest args)
+  "Stop mirroring from the mirrored frame; otherwise call ORIGINAL with ARGS."
+  (if (eq (selected-frame) tt-mirror--frame)
+      (tt-mirror-stop)
+    (apply original args)))
 
 (defun tt-mirror-serve (frame port)
   "Mirror FRAME to terminals connecting on localhost PORT."
@@ -359,6 +366,7 @@ it redisplays, so the delay is not zero."
                               :sentinel #'tt-mirror--accept
                               :filter #'tt-mirror--host-filter)
         tt-mirror--timer (run-at-time 0 tt-mirror-interval #'tt-mirror--tick))
+  (advice-add 'save-buffers-kill-terminal :around #'tt-mirror--kill-terminal)
   (add-hook 'post-command-hook #'tt-mirror--after-command)
   tt-mirror--server)
 
@@ -366,6 +374,7 @@ it redisplays, so the delay is not zero."
   "Stop serving (the frame stays; see `tt-mirror-host-stop')."
   (interactive)
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
+  (advice-remove 'save-buffers-kill-terminal #'tt-mirror--kill-terminal)
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
   ;; Tell each terminal this is deliberate, so it detaches instead of
   ;; reconnecting to nothing (2026-12-14: run from the phone itself, the

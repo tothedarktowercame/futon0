@@ -166,7 +166,9 @@ sends a picture or accepts keys.
 
 `*tt-mirror*` then shows the host frame, and every key typed there runs on the host.
 `C-]` gives the keys back to the local Emacs (and again to resume); `M-x
-tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
+tt-mirror-quit` stops. `C-x C-c` from the mirrored frame stops the mirror and
+detaches its terminals; it never exits the host Emacs. Clicks on the tab bar stay
+local, so `extra-keys.el`
 (github.com/holtzermann17/emacs-extra-keys) works for sticky Ctrl/Meta/Hyper/Super.
 
 ### How it works
