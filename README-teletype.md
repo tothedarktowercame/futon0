@@ -149,6 +149,9 @@ On the host (any Emacs with a server running):
 ;; M-x tt-mirror-host-stop removes the frame and stops serving
 ```
 
+Starting the host writes a fresh authentication token to
+`~/.cache/tt-mirror/7097.token` with mode 600; stopping it removes the file.
+
 On the terminal (e.g. Emacs on phone2, which runs Termux's ssh):
 
 ```elisp
@@ -156,6 +159,10 @@ On the terminal (e.g. Emacs on phone2, which runs Termux's ssh):
 (setq tt-mirror-ssh-host "zone")
 (tt-mirror-start 7097)           ; tunnel + mirror + typing, reconnecting on its own
 ```
+
+The terminal fetches that token from `zone` over ssh before each connection,
+including reconnects after a host restart, then authenticates before the host
+sends a picture or accepts keys.
 
 `*tt-mirror*` then shows the host frame, and every key typed there runs on the host.
 `C-]` gives the keys back to the local Emacs (and again to resume); `M-x
@@ -198,6 +205,9 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
   Shift on non-letters, Control on non-ASCII) go through Emacs's own `C-x @` prefixes,
   which `function-key-map` turns back into modifiers. Unmodified Home/End are sent
   as SS3 (`ESC O H/F`), which is what `xterm.el` decodes.
+- **Authentication.** Each connection must present the host's per-run secret as
+  its first line. Until it does, the host sends no snapshots and accepts no input;
+  a missing or wrong secret closes the connection.
 - **Picture out.** After each command in the mirrored frame (from a 5 ms timer, so
   redisplay has moved `window-start` first), and otherwise every 0.1 s for output
   that arrives on its own, the host snapshots the frame: for each window its

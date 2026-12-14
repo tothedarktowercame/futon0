@@ -9,7 +9,10 @@
 ;;
 ;;   (tt-mirror-serve FRAME 7099)
 ;;
-;; Every `tt-mirror-interval' seconds the host takes a snapshot of FRAME: its
+;; The host writes a per-run token under ~/.cache/tt-mirror/.  A terminal
+;; must send (:hello "TOKEN") as its first line; only then does the host send
+;; snapshots or accept input.  Every `tt-mirror-interval' seconds the host
+;; takes a snapshot of FRAME: its
 ;; windows (buffer, visible text with faces, point, mode line) and its
 ;; minibuffer/echo area.  When the snapshot changed, it is sent to every
 ;; connected terminal as one line of printed Lisp.
@@ -55,6 +58,47 @@
 (defvar tt-mirror--acked 0
   "Keys the host frame has read, as of the last snapshot.")
 (defvar tt-mirror--tick-soon nil "Timer for a snapshot right after a command.")
+(defvar tt-mirror--token nil "Current host authentication token.")
+(defvar tt-mirror--token-file nil "File holding the current host token.")
+
+(defun tt-mirror-token-file (port)
+  "Return the token file name for PORT, with ~ left for the relevant host."
+  (format "~/.cache/tt-mirror/%d.token" port))
+
+(defun tt-mirror--new-token ()
+  "Return a fresh 128-bit token encoded as 32 hexadecimal characters."
+  (with-temp-buffer
+    (unless (zerop (call-process "openssl" nil t nil "rand" "-hex" "16"))
+      (error "tt-mirror: openssl could not generate an authentication token"))
+    (string-trim (buffer-string))))
+
+(defun tt-mirror--same-token-p (a b)
+  "Return non-nil if strings A and B are equal, comparing all their bytes."
+  (when (and (stringp a) (stringp b) (= (length a) (length b)))
+    (let ((different 0))
+      (dotimes (i (length a))
+        (setq different (logior different (logxor (aref a i) (aref b i)))))
+      (zerop different))))
+
+(defun tt-mirror--write-token (port)
+  "Generate and securely store the host token for PORT."
+  (let* ((name (expand-file-name (tt-mirror-token-file port)))
+         (dir (file-name-directory name))
+         (token (tt-mirror--new-token))
+         temp)
+    (make-directory dir t)
+    (set-file-modes dir #o700)
+    (unwind-protect
+        (progn
+          ;; `make-temp-file' creates mode 600; rename it atomically so the
+          ;; token is never briefly readable with a broader default mode.
+          (setq temp (make-temp-file (expand-file-name ".token-" dir)))
+          (write-region token nil temp nil 'silent)
+          (set-file-modes temp #o600)
+          (rename-file temp name t)
+          (setq temp nil))
+      (when temp (ignore-errors (delete-file temp))))
+    (setq tt-mirror--token token tt-mirror--token-file name)))
 
 (defun tt-mirror--faces-only (string)
   "Return a copy of STRING keeping only its `face' property."
@@ -240,16 +284,13 @@ it redisplays, so the delay is not zero."
       (progn
         ;; Keys and snapshots are small; Nagle would hold them back.
         (ignore-errors (set-network-process-option proc :nodelay t))
-        (push proc tt-mirror--clients)
-        (setq tt-mirror--keys-written 0 tt-mirror--acked 0)
-        ;; A new terminal gets the current picture straight away.
-        (when (frame-live-p tt-mirror--frame)
-          (tt-mirror--send proc (tt-mirror-snapshot tt-mirror--frame))))
+        (process-put proc 'tt-mirror-authenticated nil))
     (setq tt-mirror--clients (delq proc tt-mirror--clients))))
 
 (defun tt-mirror-serve (frame port)
   "Mirror FRAME to terminals connecting on localhost PORT."
   (tt-mirror-stop)
+  (tt-mirror--write-token port)
   ;; The tty menu bar line is not mirrored; drop it so the frame's lines
   ;; match what the terminal shows.
   (set-frame-parameter frame 'menu-bar-lines 0)
@@ -277,7 +318,10 @@ it redisplays, so the delay is not zero."
     (ignore-errors (process-send-string c "(:bye)\n"))
     (ignore-errors (delete-process c)))
   (when tt-mirror--server (delete-process tt-mirror--server))
-  (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil))
+  (when tt-mirror--token-file
+    (ignore-errors (delete-file tt-mirror--token-file)))
+  (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
+        tt-mirror--token nil tt-mirror--token-file nil))
 
 ;;;; Host side: a frame with its own terminal, and key input into it
 ;;;
@@ -367,13 +411,30 @@ it redisplays, so the delay is not zero."
      'utf-8)))
 
 (defun tt-mirror--host-filter (proc string)
-  "Handle lines from a terminal: (:key EVENT) is typed into the host frame."
+  "Authenticate PROC, then handle key, ping and size lines from it."
   (let ((buf (concat (or (process-get proc 'partial) "") string)))
     (while (string-match "\n" buf)
       (let ((line (substring buf 0 (match-beginning 0))))
         (setq buf (substring buf (match-end 0)))
-        (let ((msg (ignore-errors (car (read-from-string line)))))
-          (when (process-live-p tt-mirror--pty)
+        (let* ((parsed (ignore-errors (read-from-string line)))
+               (msg (car-safe parsed))
+               (complete (and parsed
+                              (string-match-p "\\`[[:space:]]*\\'"
+                                              (substring line (cdr parsed))))))
+          (if (not (process-get proc 'tt-mirror-authenticated))
+              (if (and complete
+                       (eq (car-safe msg) :hello)
+                       (consp (cdr msg)) (null (cddr msg))
+                       (tt-mirror--same-token-p (cadr msg) tt-mirror--token))
+                  (progn
+                    (process-put proc 'tt-mirror-authenticated t)
+                    (push proc tt-mirror--clients)
+                    (setq tt-mirror--keys-written 0 tt-mirror--acked 0)
+                    (when (frame-live-p tt-mirror--frame)
+                      (tt-mirror--send proc
+                                       (tt-mirror-snapshot tt-mirror--frame))))
+                (delete-process proc))
+            (when (process-live-p tt-mirror--pty)
             (pcase (car-safe msg)
               (:key
                ;; Emacs inserts a switch-frame only when input comes from a
@@ -390,8 +451,9 @@ it redisplays, so the delay is not zero."
                       proc (format "(:pong %S)\n" (plist-get msg :ping))))
               ;; The terminal's window size: the host frame takes it.
               (:size (tt-mirror--resize (plist-get msg :cols)
-                                        (plist-get msg :lines))))))))
-    (process-put proc 'partial buf)))
+                                        (plist-get msg :lines)))))))))
+    (when (process-live-p proc)
+      (process-put proc 'partial buf))))
 
 (defun tt-mirror-host-start (port &optional cols lines)
   "Make a frame on a pseudo-terminal held by this Emacs and mirror it on PORT.
@@ -838,18 +900,43 @@ The host's bottom line goes to the local minibuffer window instead when
                (lambda () (message "tt-mirror round trips (ms): %S"
                                    (reverse tt-mirror--pings)))))
 
+(defvar tt-mirror-ssh-host "zone"
+  "ssh host the tunnel and token fetch use; nil means a direct connection.")
+
+(defvar tt-mirror-token-fetch-function #'tt-mirror--fetch-token
+  "Function called with SSH-HOST and PORT to obtain the current token.
+SSH-HOST is nil for a local connection.  Tests may bind this to read a
+different local file.")
+
+(defun tt-mirror--fetch-token (ssh-host port)
+  "Read PORT's token locally, or from SSH-HOST when non-nil."
+  (let ((file (tt-mirror-token-file port)))
+    (string-trim
+     (if ssh-host
+         (with-temp-buffer
+           (unless (zerop (call-process "ssh" nil t nil ssh-host "cat" file))
+             (error "tt-mirror: could not fetch token from %s" ssh-host))
+           (buffer-string))
+       (with-temp-buffer
+         (insert-file-contents (expand-file-name file))
+         (buffer-string))))))
+
 (defun tt-mirror-connect (host port)
   "Connect to a mirroring host at HOST PORT and show *tt-mirror*."
   (interactive (list (read-string "Host: " "localhost")
                      (read-number "Port: " 7099)))
   (setq tt-mirror--partial ""
         tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil)
-  (let ((proc (open-network-stream "tt-mirror-client" nil host port)))
+  (let* ((ssh-host (and tt-mirror--want tt-mirror-ssh-host))
+         (token (funcall tt-mirror-token-fetch-function ssh-host port))
+         (proc (open-network-stream "tt-mirror-client" nil host port)))
     (ignore-errors (set-network-process-option proc :nodelay t))
     (set-process-coding-system proc 'utf-8 'utf-8)
     (set-process-filter proc #'tt-mirror--filter)
     (set-process-query-on-exit-flag proc nil)
     (setq tt-mirror--connection proc)
+    (process-send-string proc
+                         (concat (prin1-to-string (list :hello token)) "\n"))
     (run-at-time 0.5 nil #'tt-mirror-send-size)
     (when (called-interactively-p 'any)
       (pop-to-buffer "*tt-mirror*")
@@ -953,8 +1040,6 @@ window (see `tt-mirror-own-minibuffer')."
 ;;; connection up, restarting either one when it dies, until
 ;;; `tt-mirror-quit'.
 
-(defvar tt-mirror-ssh-host "zone"
-  "ssh host the tunnel goes to; nil means connect directly, with no tunnel.")
 (defvar tt-mirror--port 7099)
 (defvar tt-mirror--retry-timer nil)
 

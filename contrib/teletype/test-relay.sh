@@ -24,6 +24,22 @@ emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" \
   --eval '(global-set-key (kbd "s-a") (lambda () (interactive) (insert "[super]")))' \
   --eval '(global-set-key (kbd "C-<up>") (lambda () (interactive) (insert "[C-up]")))' >/dev/null 2>&1
 emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 70 14)" >/dev/null; sleep 0.5
+emacsclient -s "$H" -e '(with-current-buffer "*scratch*" (erase-buffer))' >/dev/null
+
+# A connection must authenticate before it can type or receive a snapshot.
+curl -sS --max-time 1 -X POST --data-binary $'(:key 112)\n(:key 119)\n(:key 110)\n' \
+  "http://127.0.0.1:$PORT/" >/dev/null 2>&1
+CURL_RC=$?
+sleep 0.3
+check "curl POST types nothing and is closed" '("" closed)' \
+  "$(emacsclient -s "$H" -e "(list (with-current-buffer \"*scratch*\" (buffer-string)) (if (= $CURL_RC 0) 'open 'closed))")"
+
+FIRST=$(emacsclient -s "$H" -e "(let ((p (open-network-stream \"bad-first\" nil \"localhost\" $PORT)) (wire \"\")) (set-process-filter p (lambda (_ s) (setq wire (concat wire s)))) (process-send-string p \"(:key 112)\\n\") (accept-process-output p 0.3) (list wire (process-status p) (with-current-buffer \"*scratch*\" (buffer-string))))")
+check "a key first gets no snapshot or input and closes" '("" closed "")' "$FIRST"
+
+WRONG=$(emacsclient -s "$H" -e "(let ((p (open-network-stream \"wrong-token\" nil \"localhost\" $PORT)) (wire \"\")) (set-process-filter p (lambda (_ s) (setq wire (concat wire s)))) (process-send-string p \"(:hello \\\"wrong-token\\\")\\n\") (accept-process-output p 0.3) (list wire (process-status p)))")
+check "a wrong token gets no snapshot and closes" '("" closed)' "$WRONG"
+
 emacs -Q --daemon="$T" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
 
