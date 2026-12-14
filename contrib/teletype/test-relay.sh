@@ -156,7 +156,7 @@ emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sle
 
 # Staying connected: a terminal started with `tt-mirror-start' (no tunnel)
 # reconnects after the host drops it, and typing works again.
-emacsclient -s "$T" -e "(progn (tt-mirror-quit) (setq tt-mirror-ssh-host nil) (tt-mirror-start $PORT))" >/dev/null; sleep 1
+emacsclient -s "$T" -e "(progn (tt-mirror-quit) (setq tt-mirror-ssh-host nil) (switch-to-buffer \"before\") (tt-mirror-start $PORT))" >/dev/null; sleep 1
 emacsclient -s "$H" -e '(dolist (c tt-mirror--clients) (delete-process c))' >/dev/null; sleep 3.5
 check "reconnects after the host drops it"   '1' "$(emacsclient -s "$H" -e '(length (seq-filter (function process-live-p) tt-mirror--clients))')"
 send '?\C-x ?b ?n ?o ?t ?e ?s (quote return) (quote end) ?!' 0.8
@@ -173,7 +173,8 @@ check "and it reconnects"                          't' "$(emacsclient -s "$T" -e
 emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (tt-mirror-input-mode 1))' >/dev/null
 send '?\M-x ?t ?t ?- ?m ?i ?r ?r ?o ?r ?- ?s ?t ?o ?p (quote return)' 1.5
 check "host stopped serving"                       'nil' "$(emacsclient -s "$H" -e 'tt-mirror--server')"
-check "terminal detached: no retry, input off"     '(nil nil nil nil)' "$(emacsclient -s "$T" -e '(list tt-mirror--want (timerp tt-mirror--retry-timer) (process-live-p tt-mirror--connection) (buffer-local-value (quote tt-mirror-input-mode) (get-buffer "*tt-mirror*")))')"
+check "terminal detached: no retry, no connection" '(nil nil nil)' "$(emacsclient -s "$T" -e '(list tt-mirror--want (timerp tt-mirror--retry-timer) (process-live-p tt-mirror--connection))')"
+check "and the share is off the screen"           '(nil nil "before")' "$(emacsclient -s "$T" -e '(list (get-buffer "*tt-mirror*") (get-buffer " *tt-mirror-mini*") (buffer-name (window-buffer (selected-window))))')"
 check "and says why"                               't' "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "stopped mirroring" (buffer-substring (max (point-min) (- (point-max) 300)) (point-max))) t))')"
 
 # Starting the host from M-: in a terminal frame must not lock that terminal

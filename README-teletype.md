@@ -236,8 +236,10 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
   `- | + #`, as a plain tty would, for the characters this Emacs cannot display.
 - **Stopping.** `tt-mirror-stop` on the host (typed from the phone, `M-x` goes
   there) sends each terminal `(:bye)`, and the terminal detaches: no more retries,
-  tunnel closed, input off, menu bar and minibuffer window given back, "the host
-  stopped mirroring" in the echo area. Before, the phone kept reconnecting to
+  tunnel closed, menu bar and minibuffer window given back, the buffer that
+  `tt-mirror-start` replaced shown again and the mirror's buffers killed, "the host
+  stopped mirroring" in the echo area. (A first version left the last picture on
+  screen, which read as still attached.) Before, the phone kept reconnecting to
   nothing and every key went nowhere, which looked like a hang. While a dropped
   connection is being restored, a key says "not connected (reconnecting); C-] gives
   the keys back here" instead of vanishing.
@@ -267,7 +269,7 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
-`contrib/teletype/test-relay.sh` (54 checks; host-held pty, terminal does all the
+`contrib/teletype/test-relay.sh` (55 checks; host-held pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by

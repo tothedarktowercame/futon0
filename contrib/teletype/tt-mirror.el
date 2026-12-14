@@ -962,6 +962,9 @@ window (see `tt-mirror-own-minibuffer')."
   "Non-nil means hide this frame's menu bar while `tt-mirror-start' runs.
 The host frame has its own; the line is better given to the mirror.")
 
+(defvar tt-mirror--saved-buffer nil
+  "The buffer `tt-mirror-start' replaced, shown again on quitting.")
+
 (defvar tt-mirror--saved-menu-bar nil
   "(FRAME . MENU-BAR-LINES) to restore on `tt-mirror-quit'.")
 
@@ -1008,6 +1011,8 @@ input on, and reconnects whenever the tunnel or connection drops."
           (cons (selected-frame) (frame-parameter nil 'menu-bar-lines)))
     (set-frame-parameter nil 'menu-bar-lines 0))
   (tt-mirror--ensure)
+  (unless (equal (buffer-name) "*tt-mirror*")
+    (setq tt-mirror--saved-buffer (current-buffer)))
   (pop-to-buffer (get-buffer-create "*tt-mirror*"))
   (tt-mirror-input-mode 1))
 
@@ -1017,22 +1022,30 @@ input on, and reconnects whenever the tunnel or connection drops."
   (when why (message "%s" why)))
 
 (defun tt-mirror-quit ()
-  "Stop mirroring: close the connection and the tunnel.
-*tt-mirror* keeps the last picture, with input off."
+  "Stop mirroring and take the share off the screen.
+Close the connection and the tunnel, show again what `tt-mirror-start'
+replaced, and kill the mirror's buffers: a picture of the host left on
+screen read as still being attached (2026-12-14)."
   (interactive)
-  (when (get-buffer "*tt-mirror*")
-    (with-current-buffer "*tt-mirror*"
-      (tt-mirror-input-mode -1)
-      (kill-local-variable 'cursor-type)))
+  (let ((mirror (get-buffer "*tt-mirror*")))
+    (when mirror
+      (dolist (w (get-buffer-window-list mirror nil t))
+        (set-window-buffer
+         w (if (buffer-live-p tt-mirror--saved-buffer) tt-mirror--saved-buffer
+             (other-buffer mirror t (window-frame w)))))
+      (kill-buffer mirror)))
+  (setq tt-mirror--saved-buffer nil)
   (setq tt-mirror--want nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
   (setq tt-mirror--retry-timer nil)
   (when (process-live-p tt-mirror--connection) (delete-process tt-mirror--connection))
   (when (get-process "tt-tunnel") (delete-process "tt-tunnel"))
+  (when (get-buffer "*tt-tunnel*") (kill-buffer "*tt-tunnel*"))
   (dolist (f (frame-list))
     (let ((mw (minibuffer-window f)))
       (when (and mw (equal (buffer-name (window-buffer mw)) " *tt-mirror-mini*"))
         (set-window-buffer mw (get-buffer-create " *Minibuf-0*")))))
+  (when (get-buffer " *tt-mirror-mini*") (kill-buffer " *tt-mirror-mini*"))
   (when (and tt-mirror--saved-menu-bar (frame-live-p (car tt-mirror--saved-menu-bar)))
     (set-frame-parameter (car tt-mirror--saved-menu-bar) 'menu-bar-lines
                          (cdr tt-mirror--saved-menu-bar)))
