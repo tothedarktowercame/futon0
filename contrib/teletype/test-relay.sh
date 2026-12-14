@@ -61,12 +61,14 @@ check "fast tunnel failures are reported once per streak" '1' \
 # Bad authenticated lines in one write must not discard the valid key after
 # them.  Invalid sizes must neither resize the frame nor discard later input.
 send '?\C-x ?b ?b ?a ?d ?- ?i ?n ?p ?u ?t (quote return)' 0.5
-emacsclient -s "$T" -e '(progn (process-send-string tt-mirror--connection "(:key [1 2])\n(:key\ngarbage)\n(:key 86)\n") (setq tt-mirror--sent (1+ tt-mirror--sent)))' >/dev/null; sleep 0.5
+emacsclient -s "$T" -e '(let ((n (1+ tt-mirror--sent))) (process-send-string tt-mirror--connection (format "(:key [1 2])\n(:key\ngarbage)\n(:key 86 :n %d)\n" n)) (setq tt-mirror--sent n))' >/dev/null; sleep 0.5
 check "bad key lines are ignored and a later key runs" '"V"' "$(hostbuf bad-input)"
 OLD_SIZE=$(emacsclient -s "$H" -e '(cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame))')
-emacsclient -s "$T" -e '(progn (process-send-string tt-mirror--connection "(:size nil :cols \"x\" :lines 5)\n(:size nil :cols 999999999 :lines 999999999)\n(:key 87)\n") (setq tt-mirror--sent (1+ tt-mirror--sent)))' >/dev/null; sleep 0.5
+emacsclient -s "$T" -e '(let ((n (1+ tt-mirror--sent))) (process-send-string tt-mirror--connection (format "(:size nil :cols \"x\" :lines 5)\n(:size nil :cols 999999999 :lines 999999999)\n(:key 87 :n %d)\n" n)) (setq tt-mirror--sent n))' >/dev/null; sleep 0.5
 check "bad sizes are ignored and a later key runs" "(\"VW\" $OLD_SIZE)" \
   "$(emacsclient -s "$H" -e '(list (with-current-buffer "bad-input" (buffer-string)) (cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame)))')"
+emacsclient -s "$T" -e '(process-send-string tt-mirror--connection "(:key 85)\n")' >/dev/null; sleep 0.4
+check "an old unnumbered key still types" '"VWU"' "$(hostbuf bad-input)"
 
 check "wide characters always make wrapping progress" 't' \
   "$(timeout 2 emacs -Q --batch -l "$HERE/tt-mirror.el" --eval '(princ (let ((wide (tt-mirror--wrap "日本語" 2)) (one (tt-mirror--wrap "abc" 1))) (and (equal (apply (function concat) (mapcar (function car) wide)) "日本語") (seq-every-p (lambda (r) (<= (string-width (car r)) 2)) wide) (equal (mapcar (function car) one) (list "a" "b" "c")) (condition-case nil (progn (tt-mirror--wrap "x" 0) nil) (error t)))))' 2>/dev/null || echo timed-out)"
@@ -100,6 +102,14 @@ check "arrows, capitals and non-ASCII"       '"HELLO world[hyper][super][C-uXép
 send '?\C-x' 2; send '?\C-w' 0.6
 check "C-x, 2 s pause, C-w: prefix waits"  'yes' "$(case "$(mirror)" in *'Write file'*) echo yes;; *) echo no;; esac)"
 send '?\C-g' 0.4
+
+send '?\C-x' 0.5
+check "a paused prefix disables self-insert echo" 'nil' \
+  "$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :self-insert)')"
+(emacsclient -s "$H" -e '(sleep-for 1.2)' >/dev/null &) ; sleep 0.2
+check "the key completing a prefix is not predicted" 'nil' \
+  "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?b) (with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t)))')"
+sleep 1.3; send '?\C-g' 0.4
 
 emacsclient -s "$T" -e '(process-send-string tt-mirror--connection "(:size nil :cols 50 :lines 12)\n")' >/dev/null; sleep 0.8
 check "terminal size resizes the host frame" '(50 . 12)' "$(emacsclient -s "$H" -e '(cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame))')"
@@ -170,6 +180,23 @@ emacsclient -s "$T" -e '(tt-mirror-ping 2)' >/dev/null; sleep 2.5
 check "ping measures round trips"                 '2' "$(emacsclient -s "$T" -e '(length tt-mirror--pings)')"
 emacsclient -s "$H" -e '(progn (cancel-timer tt-mirror--timer) (setq tt-mirror--timer (run-at-time 0 tt-mirror-interval (function tt-mirror--tick))))' >/dev/null
 
+# Another authenticated client must not reset this terminal's key/ack state.
+emacsclient -s "$H" -e "(progn (setq ttr-second (open-network-stream \"second-terminal\" nil \"localhost\" $PORT)) (set-process-filter ttr-second (lambda (_ _))) (process-send-string ttr-second (format \"(:hello %S)\\n\" tt-mirror--token)))" >/dev/null; sleep 0.5
+(emacsclient -s "$H" -e '(sleep-for 1.2)' >/dev/null &) ; sleep 0.2
+check "a second client does not stop first-client echo" 't' \
+  "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?S) (with-current-buffer "*tt-mirror*" (and (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t) t)))')"
+sleep 1.3; emacsclient -s "$H" -e '(when (process-live-p ttr-second) (delete-process ttr-second))' >/dev/null
+send '(quote backspace)' 0.4
+
+# A real wheel event contains an unreadable window object.  It must not be
+# written or counted, and therefore must not suppress the next prediction.
+check "an unreadable wheel event is dropped" '(t t nil)' \
+  "$(emacsclient -s "$T" -e '(let ((sent tt-mirror--sent) (hold tt-mirror--hold) wrote) (cl-letf (((symbol-function (quote process-send-string)) (lambda (_ s) (setq wrote s)))) (let ((last-command-event (list (quote wheel-up) (list (selected-window) 1 (cons 0 0) 0)))) (tt-mirror-type))) (list (= sent tt-mirror--sent) (= hold tt-mirror--hold) wrote))')"
+(emacsclient -s "$H" -e '(sleep-for 1.2)' >/dev/null &) ; sleep 0.2
+check "echo still works after the dropped wheel" 't' \
+  "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (and (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t) t)))')"
+sleep 1.3; send '(quote backspace)' 0.4
+
 # A second terminal on the host (Joe's desk) must not change the mirrored
 # frame.  The desk opens a three-line prompt; snapshots taken meanwhile used
 # to drag it into the mirrored frame, whose minibuffer grew and pushed its
@@ -180,14 +207,23 @@ tmux new-session -d -s "$D" -x 80 -y 20 "TERM=xterm-256color emacsclient -s $H -
 tmux send-keys -t "$D" M-: ; sleep 0.3; tmux send-keys -t "$D" -l '(read-string "one\ntwo\nthree: ")'; tmux send-keys -t "$D" Enter; sleep 0.8
 check "desk prompt is open on the desk"            'yes' "$(case "$(tmux capture-pane -p -t "$D")" in *'three:'*) echo yes;; *) echo no;; esac)"
 check "mirrored minibuffer stays one line"         '1' "$(emacsclient -s "$H" -e '(window-height (minibuffer-window tt-mirror--frame))')"
-tmux send-keys -t "$D" C-g; sleep 0.6
+tmux send-keys -t "$D" C-g
+for _ in $(seq 1 20); do
+  [ "$(emacsclient -s "$H" -e '(and (active-minibuffer-window) t)')" = nil ] && break
+  sleep 0.1
+done
 check "the desk's Quit does not reach the mirror"  'nil' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (and (string-match-p "Quit" (buffer-string)) t))')"
 tmux kill-session -t "$D" 2>/dev/null; sleep 0.3
+FIRST_SENT=$(emacsclient -s "$T" -e 'tt-mirror--sent')
+check "first client's written and acked numbers stay exact" "($FIRST_SENT $FIRST_SENT)" \
+  "$(emacsclient -s "$H" -e '(let ((c (car tt-mirror--clients))) (list (process-get c (quote tt-mirror-key-written)) (process-get c (quote tt-mirror-key-acked))))')"
 
 # The host's bottom line in the terminal's own minibuffer window: one
 # minibuffer line on screen, not the mirrored one plus the local one.
 emacsclient -s "$T" -e '(progn (setq tt-mirror-own-minibuffer t) (tt-mirror-render tt-mirror-last-snapshot))' >/dev/null
 send '?\M-x ?u ?p ?c' 0.6
+check "numbered M-x keys reached the host pty" "$((FIRST_SENT + 4))" "$(emacsclient -s "$H" -e '(process-get (car tt-mirror--clients) (quote tt-mirror-key-written))')"
+check "host is reading the mirrored M-x prompt" 't' "$(emacsclient -s "$H" -e '(and (active-minibuffer-window) (eq (window-frame (active-minibuffer-window)) tt-mirror--frame) t)')"
 check "host minibuffer shown in the local one"      '"M-x upc"' "$(emacsclient -s "$T" -e '(with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max)))')"
 check "and that window shows it"                    't' "$(emacsclient -s "$T" -e '(eq (window-buffer (minibuffer-window)) (get-buffer " *tt-mirror-mini*"))')"
 check "mirror keeps only the host's windows"        "$(emacsclient -s "$H" -e '(window-total-height (frame-root-window tt-mirror--frame))')" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"

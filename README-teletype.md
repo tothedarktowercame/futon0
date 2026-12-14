@@ -286,11 +286,14 @@ local, so `extra-keys.el`
     At first every guess was underlined, which Joe found much more frequent than in
     mosh. The
     host says in each snapshot whether such a key would just insert itself
-    (`:self-insert`: the buffer is writable and `a` runs `self-insert-command`) and
-    how many keys it has read (`:acked`, counted when no input is pending). After a
-    key whose effect is not known (`C-x`, `RET`, ...), nothing is echoed until the
-    host has read it. A guess not confirmed in 2 s is dropped. `tt-mirror-predict`
-    nil turns it off.
+    (`:self-insert`: the buffer is writable, no prefix sequence is in progress,
+    and `a` runs `self-insert-command`) and the number of this terminal's last key
+    executed as part of a complete command (`:acked`). Keys carry a per-connection
+    number, so another terminal cannot reset or advance that acknowledgement.
+    After a key whose effect is not known (`C-x`, `RET`, ...), nothing is echoed
+    until the complete command has run. Mouse and other events that cannot be
+    read back from their printed representation are not sent. A guess not
+    confirmed in 2 s is dropped. `tt-mirror-predict` nil turns it off.
   - Both sockets set `TCP_NODELAY`. `M-x tt-mirror-ping` shows round-trip times.
 
 ### Tests

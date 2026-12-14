@@ -67,9 +67,6 @@
 (defvar tt-mirror--tick-error-reported nil)
 (defvar tt-mirror--host-filter-error-reported nil)
 (defvar tt-mirror--terminal-filter-error-reported nil)
-(defvar tt-mirror--keys-written 0 "Keys written into the host frame's pty.")
-(defvar tt-mirror--acked 0
-  "Keys the host frame has read, as of the last snapshot.")
 (defvar tt-mirror--tick-soon nil "Timer for a snapshot right after a command.")
 (defvar tt-mirror--token nil "Current host authentication token.")
 (defvar tt-mirror--token-file nil "File holding the current host token.")
@@ -219,6 +216,8 @@ not reach it."
   "The body of `tt-mirror-snapshot'."
   (let* ((mini (minibuffer-window frame))
          (selected (frame-selected-window frame))
+         (in-key-sequence (and (eq (selected-frame) frame)
+                               (> (length (this-command-keys-vector)) 0)))
          (windows (sort (window-list frame 'no-minibuf)
                         (lambda (a b)
                           (let ((ea (window-edges a)) (eb (window-edges b)))
@@ -247,9 +246,13 @@ not reach it."
           ;; cursor is; the terminal echoes such keys before the host
           ;; answers (see `tt-mirror--predict').
           :self-insert (with-current-buffer (window-buffer selected)
-                         (and (not buffer-read-only)
-                              (eq (key-binding "a") 'self-insert-command)))
-          :acked tt-mirror--acked)))
+                         (and (not in-key-sequence)
+                              (not buffer-read-only)
+                              (eq (key-binding "a") 'self-insert-command))))))
+
+(defun tt-mirror--client-snapshot (proc snapshot)
+  "Return SNAPSHOT with PROC's executed key number."
+  (append snapshot (list :acked (or (process-get proc 'tt-mirror-key-acked) 0))))
 
 (defun tt-mirror--send (proc snapshot)
   "Send SNAPSHOT to PROC as its single outstanding numbered message."
@@ -292,11 +295,12 @@ for the heartbeat's answer before its snapshot could go."
 
 (defun tt-mirror--offer (proc snapshot)
   "Send latest SNAPSHOT to PROC if its one-message slot is free."
-  (when (and (process-live-p proc)
-             (tt-mirror--slot-free-p proc)
-             (not (equal-including-properties
-                   snapshot (process-get proc 'tt-mirror-last-snapshot))))
-    (tt-mirror--send proc snapshot)))
+  (let ((snapshot (tt-mirror--client-snapshot proc snapshot)))
+    (when (and (process-live-p proc)
+               (tt-mirror--slot-free-p proc)
+               (not (equal-including-properties
+                     snapshot (process-get proc 'tt-mirror-last-snapshot))))
+      (tt-mirror--send proc snapshot))))
 
 (defun tt-mirror--tick ()
   "Run one protected host tick, cancelling its timer after repeated errors."
@@ -321,10 +325,6 @@ for the heartbeat's answer before its snapshot could go."
 (defun tt-mirror--tick-1 ()
   "Offer the latest snapshot to clients and enforce client liveness."
   (when (and tt-mirror--clients (frame-live-p tt-mirror--frame))
-    ;; With no input pending, every key written to the pty has been read
-    ;; by the frame's command loop, so the snapshot shows its effect.
-    (unless (input-pending-p)
-      (setq tt-mirror--acked tt-mirror--keys-written))
     (let ((snap (tt-mirror-snapshot tt-mirror--frame))
           (now (float-time)))
       (unless (equal-including-properties snap tt-mirror--last)
@@ -340,29 +340,36 @@ for the heartbeat's answer before its snapshot could go."
           (delete-process c)
           (setq tt-mirror--clients (delq c tt-mirror--clients)))
          ((tt-mirror--slot-free-p c)
-          (cond
-           ((not (equal-including-properties
-                  snap (process-get c 'tt-mirror-last-snapshot)))
-            (tt-mirror--send c snap))
-           ((and (not (process-get c 'tt-mirror-outstanding))
-                 (> (- now (or (process-get c 'tt-mirror-last-send) 0))
-                    tt-mirror-heartbeat-interval))
-            (tt-mirror--send-heartbeat c)))))))))
+          (let ((client-snap (tt-mirror--client-snapshot c snap)))
+            (cond
+             ((not (equal-including-properties
+                    client-snap (process-get c 'tt-mirror-last-snapshot)))
+              (tt-mirror--send c client-snap))
+             ((and (not (process-get c 'tt-mirror-outstanding))
+                   (> (- now (or (process-get c 'tt-mirror-last-send) 0))
+                      tt-mirror-heartbeat-interval))
+              (tt-mirror--send-heartbeat c))))))))))
 
 (defun tt-mirror--after-command ()
   "After a command in the mirrored frame, send a snapshot without waiting.
 The snapshot is taken from a timer so that redisplay, which moves
 `window-start', has run first: `read_char' runs zero-delay timers before
 it redisplays, so the delay is not zero."
-  (when (and tt-mirror--clients
-             (timerp tt-mirror--timer)
-             (eq (selected-frame) tt-mirror--frame)
-             (not tt-mirror--tick-soon))
-    (setq tt-mirror--tick-soon
-          (run-at-time 0.005 nil
-                       (lambda ()
-                         (setq tt-mirror--tick-soon nil)
-                         (tt-mirror--tick))))))
+  (when (and tt-mirror--clients (eq (selected-frame) tt-mirror--frame))
+    ;; This hook runs only after a complete command, never while Emacs is
+    ;; waiting for the rest of a prefix key sequence.
+    ;; If several messages were written before the command loop caught up,
+    ;; do not acknowledge their highest number after only the first command.
+    (unless (input-pending-p)
+      (dolist (c tt-mirror--clients)
+        (process-put c 'tt-mirror-key-acked
+                     (or (process-get c 'tt-mirror-key-written) 0))))
+    (when (and (timerp tt-mirror--timer) (not tt-mirror--tick-soon))
+      (setq tt-mirror--tick-soon
+            (run-at-time 0.005 nil
+                         (lambda ()
+                           (setq tt-mirror--tick-soon nil)
+                           (tt-mirror--tick)))))))
 
 (defun tt-mirror--accept (proc _msg)
   "Sentinel for the server: track new and closed connections."
@@ -512,7 +519,7 @@ it redisplays, so the delay is not zero."
   "Return non-nil when EVENT has a supported shape and can be encoded."
   (and (or (integerp event) (and (symbolp event) event))
        (condition-case nil
-           (progn (tt-mirror-encode event) t)
+           (> (length (tt-mirror-encode event)) 0)
          (error nil))))
 
 (defun tt-mirror--host-line (proc line)
@@ -532,10 +539,11 @@ it redisplays, so the delay is not zero."
               (process-put proc 'tt-mirror-outstanding nil)
               (process-put proc 'tt-mirror-last-snapshot nil)
               (process-put proc 'tt-mirror-last-send (float-time))
+              (process-put proc 'tt-mirror-key-written 0)
+              (process-put proc 'tt-mirror-key-acked 0)
               (push proc tt-mirror--clients)
-              (setq tt-mirror--keys-written 0 tt-mirror--acked 0)
               (when (frame-live-p tt-mirror--frame)
-                (tt-mirror--send proc (tt-mirror-snapshot tt-mirror--frame))))
+                (tt-mirror--offer proc (tt-mirror-snapshot tt-mirror--frame))))
           (delete-process proc))
       (when (and complete (proper-list-p msg))
         (pcase (car-safe msg)
@@ -548,13 +556,23 @@ it redisplays, so the delay is not zero."
              (process-put proc 'tt-mirror-outstanding-at nil)
              (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
           (:key
-           (when (and (= (length msg) 2)
-                      (tt-mirror--valid-event-p (cadr msg))
-                      (process-live-p tt-mirror--pty))
-             (when (frame-live-p tt-mirror--frame)
-               (select-frame tt-mirror--frame 'norecord))
-             (process-send-string tt-mirror--pty (tt-mirror-encode (cadr msg)))
-             (setq tt-mirror--keys-written (1+ tt-mirror--keys-written))))
+           (let ((numbered (and (= (length msg) 4)
+                                (eq (nth 2 msg) :n)
+                                (integerp (nth 3 msg))
+                                (> (nth 3 msg) 0))))
+             ;; Two-element messages are accepted for older terminals.  They
+             ;; type normally but cannot participate in exact local echo.
+             (when (and (or (= (length msg) 2) numbered)
+                        (tt-mirror--valid-event-p (cadr msg))
+                        (process-live-p tt-mirror--pty))
+               (when (frame-live-p tt-mirror--frame)
+                 (select-frame tt-mirror--frame 'norecord))
+               (process-send-string tt-mirror--pty (tt-mirror-encode (cadr msg)))
+               (when numbered
+                 (process-put proc 'tt-mirror-key-written
+                              (max (nth 3 msg)
+                                   (or (process-get proc 'tt-mirror-key-written)
+                                       0)))))))
           (:ping
            (when (and (= (length msg) 2) (numberp (cadr msg)))
              (process-send-string proc (format "(:pong %S)\n" (cadr msg)))))
@@ -1114,15 +1132,27 @@ different local file.")
 (defun tt-mirror-send-event (event)
   "Send EVENT to the host, where it is typed into the mirrored frame.
 With no connection, say so rather than drop the key silently."
-  (unless (process-live-p tt-mirror--connection)
-    (message "tt-mirror: not connected%s; C-] gives the keys back here"
-             (if tt-mirror--want " (reconnecting)" "")))
-  (when (process-live-p tt-mirror--connection)
-    (let ((print-escape-newlines t) (print-escape-control-characters t))
-      (process-send-string tt-mirror--connection
-                           (concat (prin1-to-string (list :key event)) "\n"))
-      (setq tt-mirror--sent (1+ tt-mirror--sent))
-      (tt-mirror--predict event))))
+  (when (tt-mirror--sendable-event-p event)
+    (unless (process-live-p tt-mirror--connection)
+      (message "tt-mirror: not connected%s; C-] gives the keys back here"
+               (if tt-mirror--want " (reconnecting)" "")))
+    (when (process-live-p tt-mirror--connection)
+      (let ((print-escape-newlines t) (print-escape-control-characters t))
+        (setq tt-mirror--sent (1+ tt-mirror--sent))
+        (process-send-string
+         tt-mirror--connection
+         (concat (prin1-to-string (list :key event :n tt-mirror--sent)) "\n"))
+        (tt-mirror--predict event)))))
+
+(defun tt-mirror--sendable-event-p (event)
+  "Return non-nil if EVENT can round-trip over the wire and be encoded."
+  (and (tt-mirror--valid-event-p event)
+       (condition-case nil
+           (let* ((printed (prin1-to-string event))
+                  (read-back (read-from-string printed)))
+             (and (= (cdr read-back) (length printed))
+                  (equal event (car read-back))))
+         (error nil))))
 
 (defun tt-mirror--predict (event)
   "Echo EVENT locally if the host would just insert it.
