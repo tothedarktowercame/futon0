@@ -914,7 +914,11 @@ different local file.")
     (string-trim
      (if ssh-host
          (with-temp-buffer
-           (unless (zerop (call-process "ssh" nil t nil ssh-host "cat" file))
+           ;; This call blocks Emacs, so never let ssh prompt or wait long.
+           (unless (zerop (call-process "ssh" nil t nil
+                                        "-o" "BatchMode=yes"
+                                        "-o" "ConnectTimeout=5"
+                                        ssh-host "cat" file))
              (error "tt-mirror: could not fetch token from %s" ssh-host))
            (buffer-string))
        (with-temp-buffer
@@ -927,9 +931,15 @@ different local file.")
                      (read-number "Port: " 7099)))
   (setq tt-mirror--partial ""
         tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil)
+  ;; Connect before fetching the token: the connection fails at once when
+  ;; the tunnel is down, while the (blocking) fetch would wait on the network
+  ;; at every retry.
   (let* ((ssh-host (and tt-mirror--want tt-mirror-ssh-host))
-         (token (funcall tt-mirror-token-fetch-function ssh-host port))
-         (proc (open-network-stream "tt-mirror-client" nil host port)))
+         (proc (open-network-stream "tt-mirror-client" nil host port))
+         (token (condition-case err
+                    (funcall tt-mirror-token-fetch-function ssh-host port)
+                  (error (delete-process proc)
+                         (signal (car err) (cdr err))))))
     (ignore-errors (set-network-process-option proc :nodelay t))
     (set-process-coding-system proc 'utf-8 'utf-8)
     (set-process-filter proc #'tt-mirror--filter)
