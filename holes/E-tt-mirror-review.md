@@ -32,6 +32,9 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P3 done: f5922728 (C-x C-c in the mirror frame stops mirroring; reviewed by
+  sending C-x C-c then "yes" from a client: the P2 host died, the P3 host
+  lived and removed its advice).
 - P2 done: 6d80f9c3, review fix in the next commit (snapshots may overtake an
   unanswered heartbeat). Neither codex-24 nor claude-29 could reproduce H1's
   stall directly: at 120x30 with 20 snapshots/s, a never-reading client did
