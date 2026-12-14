@@ -84,6 +84,17 @@
       (error "tt-mirror: openssl could not generate an authentication token"))
     (string-trim (buffer-string))))
 
+(defun tt-mirror--new-client-id ()
+  "Return a random 32-hex-digit connection id, with no external program.
+Unlike the token it is not a secret (the token still guards every channel),
+and the terminal side may have no openssl: Android Emacs does not, and a
+client id made with `tt-mirror--new-token' failed there after the snapshot
+connection had opened, leaving it open with no hello on every retry."
+  (substring (secure-hash 'sha256
+                          (format "%S %S %S %S" (random t) (float-time)
+                                  (emacs-pid) (random most-positive-fixnum)))
+             0 32))
+
 (defun tt-mirror--same-token-p (a b)
   "Return non-nil if strings A and B are equal, comparing all their bytes."
   (when (and (stringp a) (stringp b) (= (length a) (length b)))
@@ -1516,7 +1527,7 @@ different local file.")
                     (funcall tt-mirror-token-fetch-function ssh-host port)
                   (error (delete-process proc)
                          (signal (car err) (cdr err)))))
-         (client-id (tt-mirror--new-token)))
+         (client-id (tt-mirror--new-client-id)))
     (ignore-errors (set-network-process-option proc :nodelay t))
     (set-process-coding-system proc 'utf-8 'utf-8)
     (set-process-filter proc #'tt-mirror--filter)

@@ -32,6 +32,17 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- D1d done: 285af8f0 (the host filter ignores (:key ...), never selects a
+  frame, writes no keys; a lost input channel drops both channels and
+  reconnects; D1c's after-command resync and the global
+  `multiple-terminals-merge-keyboards` override removed, so phone and desk
+  prompts stay separate). Reviewed: no select-frame/select-window/key write
+  in `tt-mirror--host-line`; a raw authenticated (:key 112) typed nothing
+  while direct input typed "ok". Review commit: live finding (1) ported
+  (`tt-mirror--new-client-id`, pure Elisp, with a check that fails if it
+  calls a program). test-relay 122: one run failed the tmux host-start check
+  and the M1 check together again (load ~16), two reruns passed; the pair
+  shares daemon L, so the M1 failure follows the first. To fix in D1e.
 - Live findings, 2026-12-14 evening (deployed from pinned copies under
   ~/storage/tt-mirror-deploy/, not the working checkout, after a version skew
   between loaded Lisp and the checkout's phoneclient broke a restart):

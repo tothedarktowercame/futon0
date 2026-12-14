@@ -181,6 +181,10 @@ check "a closed key channel stops mirroring" '(nil nil)' \
 emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 70 14)" >/dev/null; sleep 0.5
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
 
+# The terminal side must not need openssl (Android Emacs has none).
+check "terminal client id needs no external program" '(t 32)' \
+  "$(emacsclient -s "$T" -e '(cl-letf (((symbol-function (quote call-process)) (lambda (&rest _) (error "no programs")))) (let ((id (tt-mirror--new-client-id))) (list (and (string-match-p "\\`[[:xdigit:]]+\\'"'"'" id) t) (length id))))')"
+
 check "host and terminal interactive defaults agree" '((7097) (7097) 7097)' \
   "$(emacsclient -s "$T" -e '(condition-case nil (cl-letf (((symbol-function (quote read-number)) (lambda (_ default) default))) (list (eval (cadr (interactive-form (quote tt-mirror-host-start)))) (eval (cadr (interactive-form (quote tt-mirror-start)))) tt-mirror-default-port)) (error nil))')"
 
