@@ -309,7 +309,7 @@ local, so `extra-keys.el`
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
-`contrib/teletype/test-relay.sh` (55 checks; host-held pty, terminal does all the
+`contrib/teletype/test-relay.sh` (108 checks; helper-owned pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by

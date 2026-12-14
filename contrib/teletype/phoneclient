@@ -1,0 +1,190 @@
+#!/usr/bin/env python3
+"""Own and continuously drain an Emacs tty frame's pseudo-terminal."""
+
+import argparse
+import errno
+import fcntl
+import os
+import pty
+import selectors
+import signal
+import socket
+import stat
+import struct
+import termios
+
+MAX_LINE = 16_384
+MAX_QUEUE = 65_536
+
+
+def remove_stale_socket(path):
+    try:
+        mode = os.lstat(path).st_mode
+    except FileNotFoundError:
+        return
+    if not stat.S_ISSOCK(mode):
+        raise RuntimeError(f"refusing to replace non-socket {path}")
+    probe = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        probe.connect(path)
+    except OSError as exc:
+        if exc.errno not in (errno.ECONNREFUSED, errno.ENOENT):
+            raise
+    else:
+        raise RuntimeError(f"control socket already in use: {path}")
+    finally:
+        probe.close()
+    os.unlink(path)
+
+
+def set_size(master, cols, lines, emacs_pid):
+    if not (1 <= cols <= 1000 and 1 <= lines <= 1000):
+        raise ValueError("invalid terminal size")
+    fcntl.ioctl(master, termios.TIOCSWINSZ,
+                struct.pack("HHHH", lines, cols, 0, 0))
+    os.kill(emacs_pid, signal.SIGWINCH)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--socket", required=True)
+    parser.add_argument("--cols", required=True, type=int)
+    parser.add_argument("--lines", required=True, type=int)
+    parser.add_argument("--emacs-pid", required=True, type=int)
+    args = parser.parse_args()
+
+    directory = os.path.dirname(args.socket)
+    os.makedirs(directory, mode=0o700, exist_ok=True)
+    os.chmod(directory, 0o700)
+    remove_stale_socket(args.socket)
+
+    master, slave = pty.openpty()
+    fcntl.ioctl(master, termios.TIOCSWINSZ,
+                struct.pack("HHHH", args.lines, args.cols, 0, 0))
+    os.set_blocking(master, False)
+
+    listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    clients = {}
+    selector = selectors.DefaultSelector()
+    queue = bytearray()
+    ready = False
+    stdin_buffer = bytearray()
+    try:
+        listener.bind(args.socket)
+        os.chmod(args.socket, 0o600)
+        listener.listen()
+        listener.setblocking(False)
+
+        os.set_blocking(0, False)
+        selector.register(0, selectors.EVENT_READ, "stdin")
+        selector.register(master, selectors.EVENT_READ, "master")
+        selector.register(listener, selectors.EVENT_READ, "listener")
+        print(os.ttyname(slave), flush=True)
+
+        running = True
+        while running:
+            for key, mask in selector.select():
+                if key.data == "stdin":
+                    try:
+                        data = os.read(0, 4096)
+                    except BlockingIOError:
+                        continue
+                    if not data:
+                        running = False
+                        break
+                    stdin_buffer.extend(data)
+                    while b"\n" in stdin_buffer:
+                        line, _, rest = stdin_buffer.partition(b"\n")
+                        stdin_buffer[:] = rest
+                        if line == b"READY" and not ready:
+                            os.close(slave)
+                            slave = -1
+                            ready = True
+                elif key.data == "listener":
+                    client, _ = listener.accept()
+                    client.setblocking(False)
+                    clients[client] = bytearray()
+                    selector.register(client, selectors.EVENT_READ, "client")
+                elif key.data == "master":
+                    if mask & selectors.EVENT_READ:
+                        try:
+                            # Bound each drain turn so queued input also gets a
+                            # chance when redisplay produces output continuously.
+                            for _ in range(16):
+                                output = os.read(master, 65_536)
+                                if not output:
+                                    running = False
+                                    break
+                        except BlockingIOError:
+                            pass
+                        except OSError as exc:
+                            if ready and exc.errno in (errno.EIO, errno.EBADF):
+                                running = False
+                                break
+                            if exc.errno not in (errno.EIO, errno.EBADF):
+                                raise
+                    if mask & selectors.EVENT_WRITE and queue:
+                        try:
+                            count = os.write(master, queue)
+                        except BlockingIOError:
+                            count = 0
+                        del queue[:count]
+                        if not queue:
+                            selector.modify(master, selectors.EVENT_READ,
+                                            "master")
+                else:
+                    client = key.fileobj
+                    try:
+                        data = client.recv(4096)
+                    except BlockingIOError:
+                        continue
+                    if not data:
+                        selector.unregister(client)
+                        clients.pop(client, None)
+                        client.close()
+                        continue
+                    buffer = clients[client]
+                    buffer.extend(data)
+                    close_client = len(buffer) > MAX_LINE
+                    while not close_client and b"\n" in buffer:
+                        line, _, rest = buffer.partition(b"\n")
+                        buffer[:] = rest
+                        parts = line.split()
+                        try:
+                            if len(parts) == 2 and parts[0] == b"KEY":
+                                payload = bytes.fromhex(parts[1].decode("ascii"))
+                                if not payload or len(queue) + len(payload) > MAX_QUEUE:
+                                    close_client = True
+                                else:
+                                    queue.extend(payload)
+                                    selector.modify(
+                                        master,
+                                        selectors.EVENT_READ | selectors.EVENT_WRITE,
+                                        "master")
+                            elif len(parts) == 3 and parts[0] == b"SIZE":
+                                set_size(master, int(parts[1]), int(parts[2]),
+                                         args.emacs_pid)
+                            else:
+                                close_client = True
+                        except (UnicodeError, ValueError, OSError):
+                            close_client = True
+                    if close_client:
+                        selector.unregister(client)
+                        clients.pop(client, None)
+                        client.close()
+    finally:
+        for client in list(clients):
+            client.close()
+        listener.close()
+        if slave >= 0:
+            os.close(slave)
+        os.close(master)
+        selector.close()
+        try:
+            os.unlink(args.socket)
+        except FileNotFoundError:
+            pass
+
+
+if __name__ == "__main__":
+    main()
