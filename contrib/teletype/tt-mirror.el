@@ -307,8 +307,12 @@ for the heartbeat's answer before its snapshot could go."
        (setq tt-mirror--tick-error-reported t)
        (message "tt-mirror: tick failed: %s" (error-message-string err)))
      (when (>= tt-mirror--tick-errors tt-mirror-tick-error-limit)
-       (when (timerp tt-mirror--timer) (cancel-timer tt-mirror--timer))
-       (setq tt-mirror--timer nil))
+       ;; Stop serving altogether: with no snapshots the terminals would
+       ;; show a frozen picture while their keys still ran here unseen.
+       ;; `tt-mirror-stop' sends (:bye), so they detach and say so.
+       (message "tt-mirror: %d tick failures in a row; stopped mirroring"
+                tt-mirror--tick-errors)
+       (tt-mirror-stop))
      nil)))
 
 (defun tt-mirror--tick-1 ()

@@ -32,6 +32,12 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P4 done: 8305a483, review fix in the next commit (after 20 failed ticks in
+  a row the host now stops mirroring with (:bye) rather than only cancelling
+  the timer, which left terminals frozen while their keys still ran).
+  Reviewed by sending (:key [1 2]), a broken line, bad sizes, then "ok" in
+  one write: P3 lost the "ok" and its wrap of "日本語x" at width 2 hung; P4
+  typed "ok" and wrapped at widths 1-4.
 - P3 done: f5922728 (C-x C-c in the mirror frame stops mirroring; reviewed by
   sending C-x C-c then "yes" from a client: the P2 host died, the P3 host
   lived and removed its advice).
