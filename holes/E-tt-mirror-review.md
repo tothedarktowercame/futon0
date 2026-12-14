@@ -94,6 +94,34 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
   for D1: reproduce with `/tmp/tt-handoff/stall/probe.sh` (scratch). Extensions (E1-E13 in the
 report) come after.
 
+## Queue after D1 (Joe, 2026-12-14: "queue those up")
+
+Deploy P1-P9 plus D1a to the phone and emacs-graph together once D1a is
+reviewed. Then D1b-D1e, then this queue, one packet at a time, each reviewed
+by claude-29 before the next is sent. Already done: E1 (= D1), E2 (P1), E3
+(P2), E4 (P6), most of E5 (P7-P9).
+
+| # | Packet | From | Why here |
+|---|--------|------|----------|
+| Q1 | Measure key-to-screen latency, local Emacs and through the mirror, on the phone; split network time from redraw time | L-section note | Discovery only; decides whether L1/L2 or E7 helps most |
+| Q2 | Minibuffer overlays: `before-string`/`after-string`, so vertico/icomplete candidates show | E6, first half | Completion is unusable on the phone without it |
+| Q3 | Region, isearch and hl-line overlay faces as face spans | E6, second half | What you see when selecting or searching |
+| Q4 | `line-prefix`/`wrap-prefix` | rest of E5 | org-indent and visual-line buffers |
+| Q5 | Row-level deltas against the last acknowledged snapshot | E7 | Kilobytes to tens of bytes per key on the phone link |
+| Q6 | Line mode, host half: report the input region's bounds and whether it is a prompt | L2 | Local typing speed at REPL prompts |
+| Q7 | Line mode, terminal half: local edit area over that line, handover when the host changes it | L2 | as Q6 |
+| Q8 | Predict DEL and motion keys | L1 = E8 | Fewer round trips while typing a line elsewhere |
+| Q9 | Mouse and touch: taps to host row/column as xterm mouse sequences | E11 | Use the mirror without the keyboard |
+| Q10 | Try `emacsclient -t` on phoneclient's tty instead of `make-frame` (discovery) | claude-29, D1a dispatch | An ordinary client frame: C-x C-c closes only it; P3's advice could go |
+| Q11 | Split into host and terminal packages; host as a minor mode that undoes itself | E13 | The phone loads no host code |
+| Q12 | Recording and replay of snapshots under ~/storage | E10 | Layout regression fixtures; safe only after P7 |
+| Q13 | Several viewers, one holding the keyboard | E9 | Needed for L4 |
+| Q14 | L4: two phones on two monitors as terminals onto one Zone daemon; "send buffer to the other screen", "take the keyboard" | Joe's window-manager idea | Waits for phone1's screen |
+| Q15 | Agency websocket transport | E12 | Server work, unsized; ask Joe before starting |
+
+Not queued: L3 (a local copy of the whole buffer). Commands would run on
+the phone, which breaks for process buffers, and TRAMP already covers files.
+
 ## Extensions: typing at local speed (Joe and claude-29, 2026-12-14)
 
 Joe noticed he types noticeably faster in the phone's own Emacs than in mosh
