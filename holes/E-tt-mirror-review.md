@@ -32,6 +32,16 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P10 done: 09be376f (line-number gutter: width = line-number-display-width
+  + 2, per-row numbers for absolute/relative/visual, blank on continuation
+  rows, line-number faces; cursor column includes the gutter). Reviewed on
+  a private 53-column host with six 72-column lines and numbers on: terminal
+  rows equal the host's vertical-motion rows (48 chars + `\`) after a
+  4-column gutter, continuation gutters blank, cursor at host column 60 shown
+  at terminal column 16 of row 5 (12 + 4). Cost: at the end of a 7 MB
+  buffer a snapshot takes about 9 ms with numbers on, 1 ms off. claude-29
+  tried counting lines from the window's first row instead of per row; it
+  measured slower (about 20 ms), so it was not kept. No changes.
 - P11 done: 46f69915 (live findings 3 and 4: suspend-frame/suspend-tty
   advised while serving, so C-z in the mirror frame shows a message;
   control keys with no tty byte go as xterm modifyOtherKeys
