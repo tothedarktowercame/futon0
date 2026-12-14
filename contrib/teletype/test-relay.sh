@@ -46,6 +46,18 @@ emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sle
 check "host transport processes do not query on exit" '(nil nil nil)' \
   "$(emacsclient -s "$H" -e '(mapcar (function process-query-on-exit-flag) (list (car tt-mirror--clients) tt-mirror--server tt-mirror--pty))')"
 
+check "host and terminal interactive defaults agree" '((7097) (7097) 7097)' \
+  "$(emacsclient -s "$T" -e '(condition-case nil (cl-letf (((symbol-function (quote read-number)) (lambda (_ default) default))) (list (eval (cadr (interactive-form (quote tt-mirror-host-start)))) (eval (cadr (interactive-form (quote tt-mirror-start)))) tt-mirror--port)) (error nil))')"
+
+# Stub start-process so this inspects the ssh argv without contacting a host.
+check "tunnel ssh is noninteractive and bounded" '(yes yes)' \
+  "$(emacsclient -s "$T" -e '(let ((real (symbol-function (quote start-process))) args proc) (cl-letf (((symbol-function (quote start-process)) (lambda (&rest a) (setq args a proc (funcall real "tt-tunnel-argv" "*tt-tunnel-argv*" "sleep" "10"))))) (tt-mirror--start-tunnel) (prog1 (list (if (member "BatchMode=yes" args) (quote yes) (quote no)) (if (seq-some (lambda (x) (and (stringp x) (string-prefix-p "ConnectTimeout=" x))) args) (quote yes) (quote no))) (delete-process proc))))')"
+
+# Replace ssh with a local shell that fails immediately.  Its two failures are
+# one streak, so exactly one diagnostic points at the tunnel buffer.
+check "fast tunnel failures are reported once per streak" '1' \
+  "$(emacsclient -s "$T" -e '(let ((real (symbol-function (quote start-process))) (start (with-current-buffer (get-buffer-create "*Messages*") (point-max)))) (when (get-buffer "*tt-tunnel*") (kill-buffer "*tt-tunnel*")) (setq tt-mirror--want t tt-mirror--tunnel-failure-reported nil) (cl-letf (((symbol-function (quote start-process)) (lambda (name buffer &rest _) (funcall real name buffer "sh" "-c" "echo stub-tunnel-error; exit 255")))) (dotimes (_ 2) (let ((p (tt-mirror--start-tunnel))) (while (process-live-p p) (accept-process-output p 0.1)) (accept-process-output p 0.1)))) (setq tt-mirror--want nil) (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer)) (setq tt-mirror--retry-timer nil) (with-current-buffer "*Messages*" (how-many "tt-mirror: ssh tunnel failed; see \\*tt-tunnel\\*" start (point-max))))')"
+
 # Bad authenticated lines in one write must not discard the valid key after
 # them.  Invalid sizes must neither resize the frame nor discard later input.
 send '?\C-x ?b ?b ?a ?d ?- ?i ?n ?p ?u ?t (quote return)' 0.5

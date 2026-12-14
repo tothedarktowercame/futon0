@@ -7,7 +7,7 @@
 ;;
 ;; Host side (the Emacs with the state, e.g. a daemon on Zone):
 ;;
-;;   (tt-mirror-serve FRAME 7099)
+;;   (tt-mirror-serve FRAME 7097)
 ;;
 ;; The host writes a per-run token under ~/.cache/tt-mirror/.  A terminal
 ;; must send (:hello "TOKEN") as its first line; only then does the host send
@@ -17,9 +17,9 @@
 ;; minibuffer/echo area.  When the snapshot changed, it is sent to every
 ;; connected terminal as one line of printed Lisp.
 ;;
-;; Terminal side (e.g. Emacs on a phone, with `ssh -L 7099:localhost:7099 zone'):
+;; Terminal side (e.g. Emacs on a phone, with `ssh -L 7097:localhost:7097 zone'):
 ;;
-;;   (tt-mirror-connect "localhost" 7099)
+;;   (tt-mirror-connect "localhost" 7097)
 ;;
 ;; draws the snapshots into the buffer *tt-mirror*.
 ;;
@@ -42,6 +42,9 @@
 (defgroup tt-mirror nil
   "Show one Emacs frame inside another Emacs."
   :group 'convenience)
+
+(defvar tt-mirror-default-port 7097
+  "Default TCP port used by both the mirror host and terminal.")
 
 ;;;; Host side
 
@@ -589,7 +592,7 @@ on that tty rather than with `emacsclient -t': a server-made frame is
 selected on arrival, and when this was called from a terminal (M-: in
 a tty frame) that terminal stopped taking input until C-g (2026-12-14,
 emacs-graph)."
-  (interactive (list (read-number "Port: " 7097)))
+  (interactive (list (read-number "Port: " tt-mirror-default-port)))
   (tt-mirror-host-stop)
   (let* ((proc (make-process :name "tt-mirror-pty"
                              :command '("sleep" "infinity")
@@ -1080,7 +1083,7 @@ different local file.")
 (defun tt-mirror-connect (host port)
   "Connect to a mirroring host at HOST PORT and show *tt-mirror*."
   (interactive (list (read-string "Host: " "localhost")
-                     (read-number "Port: " 7099)))
+                     (read-number "Port: " tt-mirror-default-port)))
   (setq tt-mirror--partial ""
         tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil
         tt-mirror--terminal-filter-error-reported nil)
@@ -1203,8 +1206,9 @@ window (see `tt-mirror-own-minibuffer')."
 ;;; connection up, restarting either one when it dies, until
 ;;; `tt-mirror-quit'.
 
-(defvar tt-mirror--port 7099)
+(defvar tt-mirror--port tt-mirror-default-port)
 (defvar tt-mirror--retry-timer nil)
+(defvar tt-mirror--tunnel-failure-reported nil)
 
 (defvar tt-mirror-hide-menu-bar t
   "Non-nil means hide this frame's menu bar while `tt-mirror-start' runs.
@@ -1216,16 +1220,41 @@ The host frame has its own; the line is better given to the mirror.")
 (defvar tt-mirror--saved-menu-bar nil
   "(FRAME . MENU-BAR-LINES) to restore on `tt-mirror-quit'.")
 
+(defun tt-mirror--tunnel-sentinel (proc _event)
+  "Report a quick failed ssh PROC once, then schedule a retry."
+  (unless (process-live-p proc)
+    (let* ((buffer (process-buffer proc))
+           (start (or (process-get proc 'tt-mirror-output-start) 1))
+           (output (and (buffer-live-p buffer)
+                        (with-current-buffer buffer
+                          (buffer-substring-no-properties
+                           (min start (point-max)) (point-max))))))
+      (when (and tt-mirror--want
+                 (eq (process-status proc) 'exit)
+                 (not (zerop (process-exit-status proc)))
+                 (< (- (float-time)
+                       (or (process-get proc 'tt-mirror-started-at) 0))
+                    10)
+                 (not (string-empty-p (string-trim (or output ""))))
+                 (not tt-mirror--tunnel-failure-reported))
+        (setq tt-mirror--tunnel-failure-reported t)
+        (message "tt-mirror: ssh tunnel failed; see *tt-tunnel*")))
+    (tt-mirror--schedule-retry)))
+
 (defun tt-mirror--start-tunnel ()
   "Start the ssh tunnel to `tt-mirror-ssh-host'."
   (let ((proc (start-process
                "tt-tunnel" "*tt-tunnel*" "ssh" "-N"
+               "-o" "BatchMode=yes" "-o" "ConnectTimeout=5"
                "-o" "ExitOnForwardFailure=yes"
                "-o" "ServerAliveInterval=15" "-o" "ServerAliveCountMax=2"
                "-L" (format "%d:localhost:%d" tt-mirror--port tt-mirror--port)
                tt-mirror-ssh-host)))
     (set-process-query-on-exit-flag proc nil)
-    (set-process-sentinel proc (lambda (_p _e) (tt-mirror--schedule-retry)))
+    (process-put proc 'tt-mirror-started-at (float-time))
+    (process-put proc 'tt-mirror-output-start
+                 (with-current-buffer (process-buffer proc) (point-max)))
+    (set-process-sentinel proc #'tt-mirror--tunnel-sentinel)
     proc))
 
 (defun tt-mirror--schedule-retry ()
@@ -1243,17 +1272,19 @@ The host frame has its own; the line is better given to the mirror.")
     (unless (process-live-p tt-mirror--connection)
       (condition-case nil
           (let ((proc (tt-mirror-connect "localhost" tt-mirror--port)))
+            (setq tt-mirror--tunnel-failure-reported nil)
             (set-process-sentinel proc (lambda (_p _e) (tt-mirror--schedule-retry))))
         ;; The tunnel may not be listening yet.
         (error (tt-mirror--schedule-retry))))))
 
 (defun tt-mirror-start (&optional port)
-  "Mirror and type into the host on PORT (default 7099), staying connected.
+  "Mirror and type into the host on PORT, staying connected.
 Opens an ssh tunnel to `tt-mirror-ssh-host', shows *tt-mirror* with
 input on, and reconnects whenever the tunnel or connection drops."
-  (interactive)
+  (interactive (list (read-number "Port: " tt-mirror-default-port)))
   (setq tt-mirror--want t
-        tt-mirror--port (or port 7099))
+        tt-mirror--port (or port tt-mirror-default-port)
+        tt-mirror--tunnel-failure-reported nil)
   (when (and tt-mirror-hide-menu-bar (null tt-mirror--saved-menu-bar))
     (setq tt-mirror--saved-menu-bar
           (cons (selected-frame) (frame-parameter nil 'menu-bar-lines)))

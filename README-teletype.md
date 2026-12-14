@@ -157,8 +157,13 @@ On the terminal (e.g. Emacs on phone2, which runs Termux's ssh):
 ```elisp
 (load ".../tt-mirror.el")
 (setq tt-mirror-ssh-host "zone")
-(tt-mirror-start 7097)           ; tunnel + mirror + typing, reconnecting on its own
+(tt-mirror-start)                ; port 7097, reconnecting on its own
 ```
+
+Both interactive start commands use `tt-mirror-default-port` (7097); either
+still accepts an explicit port from Lisp. The ssh tunnel uses batch mode and a
+five-second connection timeout, so authentication or host-key trouble is
+reported with a pointer to `*tt-tunnel*` instead of waiting for a prompt.
 
 The terminal fetches that token from `zone` over ssh before each connection,
 including reconnects after a host restart, then authenticates before the host
