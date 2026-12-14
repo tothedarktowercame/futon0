@@ -23,7 +23,7 @@ emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" \
   --eval '(global-set-key (kbd "H-a") (lambda () (interactive) (insert "[hyper]")))' \
   --eval '(global-set-key (kbd "s-a") (lambda () (interactive) (insert "[super]")))' \
   --eval '(global-set-key (kbd "C-<up>") (lambda () (interactive) (insert "[C-up]")))' >/dev/null 2>&1
-emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 70 14)" >/dev/null; sleep 1.5
+emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 70 14)" >/dev/null; sleep 0.5
 emacs -Q --daemon="$T" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
 
@@ -84,6 +84,17 @@ emacsclient -s "$H" -e '(dolist (c tt-mirror--clients) (delete-process c))' >/de
 check "reconnects after the host drops it"   '1' "$(emacsclient -s "$H" -e '(length (seq-filter (function process-live-p) tt-mirror--clients))')"
 send '?\C-x ?b ?n ?o ?t ?e ?s (quote return) (quote end) ?!' 0.8
 check "typing works after reconnecting"      'yes' "$(case "$(hostbuf notes)" in *'!"') echo yes;; *) echo no;; esac)"
+
+# Starting the host from M-: in a terminal frame must not lock that terminal
+# (with `emacsclient -t' it did: typing went nowhere until C-g).
+L=ttr-lock-$$
+emacs -Q --daemon="$L" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
+tmux new-session -d -s "$L" -x 80 -y 20 "TERM=xterm-256color emacsclient -s $L -t"; sleep 1.5
+tmux send-keys -t "$L" M-: ; sleep 0.3; tmux send-keys -t "$L" -l "(tt-mirror-host-start $((PORT + 1)))"; tmux send-keys -t "$L" Enter; sleep 1.5
+tmux send-keys -t "$L" -l 'still typing'; sleep 1
+check "host-start from M-: leaves the terminal usable" 'yes' "$(case "$(tmux capture-pane -p -t "$L")" in *'still typing'*) echo yes;; *) echo no;; esac)"
+check "and the host frame is not selected"   'nil' "$(emacsclient -s "$L" -e '(eq (selected-frame) tt-mirror--frame)')"
+emacsclient -s "$L" -e '(kill-emacs)' >/dev/null 2>&1; tmux kill-session -t "$L" 2>/dev/null
 
 [ $fail = 0 ] && echo "all passed" || echo "SOME FAILED"
 exit $fail

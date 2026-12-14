@@ -35,7 +35,6 @@
 
 (require 'cl-lib)
 (require 'seq)
-(require 'server)
 
 (defgroup tt-mirror nil
   "Show one Emacs frame inside another Emacs."
@@ -208,7 +207,8 @@ the host wraps them."
   tt-mirror--server)
 
 (defun tt-mirror-stop ()
-  "Stop serving."
+  "Stop serving (the frame stays; see `tt-mirror-host-stop')."
+  (interactive)
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
   (dolist (c tt-mirror--clients) (ignore-errors (delete-process c)))
   (when tt-mirror--server (delete-process tt-mirror--server))
@@ -216,8 +216,8 @@ the host wraps them."
 
 ;;;; Host side: a frame with its own terminal, and key input into it
 ;;;
-;;; `tt-mirror-host-start' makes the mirrored frame itself: it runs
-;;; `emacsclient -t' on a pseudo-terminal that this Emacs holds.  Keys from a
+;;; `tt-mirror-host-start' makes the mirrored frame itself, on a
+;;; pseudo-terminal that this Emacs holds.  Keys from a
 ;;; terminal are encoded as the bytes an xterm would send and written into
 ;;; that pty, so the frame's own command loop reads them: prompts, prefix
 ;;; keys and recursive edits behave exactly as on a real tty.  Modifiers a tty
@@ -310,49 +310,65 @@ the host wraps them."
         (let ((msg (ignore-errors (car (read-from-string line)))))
           (when (process-live-p tt-mirror--pty)
             (pcase (car-safe msg)
-              (:key (process-send-string tt-mirror--pty
-                                         (tt-mirror-encode (plist-get msg :key))))
-              ;; The terminal's window size: resize the pty, and emacsclient
-              ;; passes the SIGWINCH on, so the host frame takes that size.
-              (:size (set-process-window-size tt-mirror--pty
-                                              (plist-get msg :lines)
-                                              (plist-get msg :cols))))))))
+              (:key
+               ;; Emacs inserts a switch-frame only when input comes from a
+               ;; frame other than the last one input came from, so if
+               ;; something else (an emacsclient --eval, say) selected another
+               ;; frame since, these keys would run there.  Select ours.
+               (when (frame-live-p tt-mirror--frame)
+                 (select-frame tt-mirror--frame 'norecord))
+               (process-send-string tt-mirror--pty
+                                    (tt-mirror-encode (plist-get msg :key))))
+              ;; The terminal's window size: the host frame takes it.
+              (:size (tt-mirror--resize (plist-get msg :cols)
+                                        (plist-get msg :lines))))))))
     (process-put proc 'partial buf)))
 
 (defun tt-mirror-host-start (port &optional cols lines)
   "Make a frame on a pseudo-terminal held by this Emacs and mirror it on PORT.
-The frame is COLS by LINES (default 80 by 30).  Needs a running server.
-Returns at once: the frame is made when the server next runs, which it
-cannot do while it is still answering the request that called this, so a
-timer waits for it and then starts serving."
-  (unless (and (boundp 'server-process) server-process)
-    (error "Start the Emacs server first"))
-  (when (process-live-p tt-mirror--pty) (delete-process tt-mirror--pty))
-  (let* ((process-environment (cons "TERM=xterm-256color" process-environment))
-         (proc (make-process :name "tt-mirror-pty"
-                             :command (list (expand-file-name "emacsclient" invocation-directory)
-                                            "-s" (expand-file-name server-name server-socket-dir)
-                                            "-t")
+The frame is COLS by LINES (default 80 by 30) and is not selected.
+
+The pty is held by a `sleep' that never reads it, so every byte written
+to it is read by the frame alone.  The frame is made with `make-frame'
+on that tty rather than with `emacsclient -t': a server-made frame is
+selected on arrival, and when this was called from a terminal (M-: in
+a tty frame) that terminal stopped taking input until C-g (2026-12-14,
+emacs-graph)."
+  (interactive (list (read-number "Port: " 7097)))
+  (tt-mirror-host-stop)
+  (let* ((proc (make-process :name "tt-mirror-pty"
+                             :command '("sleep" "infinity")
                              :connection-type 'pty
                              :noquery t
                              :filter #'ignore))
-         (tty (process-tty-name proc))
-         (tries 0)
-         timer)
+         (frame nil))
     (set-process-window-size proc (or lines 30) (or cols 80))
     (setq tt-mirror--pty proc)
-    (setq timer
-          (run-at-time
-           0.05 0.05
-           (lambda ()
-             (let ((frame (seq-find (lambda (f)
-                                      (equal (terminal-name (frame-terminal f)) tty))
-                                    (frame-list))))
-               (cond (frame (cancel-timer timer) (tt-mirror-serve frame port))
-                     ((> (setq tries (1+ tries)) 100)
-                      (cancel-timer timer)
-                      (message "tt-mirror: no frame appeared on %s" tty)))))))
-    tty))
+    (let ((default-minibuffer-frame nil))
+      (setq frame (make-frame `((window-system . nil)
+                                (tty . ,(process-tty-name proc))
+                                (tty-type . "xterm-256color")
+                                (name . "tt-mirror")))))
+    (tt-mirror-serve frame port)
+    frame))
+
+(defun tt-mirror--resize (cols lines)
+  "Make the host frame COLS by LINES.
+Resize the pty, then tell Emacs: the pty's SIGWINCH goes to the `sleep'
+holding it, not to Emacs."
+  (when (process-live-p tt-mirror--pty)
+    (set-process-window-size tt-mirror--pty lines cols)
+    (signal-process (emacs-pid) 'sigwinch)))
+
+(defun tt-mirror-host-stop ()
+  "Stop serving, and delete the host frame and its pty."
+  (interactive)
+  (tt-mirror-stop)
+  (when (frame-live-p tt-mirror--frame)
+    (delete-frame tt-mirror--frame t))
+  (when (process-live-p tt-mirror--pty)
+    (delete-process tt-mirror--pty))
+  (setq tt-mirror--frame nil tt-mirror--pty nil))
 
 ;;;; Terminal side
 

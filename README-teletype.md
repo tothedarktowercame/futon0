@@ -145,7 +145,8 @@ On the host (any Emacs with a server running):
 
 ```elisp
 (load "~/code/futon0/contrib/teletype/tt-mirror.el")
-(tt-mirror-host-start 7099)      ; makes the mirrored frame and serves it on localhost:7099
+(tt-mirror-host-start 7097)      ; makes the mirrored frame and serves it on localhost:7097
+;; M-x tt-mirror-host-stop removes the frame and stops serving
 ```
 
 On the terminal (e.g. Emacs on phone2, which runs Termux's ssh):
@@ -153,7 +154,7 @@ On the terminal (e.g. Emacs on phone2, which runs Termux's ssh):
 ```elisp
 (load ".../tt-mirror.el")
 (setq tt-mirror-ssh-host "zone")
-(tt-mirror-start)                ; tunnel + mirror + typing, reconnecting on its own
+(tt-mirror-start 7097)           ; tunnel + mirror + typing, reconnecting on its own
 ```
 
 `*tt-mirror*` then shows the host frame, and every key typed there runs on the host.
@@ -163,12 +164,24 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
 
 ### How it works
 
-- **Host frame on a pty the host holds.** `tt-mirror-host-start` runs `emacsclient
-  -t` on a pseudo-terminal owned by the host Emacs. That frame has a real terminal,
-  so the host's own command loop reads its keys: prompts, prefix keys, `C-g` and
-  recursive edits behave as on any tty, and the read-primitive advice of
-  `teletype.el` is not needed. The frame is made asynchronously: the server cannot
-  make it while still answering the request that asked for it.
+- **Host frame on a pty the host holds.** `tt-mirror-host-start` holds a pty with a
+  `sleep` that never reads it and makes a frame on it with `make-frame` (tty
+  parameters), so the host's own command loop reads every byte written there:
+  prompts, prefix keys, `C-g` and recursive edits behave as on any tty, and the
+  read-primitive advice of `teletype.el` is not needed. The frame is not selected
+  and needs no server. (The first version ran `emacsclient -t` on the pty instead;
+  the server selected that frame on arrival, and started from `M-:` in emacs-graph it
+  left Joe's terminal taking no input until `C-g`.) Resizing sets the pty's size and
+  sends Emacs a SIGWINCH itself, since the pty's own goes to the `sleep`.
+- **The right frame.** Emacs inserts a switch-frame only when input comes from a
+  frame other than the last one input came from, so after anything else selected
+  another frame (an `emacsclient --eval`, which emacs-graph gets constantly) the
+  relayed keys would run there. The host selects the mirrored frame before writing
+  each key.
+- **Locking.** As with any two terminals on one Emacs: while a minibuffer is open
+  in one, the others' keys wait (Emacs 32 says "Frame is locked; see
+  `multiple-terminals-merge-keyboards`"). A prompt left open on the phone holds up
+  the desk terminal until it is answered or `C-g`'d.
 - **Keys in.** The terminal sends each key event; the host writes the bytes an
   xterm would send into the pty. Modifiers a tty cannot encode (Super, Hyper, Alt,
   Shift on non-letters, Control on non-ASCII) go through Emacs's own `C-x @` prefixes,
@@ -192,12 +205,13 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
-`contrib/teletype/test-relay.sh` (21 checks; host-held pty, terminal does all the
+`contrib/teletype/test-relay.sh` (23 checks; host-held pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by
 side windows with the divider at the host's column, tab stops, the cursor in the right
-window, `$` on cut lines, and reconnecting after the host drops the terminal. All pass
+window, `$` on cut lines, reconnecting after the host drops the terminal, and that
+starting the host from `M-:` in a terminal frame leaves that terminal usable. All pass
 (Emacs 32.0.50 on Zone, 2026-12-14). Checked on phone2 (Emacs 31.1, Android 17) with
 screenshots through `phone-screenshot`'s adb route.
 
