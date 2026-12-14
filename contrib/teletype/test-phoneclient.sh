@@ -3,28 +3,50 @@
 # never uses the deployed 7097 service.
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
+CACHE=$(mktemp -d /tmp/tt-phoneclient-cache.XXXXXX)
+export TT_MIRROR_CACHE_DIRECTORY=$CACHE
 H=ttpc-host-$$; H_PID=; fail=0
 PORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
-INPUT="$HOME/.cache/tt-mirror/$PORT.input.sock"
-ACKS="$HOME/.cache/tt-mirror/$PORT.acks"
+INPUT="$CACHE/$PORT.input.sock"
+ACKS="$CACHE/$PORT.acks"
 check() {
   if [ "$2" = "$3" ]; then echo "ok   $1"; else
     echo "FAIL $1"; echo "     want: $2"; echo "     got:  $3"; fail=1
   fi
 }
 cleanup() {
-  if ! timeout 3 emacsclient -s "$H" -e '(kill-emacs)' >/dev/null 2>&1; then
+  if [ -n "$H" ] && ! timeout 3 emacsclient -s "$H" -e '(kill-emacs)' >/dev/null 2>&1; then
     [ -z "$H_PID" ] || kill -KILL "$H_PID" >/dev/null 2>&1
   fi
+  rmdir "$CACHE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 
-emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
+emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" --eval '(setq tt-mirror-hello-timeout 0.5)' >/dev/null 2>&1
 H_PID=$(emacsclient -s "$H" -e '(emacs-pid)' | tr -dc '0-9')
 emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 80 24)" >/dev/null
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer "*scratch*") (erase-buffer))' >/dev/null
 TOKEN=$(emacsclient -s "$H" -e 'tt-mirror--token' | tr -d '"')
 ID=11111111111111111111111111111111
+
+IDLE_INPUT=$(python3 - "$INPUT" <<'PY'
+import socket, sys, time
+s=socket.socket(socket.AF_UNIX); s.settimeout(2); s.connect(sys.argv[1])
+time.sleep(.8)
+try: print("closed" if s.recv(1) == b"" else "open")
+except (BrokenPipeError, ConnectionResetError): print("closed")
+except socket.timeout: print("open")
+s.close()
+PY
+)
+check "an idle input connection times out" 'closed' "$IDLE_INPUT"
+check "control protocol has no dormant KEY verb" 'absent' \
+  "$(python3 - "$HERE/phoneclient" <<'PY'
+import pathlib, sys
+text = pathlib.Path(sys.argv[1]).read_text()
+print("present" if 'state["kind"] == "control" and len(parts) == 2' in text else "absent")
+PY
+)"
 
 if [ -S "$INPUT" ]; then
   python3 - "$INPUT" "$TOKEN" "$ID" <<'PY'
@@ -69,9 +91,29 @@ PY
   )
 fi
 sleep 0.5
-emacsclient -s "$H" -e '(progn (select-frame tt-mirror--frame (quote norecord)) (process-send-string tt-mirror--phoneclient-control "KEY 07\n"))' >/dev/null
+python3 - "$INPUT" "$TOKEN" <<'PY'
+import socket, sys, time
+s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(f"HELLO {sys.argv[2]} {'6'*32}\nKEY 1 07\n".encode())
+time.sleep(.1); s.close()
+PY
 check "bad input connections close without inserting text" '(7 "abc")' \
   "($BAD_RESULT $(emacsclient -s "$H" -e '(with-current-buffer "*scratch*" (buffer-substring-no-properties (point-min) (point-max)))'))"
+
+# Enter an infinite loop from the mirror tty, then send C-g through the same
+# authenticated helper input connection.  Lisp filters cannot participate.
+python3 - "$INPUT" "$TOKEN" <<'PY' &
+import socket, sys, time
+s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(f"HELLO {sys.argv[2]} {'7'*32}\nKEY 1 1b3a287768696c652074290d\n".encode())
+time.sleep(.8)
+s.sendall(b"KEY 2 07\n"); time.sleep(.2); s.close()
+PY
+CG_PID=$!; sleep 0.4
+if timeout 0.3 emacsclient -s "$H" -e '(emacs-pid)' >/dev/null 2>&1; then BUSY=no; else BUSY=yes; fi
+wait "$CG_PID"; sleep 0.3
+check "phone C-g interrupts a busy mirror command" '(yes alive)' \
+  "($BUSY $(timeout 2 emacsclient -s "$H" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead))"
 
 # Exercise bad authentication while redisplay continuously produces output.
 M1_OUT=$(mktemp /tmp/tt-phoneclient-m1.XXXXXX)
@@ -128,7 +170,12 @@ s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
 s.sendall(f"HELLO {sys.argv[2]} {'5'*32}\nKEY 1 71\n".encode()); time.sleep(.2); s.close()
 PY
 fi
-emacsclient -s "$H" -e '(progn (select-frame tt-mirror--frame (quote norecord)) (process-send-string tt-mirror--phoneclient-control "KEY 72\n"))' >/dev/null
+python3 - "$INPUT" "$TOKEN" <<'PY'
+import socket, sys, time
+s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(f"HELLO {sys.argv[2]} {'8'*32}\nKEY 1 72\n".encode())
+time.sleep(.2); s.close()
+PY
 sleep 0.8
 ACK_OTHER=$([ -f "$ACKS" ] && grep -q '^44444444444444444444444444444444 1$' "$ACKS" && echo acked || echo missing)
 check "queue overflow drops only its input client" '(closed acked "qr" t)' \
@@ -138,6 +185,19 @@ ACK_BEFORE="$(if [ -f "$ACKS" ]; then printf '%s %s' "$(stat -c '%a' "$ACKS")" "
 emacsclient -s "$H" -e '(tt-mirror-host-stop)' >/dev/null; sleep 0.3
 check "acks are private and helper stop removes input state" '(600 11111111111111111111111111111111 1 gone gone)' \
   "($ACK_BEFORE $([ ! -e "$INPUT" ] && echo gone || echo present) $([ ! -e "$ACKS" ] && echo gone || echo present))"
+
+# A crashed Emacs closes the helper's stdin pipe.  phoneclient must exit and
+# remove every artifact without any Lisp cleanup running.
+PPORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
+emacsclient -s "$H" -e "(tt-mirror-host-start $PPORT 50 12)" >/dev/null
+PHELPER=$(emacsclient -s "$H" -e '(process-id tt-mirror--phoneclient)' | tr -dc '0-9')
+PCTL="$CACHE/$PPORT.ctl"; PINPUT="$CACHE/$PPORT.input.sock"
+PACKS="$CACHE/$PPORT.acks"; PTOKEN="$CACHE/$PPORT.token"
+kill -KILL "$H_PID"
+for _ in $(seq 1 30); do kill -0 "$PHELPER" 2>/dev/null || break; sleep .1; done
+check "host SIGKILL leaves no helper or private files" '(gone gone gone gone gone)' \
+  "($(kill -0 "$PHELPER" 2>/dev/null && echo present || echo gone) $([ -e "$PCTL" ] && echo present || echo gone) $([ -e "$PINPUT" ] && echo present || echo gone) $([ -e "$PACKS" ] && echo present || echo gone) $([ -e "$PTOKEN" ] && echo present || echo gone))"
+H=; H_PID=
 
 [ "$fail" = 0 ] && echo "all passed" || echo "SOME FAILED"
 exit "$fail"

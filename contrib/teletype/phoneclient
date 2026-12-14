@@ -15,6 +15,7 @@ import socket
 import stat
 import struct
 import termios
+import time
 
 MAX_LINE = 16_384
 MAX_QUEUE = 65_536
@@ -79,6 +80,7 @@ def main():
     parser.add_argument("--cols", required=True, type=int)
     parser.add_argument("--lines", required=True, type=int)
     parser.add_argument("--emacs-pid", required=True, type=int)
+    parser.add_argument("--hello-timeout", type=float, default=5.0)
     args = parser.parse_args()
 
     directory = os.path.dirname(args.socket)
@@ -127,7 +129,22 @@ def main():
 
         running = True
         while running:
-            for key, mask in selector.select():
+            # Pipe EOF is the normal lifetime signal.  The parent check also
+            # covers inherited/duplicated stdin descriptors after a crash.
+            if os.getppid() != args.emacs_pid:
+                break
+            try:
+                os.kill(args.emacs_pid, 0)
+            except ProcessLookupError:
+                break
+            now = time.monotonic()
+            for client, state in list(clients.items()):
+                if (not state["authenticated"]
+                        and now - state["accepted_at"] >= args.hello_timeout):
+                    selector.unregister(client)
+                    clients.pop(client, None)
+                    client.close()
+            for key, mask in selector.select(0.25):
                 if key.data == "stdin":
                     try:
                         data = os.read(0, 4096)
@@ -162,6 +179,7 @@ def main():
                         "client_id": None,
                         "last_n": 0,
                         "queue_key": next_client_key,
+                        "accepted_at": time.monotonic(),
                     }
                     selector.register(client, selectors.EVENT_READ, "client")
                 elif key.data == "master":
@@ -239,23 +257,6 @@ def main():
                                     continue
                                 state["authenticated"] = True
                                 state["client_id"] = client_id.lower()
-                            elif (state["kind"] == "control" and len(parts) == 2
-                                  and parts[0] == b"KEY"):
-                                encoded = parts[1].decode("ascii")
-                                if not re.fullmatch(r"(?:[0-9a-fA-F]{2})+", encoded):
-                                    close_client = True
-                                    continue
-                                payload = bytes.fromhex(encoded)
-                                if queued_bytes + len(payload) > MAX_QUEUE:
-                                    close_client = True
-                                    continue
-                                queue.append({"data": payload, "offset": 0,
-                                              "client_id": None, "number": None,
-                                              "owner": None})
-                                queued_bytes += len(payload)
-                                selector.modify(master,
-                                                selectors.EVENT_READ | selectors.EVENT_WRITE,
-                                                "master")
                             elif (state["kind"] == "input" and len(parts) == 3
                                   and parts[0] == b"KEY"):
                                 number = int(parts[1])
@@ -312,6 +313,10 @@ def main():
             pass
         try:
             os.unlink(args.acks)
+        except FileNotFoundError:
+            pass
+        try:
+            os.unlink(args.token_file)
         except FileNotFoundError:
             pass
 

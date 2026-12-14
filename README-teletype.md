@@ -151,6 +151,8 @@ On the host (any Emacs with a server running):
 
 Starting the host writes a fresh authentication token to
 `~/.cache/tt-mirror/7097.token` with mode 600; stopping it removes the file.
+`tt-mirror-cache-directory` changes the host-side directory (the test suites
+use a fresh private directory and never write this one).
 
 On the terminal (e.g. Emacs on phone2, which runs Termux's ssh):
 
@@ -184,14 +186,18 @@ local, so `extra-keys.el`
   on the published slave tty, so it appears without being selected and needs no
   server. `phoneclient` handles resize plus SIGWINCH. Stopping the mirror closes
   the helper's stdin and waits for that exact child, leaving no control socket or
-  pty owner behind.
+  pty owner behind. If Emacs is killed, pipe EOF (backed by a parent-PID
+  watchdog) makes the helper remove its sockets, ack state, and token before it
+  exits. Startup is transactional: any failed stage tears down the resources
+  created by earlier stages and names the failed stage in its error.
 - **Direct input channel.** `phoneclient` also listens on a separate mode-600
   `PORT.input.sock` for terminal keys. Its first line
   must authenticate with the mirror's per-run token and a 128-bit client id;
   numbered keys must then increase strictly. The helper reads the token file once
   when its host frame is ready (a new token starts a new helper), bounds every line
   and its nonblocking input queue, and atomically publishes fully written key
-  numbers in a mode-600 `PORT.acks` file. The terminal uses a second SSH forward
+  numbers in a mode-600 `PORT.acks` file. Unauthenticated input connections time
+  out, and the helper's private control socket accepts resize messages only. The terminal uses a second SSH forward
   to this socket and sends numbered encoded keys directly; the host reads the ack
   file after complete commands for exact local echo. If direct input fails, the
   paired snapshot connection is closed and both channels reconnect; keys typed
@@ -224,7 +230,8 @@ local, so `extra-keys.el`
   as SS3 (`ESC O H/F`), which is what `xterm.el` decodes.
 - **Authentication.** Each connection must present the host's per-run secret as
   its first line. Until it does, the host sends no snapshots and accepts no input;
-  a missing or wrong secret closes the connection.
+  a missing or wrong secret closes the connection, and a connection that sends
+  no hello is closed after `tt-mirror-hello-timeout` seconds.
 - **Picture out.** After each command in the mirrored frame (from a 5 ms timer, so
   redisplay has moved `window-start` first), and otherwise every 0.1 s for output
   that arrives on its own, the host snapshots the frame: for each window its
@@ -320,9 +327,9 @@ local, so `extra-keys.el`
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only),
-`contrib/teletype/test-phoneclient.sh` (5 checks; authenticated raw input, rejection,
-backpressure and acknowledgement state), and `contrib/teletype/test-relay.sh`
-(114 checks; helper-owned pty, terminal does all the
+`contrib/teletype/test-phoneclient.sh` (9 checks; authenticated raw input, rejection,
+busy `C-g`, parent-death cleanup, backpressure and acknowledgement state), and
+`contrib/teletype/test-relay.sh` (125 checks; helper-owned pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by

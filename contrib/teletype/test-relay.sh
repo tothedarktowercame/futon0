@@ -6,7 +6,9 @@
 # Usage: contrib/teletype/test-relay.sh   (needs emacs; touches nothing else)
 set -u
 HERE=${TT_MIRROR_TEST_HERE:-$(cd "$(dirname "$0")" && pwd)}
-H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 )); SLOW_PID= ; K= ; U= ; DESK=
+CACHE=$(mktemp -d /tmp/tt-relay-cache.XXXXXX)
+export TT_MIRROR_CACHE_DIRECTORY=$CACHE
+H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 )); SLOW_PID= ; K= ; U= ; R= ; M= ; DESK=
 fail=0
 check() {  # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: $2"; echo "     got:  $3"; fail=1; fi
@@ -17,7 +19,10 @@ cleanup() {
   emacsclient -s "$T" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$K" ] || emacsclient -s "$K" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$U" ] || emacsclient -s "$U" -e '(kill-emacs)' >/dev/null 2>&1
+  [ -z "$R" ] || emacsclient -s "$R" -e '(kill-emacs)' >/dev/null 2>&1
+  [ -z "$M" ] || emacsclient -s "$M" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$DESK" ] || tmux kill-session -t "$DESK" 2>/dev/null
+  rmdir "$CACHE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 # Most relay checks use emacsclient host probes between phone commands.  Put
@@ -29,6 +34,7 @@ mirror() { emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-su
 mirrorline() { emacsclient -s "$T" -e "(with-current-buffer \"*tt-mirror*\" (save-excursion (goto-char (point-min)) (forward-line $(($1 - 1))) (buffer-substring-no-properties (line-beginning-position) (line-end-position))))"; }
 
 emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" \
+  --eval '(setq tt-mirror-hello-timeout 0.5)' \
   --eval '(global-set-key (kbd "H-a") (lambda () (interactive) (insert "[hyper]")))' \
   --eval '(global-set-key (kbd "s-a") (lambda () (interactive) (insert "[super]")))' \
   --eval '(global-set-key (kbd "C-<up>") (lambda () (interactive) (insert "[C-up]")))' >/dev/null 2>&1
@@ -48,6 +54,9 @@ check "a key first gets no snapshot or input and closes" '("" closed "")' "$FIRS
 
 WRONG=$(emacsclient -s "$H" -e "(let ((p (open-network-stream \"wrong-token\" nil \"localhost\" $PORT)) (wire \"\")) (set-process-filter p (lambda (_ s) (setq wire (concat wire s)))) (process-send-string p \"(:hello \\\"wrong-token\\\")\\n\") (accept-process-output p 0.3) (list wire (process-status p)))")
 check "a wrong token gets no snapshot and closes" '("" closed)' "$WRONG"
+
+IDLE=$(emacsclient -s "$H" -e "(let ((p (open-network-stream \"idle-hello\" nil \"localhost\" $PORT))) (accept-process-output p 0.8) (process-status p))")
+check "an idle snapshot connection times out" 'closed' "$IDLE"
 
 emacs -Q --daemon="$T" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$H" -e '(progn (setq ttr-host-key-lines 0) (advice-add (quote tt-mirror--host-line) :before (lambda (_ line) (when (string-match-p "\\`(:key" line) (setq ttr-host-key-lines (1+ ttr-host-key-lines))))))' >/dev/null
@@ -501,6 +510,18 @@ check "phoneclient death cleanly detaches without killing host" '(alive nil (nil
 emacsclient -s "$K" -e '(kill-emacs)' >/dev/null 2>&1; K=
 emacsclient -s "$U" -e '(kill-emacs)' >/dev/null 2>&1; U=
 
+# Every startup stage rolls back resources.  Five missing-helper failures and
+# a late port-conflict failure exercise both ends of the transaction.
+R=ttr-rollback-$$; RPORT=$((PORT + 4))
+emacs -Q --daemon="$R" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
+ROLLBACK=$(emacsclient -s "$R" -e "(let (errors) (dotimes (_ 5) (push (condition-case e (let ((tt-mirror--phoneclient-program \"/no/such/phoneclient\")) (tt-mirror-host-start $RPORT) \"no-error\") (error (error-message-string e))) errors)) (list (length (seq-filter (lambda (s) (string-match-p \"phoneclient executable\" s)) errors)) (seq-count (lambda (p) (string-prefix-p \"tt-mirror-phoneclient\" (process-name p))) (process-list)) (frame-live-p tt-mirror--frame)))")
+check "repeated early startup failures roll back and name the step" '(5 0 nil) no-files' \
+  "$ROLLBACK $([ -n "$(find "$CACHE" -maxdepth 1 -name "$RPORT.*" -print -quit)" ] && echo files || echo no-files)"
+PORT_FAIL=$(emacsclient -s "$R" -e "(let ((blocker (make-network-process :name \"tt-mirror-port-blocker\" :server t :host (quote local) :service $RPORT :family (quote ipv4) :noquery t))) (unwind-protect (condition-case e (progn (tt-mirror-host-start $RPORT 40 10) \"no-error\") (error (error-message-string e))) (delete-process blocker)))")
+check "late startup failure rolls back and names the listen step" 'yes nil no-files' \
+  "$(case "$PORT_FAIL" in *'snapshot port listen'*) echo yes;; *) echo no;; esac) $(emacsclient -s "$R" -e '(or (process-live-p tt-mirror--phoneclient) (frame-live-p tt-mirror--frame))') $([ -n "$(find "$CACHE" -maxdepth 1 -name "$RPORT.*" -print -quit)" ] && echo files || echo no-files)"
+emacsclient -s "$R" -e '(kill-emacs)' >/dev/null 2>&1; R=
+
 # Starting the host from M-: in a terminal frame must not lock that terminal
 # (with `emacsclient -t' it did: typing went nowhere until C-g).
 L=ttr-lock-$$
@@ -510,15 +531,20 @@ tmux send-keys -t "$L" M-: ; sleep 0.3; tmux send-keys -t "$L" -l "(tt-mirror-ho
 tmux send-keys -t "$L" -l 'still typing'; sleep 1
 check "host-start from M-: leaves the terminal usable" 'yes' "$(case "$(tmux capture-pane -p -t "$L")" in *'still typing'*) echo yes;; *) echo no;; esac)"
 check "and the host frame is not selected"   'nil' "$(emacsclient -s "$L" -e '(eq (selected-frame) tt-mirror--frame)')"
+emacsclient -s "$L" -e '(kill-emacs)' >/dev/null 2>&1
+tmux kill-session -t "$L" 2>/dev/null; L=
 
-# Forced redisplay must not fill the mirror pty while Lisp is busy.  This is
-# last because the old implementation wedges the private daemon in tty write.
-L_PID=$(emacsclient -s "$L" -e '(emacs-pid)' | tr -dc '0-9')
-M1=$(timeout 25 emacsclient -s "$L" -e '(with-selected-frame tt-mirror--frame (tt-mirror--resize 250 80) (dotimes (i 60000) (message "%05d %s" i (make-string 240 ?x)) (redisplay t)) (list 59999 t))' 2>/dev/null || echo timed-out)
+# Forced redisplay gets its own daemon, so a slow tmux startup cannot consume
+# any of its bound or make the two checks fail together.
+M=ttr-m1-$$; MPORT=$((PORT + 5))
+emacs -Q --daemon="$M" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
+emacsclient -s "$M" -e "(tt-mirror-host-start $MPORT 250 80)" >/dev/null
+M_PID=$(emacsclient -s "$M" -e '(emacs-pid)' | tr -dc '0-9')
+M1=$(timeout 25 emacsclient -s "$M" -e '(with-selected-frame tt-mirror--frame (dotimes (i 60000) (message "%05d %s" i (make-string 240 ?x)) (redisplay t)) (list 59999 t))' 2>/dev/null || echo timed-out)
 check "phoneclient drains 60000 forced redisplays" '(59999 t)' "$M1"
-check "host answers after forced redisplay" 'alive' "$(timeout 3 emacsclient -s "$L" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead)"
-if timeout 2 emacsclient -s "$L" -e '(kill-emacs)' >/dev/null 2>&1; then :; else kill -KILL "$L_PID" 2>/dev/null; fi
-tmux kill-session -t "$L" 2>/dev/null
+check "host answers after forced redisplay" 'alive' "$(timeout 3 emacsclient -s "$M" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead)"
+if timeout 2 emacsclient -s "$M" -e '(kill-emacs)' >/dev/null 2>&1; then :; else kill -KILL "$M_PID" 2>/dev/null; fi
+M=
 
 [ $fail = 0 ] && echo "all passed" || echo "SOME FAILED"
 exit $fail

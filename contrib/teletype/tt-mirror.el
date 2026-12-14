@@ -60,6 +60,11 @@
 (defvar tt-mirror--seq 0)
 (defvar tt-mirror-client-timeout 5
   "Seconds to wait for a terminal to acknowledge an outstanding message.")
+(defvar tt-mirror-hello-timeout 5
+  "Seconds a new connection may wait without authenticating.")
+(defvar tt-mirror-cache-directory
+  (or (getenv "TT_MIRROR_CACHE_DIRECTORY") "~/.cache/tt-mirror")
+  "Directory for host-side tt-mirror tokens, sockets, and ack state.")
 (defvar tt-mirror-heartbeat-interval 1
   "Idle seconds before sending a heartbeat to a terminal.")
 (defvar tt-mirror-tick-error-limit 20
@@ -74,8 +79,9 @@
 (defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
 
 (defun tt-mirror-token-file (port)
-  "Return the token file name for PORT, with ~ left for the relevant host."
-  (format "~/.cache/tt-mirror/%d.token" port))
+  "Return the token file name for PORT."
+  (expand-file-name (format "%d.token" port)
+                    (file-name-as-directory tt-mirror-cache-directory)))
 
 (defun tt-mirror--new-token ()
   "Return a fresh 128-bit token encoded as 32 hexadecimal characters."
@@ -567,7 +573,18 @@ it redisplays, so the delay is not zero."
         (set-process-query-on-exit-flag proc nil)
         ;; Keys and snapshots are small; Nagle would hold them back.
         (ignore-errors (set-network-process-option proc :nodelay t))
-        (process-put proc 'tt-mirror-authenticated nil))
+        (process-put proc 'tt-mirror-authenticated nil)
+        (process-put
+         proc 'tt-mirror-hello-timer
+         (run-at-time
+          tt-mirror-hello-timeout nil
+          (lambda (client)
+            (when (and (process-live-p client)
+                       (not (process-get client 'tt-mirror-authenticated)))
+              (delete-process client)))
+          proc)))
+    (let ((timer (process-get proc 'tt-mirror-hello-timer)))
+      (when (timerp timer) (cancel-timer timer)))
     (setq tt-mirror--clients (delq proc tt-mirror--clients))))
 
 (defun tt-mirror--kill-terminal (original &rest args)
@@ -653,15 +670,18 @@ it redisplays, so the delay is not zero."
 
 (defun tt-mirror-phoneclient-socket (port)
   "Return the private `phoneclient' control socket for PORT."
-  (expand-file-name (format "~/.cache/tt-mirror/%d.ctl" port)))
+  (expand-file-name (format "%d.ctl" port)
+                    (file-name-as-directory tt-mirror-cache-directory)))
 
 (defun tt-mirror-phoneclient-input-socket (port)
   "Return the authenticated `phoneclient' input socket for PORT."
-  (expand-file-name (format "~/.cache/tt-mirror/%d.input.sock" port)))
+  (expand-file-name (format "%d.input.sock" port)
+                    (file-name-as-directory tt-mirror-cache-directory)))
 
 (defun tt-mirror-phoneclient-acks-file (port)
   "Return the `phoneclient' written-key state file for PORT."
-  (expand-file-name (format "~/.cache/tt-mirror/%d.acks" port)))
+  (expand-file-name (format "%d.acks" port)
+                    (file-name-as-directory tt-mirror-cache-directory)))
 
 (defun tt-mirror--phoneclient-filter (proc string)
   "Read the slave tty name and readiness lines published by PROC."
@@ -833,6 +853,9 @@ phoneclient closes it when its bounded key queue overflows."
                  (tt-mirror--same-token-p (cadr msg) tt-mirror--token))
             (progn
               (process-put proc 'tt-mirror-authenticated t)
+              (let ((timer (process-get proc 'tt-mirror-hello-timer)))
+                (when (timerp timer) (cancel-timer timer))
+                (process-put proc 'tt-mirror-hello-timer nil))
               (process-put proc 'tt-mirror-client-id
                            (and (= (length msg) 4) (downcase (nth 3 msg))))
               (process-put proc 'tt-mirror-next-seq 0)
@@ -899,10 +922,13 @@ tty rather than with `emacsclient -t', which would select it on arrival."
          (input-socket (tt-mirror-phoneclient-input-socket port))
          (acks-file (tt-mirror-phoneclient-acks-file port))
          (token-file (expand-file-name (tt-mirror-token-file port)))
-         (proc nil) (frame nil)
+         (proc nil) (frame nil) (stage "phoneclient executable")
          (tt-mirror--phoneclient-starting t))
     (condition-case err
         (progn
+          (unless (file-executable-p tt-mirror--phoneclient-program)
+            (error "not executable: %s" tt-mirror--phoneclient-program))
+          (setq stage "phoneclient launch")
           (setq tt-mirror--phoneclient-slave nil
                 tt-mirror--phoneclient-ready nil
                 tt-mirror--phoneclient-socket socket
@@ -917,11 +943,14 @@ tty rather than with `emacsclient -t', which would select it on arrival."
                                      "--token-file" token-file
                                      "--cols" (number-to-string cols)
                                      "--lines" (number-to-string lines)
-                                     "--emacs-pid" (number-to-string (emacs-pid)))
+                                     "--emacs-pid" (number-to-string (emacs-pid))
+                                     "--hello-timeout"
+                                     (number-to-string tt-mirror-hello-timeout))
                       :connection-type 'pipe :coding 'binary :noquery t
                       :filter #'tt-mirror--phoneclient-filter
                       :sentinel #'tt-mirror--phoneclient-sentinel)
                 tt-mirror--phoneclient proc tt-mirror--pty proc)
+          (setq stage "slave tty publication")
           (let ((until (+ (float-time) 5.0)))
             (while (and (process-live-p proc)
                         (not tt-mirror--phoneclient-slave)
@@ -930,18 +959,22 @@ tty rather than with `emacsclient -t', which would select it on arrival."
           (unless (and (process-live-p proc) tt-mirror--phoneclient-slave)
             (error "phoneclient did not publish a slave tty"))
           (let ((default-minibuffer-frame nil))
+            (setq stage "tty frame creation")
             (setq frame (make-frame `((window-system . nil)
                                       (tty . ,tt-mirror--phoneclient-slave)
                                       (tty-type . "xterm-256color")
                                       (name . "tt-mirror")))))
+          (setq stage "control socket connection")
           (setq tt-mirror--phoneclient-control
                 (make-network-process
                  :name "tt-mirror-phoneclient-control"
                  :family 'local :service socket :coding 'binary :noquery t
                  :sentinel #'tt-mirror--control-sentinel))
           (set-process-query-on-exit-flag tt-mirror--phoneclient-control nil)
+          (setq stage "snapshot port listen")
           (tt-mirror-serve frame port)
           ;; `tt-mirror-serve' has now created the token file atomically.
+          (setq stage "token handoff")
           (process-send-string proc "READY\n")
           (let ((until (+ (float-time) 5.0)))
             (while (and (process-live-p proc)
@@ -950,12 +983,19 @@ tty rather than with `emacsclient -t', which would select it on arrival."
               (accept-process-output proc 0.05)))
           (unless (and (process-live-p proc) tt-mirror--phoneclient-ready)
             (error "phoneclient did not load the mirror token"))
+          (setq stage "input socket publication")
+          (let ((probe (make-network-process
+                        :name "tt-mirror-phoneclient-input-probe"
+                        :family 'local :service input-socket
+                        :coding 'binary :noquery t)))
+            (delete-process probe))
           (setq tt-mirror--phoneclient-starting nil)
           frame)
       (error
        (setq tt-mirror--phoneclient-starting nil)
        (tt-mirror-host-stop)
-       (signal (car err) (cdr err))))))
+       (error "tt-mirror host start failed at %s: %s"
+              stage (error-message-string err))))))
 
 (defun tt-mirror--resize (cols lines)
   "Make the host frame COLS by LINES.
@@ -1495,7 +1535,11 @@ different local file.")
 
 (defun tt-mirror--fetch-token (ssh-host port)
   "Read PORT's token locally, or from SSH-HOST when non-nil."
-  (let ((file (tt-mirror-token-file port)))
+  (let ((file (if ssh-host
+                  (expand-file-name
+                   (format "%d.token" port)
+                   (file-name-as-directory tt-mirror-remote-cache-directory))
+                (tt-mirror-token-file port))))
     (string-trim
      (if ssh-host
          (with-temp-buffer

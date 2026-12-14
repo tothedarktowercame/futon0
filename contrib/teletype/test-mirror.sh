@@ -6,6 +6,8 @@
 # Usage: contrib/teletype/test-mirror.sh   (needs emacs and tmux; touches nothing else)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
+CACHE=$(mktemp -d /tmp/tt-mirror-cache.XXXXXX)
+export TT_MIRROR_CACHE_DIRECTORY=$CACHE
 H=ttm-host-$$ ; T=ttm-term-$$ ; PORT=$(( 20000 + $$ % 20000 ))
 fail=0
 check() {  # name expected-substring actual
@@ -15,6 +17,7 @@ cleanup() {
   emacsclient -s "$H" -e '(kill-emacs)' >/dev/null 2>&1
   emacsclient -s "$T" -e '(kill-emacs)' >/dev/null 2>&1
   tmux kill-session -t "$H" 2>/dev/null
+  rmdir "$CACHE" >/dev/null 2>&1 || true
 }
 trap cleanup EXIT
 mirror() { emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-substring-no-properties (point-min) (point-max)))'; }
