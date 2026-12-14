@@ -176,6 +176,12 @@ malformed for that use, so it must never contain a literal newline."
       (setq pos (1+ pos)))
     out))
 
+(defun tt-mirror--next-boundary (pos end)
+  "The next position after POS, at most END, where `invisible' or `display'
+may change, counting overlays as well as text properties."
+  (min (next-single-char-property-change pos 'invisible nil end)
+       (next-single-char-property-change pos 'display nil end)))
+
 (defun tt-mirror--displayed-region (begin end &optional point)
   "Return (DISPLAYED MAPPED-POINT) for buffer text BEGIN through END.
 This applies string-valued `display' properties and buffer invisibility
@@ -188,9 +194,11 @@ read from buffer positions so overlay invisibility is honored."
              (ellipsis (eq invisible 2))
              (display (and (not invisible)
                            (get-char-property pos 'display)))
-             (next (1+ pos)))
+             (next (tt-mirror--next-boundary pos end)))
         ;; A display string is drawn once over its eq-identical run.  Likewise
         ;; one contiguous invisible run contributes at most one ellipsis.
+        ;; Step between property boundaries, not characters: a folded
+        ;; section can hide hundreds of kilobytes inside one row.
         (while (and (< next end)
                     (if invisible
                         (let ((next-invisible (invisible-p next)))
@@ -198,7 +206,7 @@ read from buffer positions so overlay invisibility is honored."
                           next-invisible)
                       (and (not (invisible-p next))
                            (eq (get-char-property next 'display) display))))
-          (setq next (1+ next)))
+          (setq next (tt-mirror--next-boundary next end)))
         (let* ((replacement
                 (cond
                  (ellipsis "...")
@@ -208,7 +216,11 @@ read from buffer positions so overlay invisibility is honored."
                  (t (tt-mirror--faces-only
                      (buffer-substring pos next)))))
                (replacement (tt-mirror--one-line replacement))
-               (face (and (not invisible)
+               ;; Only a display replacement borrows the covered text's
+               ;; face; plain runs keep their own text-property faces.
+               ;; (A run can span several faces, and overlay faces such
+               ;; as the region are not mirrored yet.)
+               (face (and (not invisible) (stringp display)
                           (get-char-property pos 'face)))
                (out-start (length out)))
           (when (and face (> (length replacement) 0)

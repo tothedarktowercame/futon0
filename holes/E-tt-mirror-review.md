@@ -32,6 +32,15 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P8 done: 68f22383 (invisible text skipped, overlays included; one "..."
+  per folded run; no newline in any row). Reviewed with an outline-mode fold
+  (overlays) in a private host: 13 mirror lines folded, unfolded and refolded,
+  no body text, heading "* A...". Review fix in the next commit: the walker
+  stepped one character at a time, so a 540 KB folded section cost 0.42 s per
+  snapshot inside emacs-graph; it now jumps between `invisible`/`display`
+  boundaries (0.01 s). Plain runs no longer take the face of their first
+  character's overlay, which with whole-run steps would have painted e.g. a
+  region face over a whole line.
 - P7 done: 7c7d911e (string `display` properties replace the text they
   cover in buffer rows and the minibuffer row; cursor columns follow). Review
   fix in the next commit: the host still reported `:self-insert t` at a
