@@ -35,7 +35,7 @@ check "and the mirror shows it"              'yes' "$(case "$(mirror)" in *'hell
 send '?\C-a ?\M-x' 0.6
 check "M-x prompt appears in the mirror"     'yes' "$(case "$(mirror)" in *'M-x '*) echo yes;; *) echo no;; esac)"
 send '?u ?p ?c' 0.6
-check "cursor follows into the minibuffer"   '"M-x upc"' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-substring-no-properties (line-beginning-position) (point)))')"
+check "cursor follows into the minibuffer"   '"M-x upc"' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (tt-mirror--cursor-pos)) (buffer-substring-no-properties (line-beginning-position) (point))))')"
 send '?a ?s ?e ?- ?w ?o ?r ?d (quote return)' 0.6
 check "M-x upcase-word runs on the host"     '"HELLO world"'          "$(hostbuf notes)"
 
@@ -60,7 +60,9 @@ send '?\C-x ?b ?l ?o ?n ?g (quote return)' 0.5
 emacsclient -s "$T" -e '(dolist (e (append (make-string 70 ?x) nil)) (tt-mirror-send-event e))' >/dev/null; sleep 0.8
 check "a wrapped line ends in a backslash"   't' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (point-min)) (string-suffix-p "\\" (buffer-substring-no-properties (point) (line-end-position)))))')"
 check "mirror still exactly 12 lines"        '12' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
-check "cursor on the second row, after the x" '2' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (line-number-at-pos))')"
+check "cursor on the second row, after the x" '2' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (tt-mirror--cursor-pos)) (line-number-at-pos)))')"
+
+check "point stays at column 0 (no sideways scroll)" '0' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (current-column))')"
 
 # Side by side: C-x 3 puts two windows on the same lines, with a | divider
 # where the host draws it; the cursor goes to the right-hand window's column.
@@ -72,7 +74,7 @@ row1() { emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excurs
 check "both windows on one line"             'yes' "$(case "$(row1)" in *LLL*'|'*'a'*) echo yes;; *) echo no;; esac)"
 check "divider at the host's column"         "$DIV" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (point-min)) (search-forward "|") (1- (current-column))))')"
 check "tab expanded to the next stop"        "$((RL + 8))" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (point-min)) (search-forward "|a") (search-forward "b") (1- (current-column))))')"
-check "cursor in the right window, after b"  "$((RL + 9))" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (current-column))')"
+check "cursor in the right window, after b"  "$((RL + 9))" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (tt-mirror--cursor-pos)) (current-column)))')"
 emacsclient -s "$T" -e '(dolist (e (append (make-string 40 ?y) nil)) (tt-mirror-send-event e))' >/dev/null; sleep 0.8
 check "narrow window: cut line ends in \$"   'yes' "$(case "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (point-min)) (buffer-substring-no-properties (point) (line-end-position))))')" in *'y$"') echo yes;; *) echo no;; esac)"
 send '?\C-x ?1' 0.4
@@ -85,14 +87,14 @@ send '?z' 0.3
 check "snapshot pushed after a command, not polled" 't' "$(emacsclient -s "$T" -e '(= (plist-get tt-mirror-last-snapshot :acked) tt-mirror--sent)')"
 # Local echo: a printable key shows before the host has answered (one eval,
 # so no host output can arrive in between), marked as a guess ...
-check "printable key echoed before the host answers" '(81 t)' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (list (char-before) (get-text-property (1- (point)) (quote tt-mirror-prediction)))))')"
+check "printable key echoed before the host answers" '(81 t)' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (save-excursion (goto-char (tt-mirror--cursor-pos)) (list (char-before) (get-text-property (1- (point)) (quote tt-mirror-prediction))))))')"
 sleep 0.4
 # ... and the host's answer replaces the guess.
 check "the guess is replaced by the host's text"  '("zQ" nil)' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (list (save-excursion (goto-char (point-min)) (buffer-substring-no-properties (point) (+ (point) 2))) (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t)))')"
 # The guess is plain text while the host answers in its usual time, and
 # underlined only once it is late: hold the host up for 1.5 s.
 (emacsclient -s "$H" -e '(sleep-for 1.5)' >/dev/null &) ; sleep 0.2
-check "a guess starts plain"                       'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?R) (with-current-buffer "*tt-mirror*" (get-text-property (1- (point)) (quote face))))')"
+check "a guess starts plain"                       'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?R) (with-current-buffer "*tt-mirror*" (save-excursion (goto-char (tt-mirror--cursor-pos)) (get-text-property (1- (point)) (quote face)))))')"
 sleep 0.7
 check "and is underlined when the host is late"    'tt-mirror-prediction' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (get-text-property (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t) (quote face)))')"
 sleep 1.2
@@ -137,7 +139,7 @@ send '?\M-x ?u ?p ?c' 0.6
 check "host minibuffer shown in the local one"      '"M-x upc"' "$(emacsclient -s "$T" -e '(with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max)))')"
 check "and that window shows it"                    't' "$(emacsclient -s "$T" -e '(eq (window-buffer (minibuffer-window)) (get-buffer " *tt-mirror-mini*"))')"
 check "mirror keeps only the host's windows"        "$(emacsclient -s "$H" -e '(window-total-height (frame-root-window tt-mirror--frame))')" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
-check "cursor drawn after upc, none in the mirror"  '(8 nil)' "$(emacsclient -s "$T" -e '(list (overlay-start tt-mirror--mini-cursor) (buffer-local-value (quote cursor-type) (get-buffer "*tt-mirror*")))')"
+check "cursor drawn after upc, none in the mirror"  '(8 nil)' "$(emacsclient -s "$T" -e '(list (with-current-buffer " *tt-mirror-mini*" (tt-mirror--cursor-pos)) (with-current-buffer "*tt-mirror*" (tt-mirror--cursor-pos)))')"
 check "a guess typed there lands there"             '"M-x upcQ"' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max))))')"
 send '?\C-g' 0.6
 emacsclient -s "$T" -e '(progn (tt-mirror-quit) (setq tt-mirror-own-minibuffer nil))' >/dev/null

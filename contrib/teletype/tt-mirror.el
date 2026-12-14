@@ -639,7 +639,18 @@ on a graphical frame.  nil: as the last line of *tt-mirror*.")
 
 (defvar tt-mirror--cursor-in-mini nil
   "Non-nil when the host's cursor is drawn in the local minibuffer window.")
-(defvar tt-mirror--mini-cursor nil "Overlay drawing the host's cursor there.")
+(defvar-local tt-mirror--cursor-ov nil
+  "Overlay drawing the host's cursor in this buffer.
+The host's cursor is drawn, not shown with point: with long lines
+truncated, point near the right edge makes Emacs scroll the window
+sideways (`hscroll-margin', 5 columns; global in C, so it cannot be
+turned off for one buffer), and the whole mirror jumped left by a third
+of its width (2026-12-14).  Point stays at the start of the line.")
+
+(defun tt-mirror--cursor-pos ()
+  "Where the host's cursor is drawn in this buffer, or nil."
+  (and (overlayp tt-mirror--cursor-ov) (overlay-buffer tt-mirror--cursor-ov)
+       (overlay-start tt-mirror--cursor-ov)))
 
 (defun tt-mirror--own-mini-window ()
   "The local minibuffer window that shows the host's bottom line, or nil."
@@ -653,11 +664,11 @@ on a graphical frame.  nil: as the last line of *tt-mirror*.")
          (not (minibuffer-window-active-p mw))
          mw)))
 
-(defun tt-mirror--mini-cursor-at (pos)
-  "Draw the host's cursor at POS in the local minibuffer copy."
-  (unless (overlayp tt-mirror--mini-cursor)
-    (setq tt-mirror--mini-cursor (make-overlay 1 1 nil t t)))
-  (let ((ov tt-mirror--mini-cursor)
+(defun tt-mirror--cursor-at (pos)
+  "Draw the host's cursor at POS in this buffer."
+  (unless (and (overlayp tt-mirror--cursor-ov) (overlay-buffer tt-mirror--cursor-ov))
+    (setq tt-mirror--cursor-ov (make-overlay 1 1 nil t t)))
+  (let ((ov tt-mirror--cursor-ov)
         (cursor '(:inverse-video t)))
     (if (< pos (point-max))
         (progn (move-overlay ov pos (1+ pos) (current-buffer))
@@ -675,11 +686,11 @@ on a graphical frame.  nil: as the last line of *tt-mirror*.")
         (erase-buffer)
         (insert text)
         (if (not col)
-            (when (overlayp tt-mirror--mini-cursor)
-              (delete-overlay tt-mirror--mini-cursor))
+            (when (overlayp tt-mirror--cursor-ov)
+              (delete-overlay tt-mirror--cursor-ov))
           (goto-char (min (point-max) (+ (point-min) col)))
           (tt-mirror--show-predictions)
-          (tt-mirror--mini-cursor-at (point)))))
+          (tt-mirror--cursor-at (point)))))
     (unless (eq (window-buffer mw) buf)
       (set-window-buffer mw buf))))
 
@@ -726,18 +737,21 @@ The host's bottom line goes to the local minibuffer window instead when
                           cursor-in-non-selected-windows nil)
               (unless buffer-display-table
                 (setq buffer-display-table (tt-mirror--fallback-table)))
-              ;; With the cursor in the minibuffer line, this buffer
-              ;; shows none.
-              (if in-own-mini
-                  (setq-local cursor-type nil)
-                (kill-local-variable 'cursor-type))
+              ;; The host's cursor is an overlay; this buffer's own
+              ;; cursor is hidden (see `tt-mirror--cursor-ov').
+              (setq-local cursor-type nil)
               (goto-char (point-min))
-              (when (and cline (not in-own-mini))
-                (forward-line cl)
-                (if in-mini
-                    (forward-char (min cc (- (line-end-position) (point))))
-                  (move-to-column cc)))
-              (unless in-own-mini (tt-mirror--show-predictions))
+              (if (and cline (not in-own-mini))
+                  (progn
+                    (forward-line cl)
+                    (if in-mini
+                        (forward-char (min cc (- (line-end-position) (point))))
+                      (move-to-column cc))
+                    (tt-mirror--show-predictions)
+                    (tt-mirror--cursor-at (point))
+                    (forward-line 0))
+                (when (overlayp tt-mirror--cursor-ov)
+                  (delete-overlay tt-mirror--cursor-ov)))
               (tt-mirror--place-point)
               (setq buffer-read-only t)))
           (when mw
@@ -820,12 +834,16 @@ EVENT is the key just sent, number `tt-mirror--sent'."
                                 "*tt-mirror*"))
           (push (list tt-mirror--sent event (float-time))
                 tt-mirror--predictions)
-          (let ((inhibit-read-only t))
-            (let ((tt-mirror--predictions (list (car tt-mirror--predictions))))
-              (tt-mirror--show-predictions))
-            (if tt-mirror--cursor-in-mini
-                (tt-mirror--mini-cursor-at (point))
-              (tt-mirror--place-point))))
+          (let ((inhibit-read-only t)
+                (pos (tt-mirror--cursor-pos)))
+            (when pos
+              (goto-char pos)
+              (let ((tt-mirror--predictions (list (car tt-mirror--predictions))))
+                (tt-mirror--show-predictions))
+              (tt-mirror--cursor-at (point))
+              (unless tt-mirror--cursor-in-mini
+                (forward-line 0)
+                (tt-mirror--place-point)))))
       ;; Anything else may change what a printable key does.
       (setq tt-mirror--hold tt-mirror--sent))))
 

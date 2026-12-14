@@ -32,7 +32,7 @@ check "initial picture arrives"          'notes'              "$(mirror)"
 $K -l 'hello mirror'; sleep 0.6
 check "typing on the host shows"         'hello mirror'       "$(mirror)"
 check "cursor sits after the text" '"hello mirror"' \
-  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-substring-no-properties (point-min) (point)))' 2>&1 | head -1)"
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-substring-no-properties (point-min) (tt-mirror--cursor-pos)))' 2>&1 | head -1)"
 
 $K Escape x; sleep 0.6
 check "M-x prompt shows in the mirror"   'M-x'                "$(mirror | tail -c 40)"

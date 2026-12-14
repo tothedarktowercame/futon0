@@ -211,6 +211,12 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
   minibuffer. Its window size is sent to the host, which resizes the pty, so the host
   frame always matches the phone window (the keyboard opening or closing included).
   While `tt-mirror-start` runs, the terminal frame's menu bar is hidden.
+- **The cursor is drawn, not point.** `*tt-mirror*` truncates long lines, and Emacs
+  scrolls a window sideways when point comes within `hscroll-margin` (5) columns
+  of its edge: typing near the end of a long line threw the whole mirror a third of
+  a screen to the left. Both `hscroll-margin` and `auto-hscroll-mode` are global, so
+  the host's cursor is an inverse-video overlay and point stays at the start of its
+  line.
 - **One minibuffer line.** On a graphical terminal (the phone), the host's bottom
   line (minibuffer or echo area) is drawn in the terminal's own minibuffer window,
   and the host frame is made one line taller to match, so the screen has one
@@ -249,7 +255,7 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
-`contrib/teletype/test-relay.sh` (43 checks; host-held pty, terminal does all the
+`contrib/teletype/test-relay.sh` (44 checks; host-held pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by
