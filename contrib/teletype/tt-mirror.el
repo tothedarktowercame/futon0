@@ -250,8 +250,13 @@ not reach it."
         (print-level nil)
         (seq (1+ (or (process-get proc 'tt-mirror-next-seq) 0))))
     (process-put proc 'tt-mirror-next-seq seq)
+    ;; A snapshot may overtake an unanswered heartbeat (see
+    ;; `tt-mirror--slot-free-p'); keep the older time so a dead terminal
+    ;; is still dropped on schedule.
+    (unless (process-get proc 'tt-mirror-outstanding)
+      (process-put proc 'tt-mirror-outstanding-at (float-time)))
     (process-put proc 'tt-mirror-outstanding seq)
-    (process-put proc 'tt-mirror-outstanding-at (float-time))
+    (process-put proc 'tt-mirror-heartbeat-outstanding nil)
     (process-put proc 'tt-mirror-last-send (float-time))
     (process-put proc 'tt-mirror-last-snapshot snapshot)
     (process-send-string
@@ -263,14 +268,23 @@ not reach it."
   (let ((seq (1+ (or (process-get proc 'tt-mirror-next-seq) 0))))
     (process-put proc 'tt-mirror-next-seq seq)
     (process-put proc 'tt-mirror-outstanding seq)
+    (process-put proc 'tt-mirror-heartbeat-outstanding t)
     (process-put proc 'tt-mirror-outstanding-at (float-time))
     (process-put proc 'tt-mirror-last-send (float-time))
     (process-send-string proc (format "(:heartbeat %d)\n" seq))))
 
+(defun tt-mirror--slot-free-p (proc)
+  "Non-nil if PROC may be sent a snapshot now.
+Only a snapshot occupies the slot.  An unanswered heartbeat does not, or
+the first key typed after an idle second would wait a whole round trip
+for the heartbeat's answer before its snapshot could go."
+  (or (not (process-get proc 'tt-mirror-outstanding))
+      (process-get proc 'tt-mirror-heartbeat-outstanding)))
+
 (defun tt-mirror--offer (proc snapshot)
   "Send latest SNAPSHOT to PROC if its one-message slot is free."
   (when (and (process-live-p proc)
-             (not (process-get proc 'tt-mirror-outstanding))
+             (tt-mirror--slot-free-p proc)
              (not (equal-including-properties
                    snapshot (process-get proc 'tt-mirror-last-snapshot))))
     (tt-mirror--send proc snapshot)))
@@ -296,13 +310,15 @@ not reach it."
                   tt-mirror-client-timeout))
           (delete-process c)
           (setq tt-mirror--clients (delq c tt-mirror--clients)))
-         ((not (process-get c 'tt-mirror-outstanding))
-          (if (not (equal-including-properties
-                    snap (process-get c 'tt-mirror-last-snapshot)))
-              (tt-mirror--send c snap)
-            (when (> (- now (or (process-get c 'tt-mirror-last-send) 0))
-                     tt-mirror-heartbeat-interval)
-              (tt-mirror--send-heartbeat c)))))))))
+         ((tt-mirror--slot-free-p c)
+          (cond
+           ((not (equal-including-properties
+                  snap (process-get c 'tt-mirror-last-snapshot)))
+            (tt-mirror--send c snap))
+           ((and (not (process-get c 'tt-mirror-outstanding))
+                 (> (- now (or (process-get c 'tt-mirror-last-send) 0))
+                    tt-mirror-heartbeat-interval))
+            (tt-mirror--send-heartbeat c)))))))))
 
 (defun tt-mirror--after-command ()
   "After a command in the mirrored frame, send a snapshot without waiting.
@@ -480,9 +496,14 @@ it redisplays, so the delay is not zero."
                 (delete-process proc))
             (pcase (car-safe msg)
               (:got
-               (when (equal (cadr msg)
-                            (process-get proc 'tt-mirror-outstanding))
+               ;; Answers arrive in order, so one for the outstanding
+               ;; message or a later one frees the slot.
+               (when (and (integerp (cadr msg))
+                          (process-get proc 'tt-mirror-outstanding)
+                          (>= (cadr msg)
+                              (process-get proc 'tt-mirror-outstanding)))
                  (process-put proc 'tt-mirror-outstanding nil)
+                 (process-put proc 'tt-mirror-heartbeat-outstanding nil)
                  (process-put proc 'tt-mirror-outstanding-at nil)
                  ;; If the frame changed while this client was waiting,
                  ;; give it the latest picture immediately.

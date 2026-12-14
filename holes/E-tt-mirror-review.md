@@ -28,7 +28,19 @@ emacs-graph, so reload there only after review.
 | P9 | low | Header and tab lines drawn | a window with a header line keeps its rows aligned |
 | D1 | H3, M1, M3 | **Discovery first, no code:** can a small helper own the pty master (copy keys in, drain frame output) so delivery needs no `select-frame` in a filter, `C-g` reaches a busy host, and the pty cannot fill? Write up the design and risks; implementation is a separate packet after review | a design note |
 
-Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9. Extensions (E1-E13 in the
+Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
+
+**Progress (claude-29 reviewing codex-24).**
+- P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P2 done: 6d80f9c3, review fix in the next commit (snapshots may overtake an
+  unanswered heartbeat). Neither codex-24 nor claude-29 could reproduce H1's
+  stall directly: at 120x30 with 20 snapshots/s, a never-reading client did
+  not block the old code within 60 s (socket buffers absorb it). At 250x80 the
+  host hung with *one healthy* client on both old and new code, in
+  `wait_woken`, which is M1 (the pty filling), not H1. So the review's H1
+  reproduction may have been M1. P2's guarantee rests on its construction (at
+  most one snapshot in flight per client) and on its eviction check. Input
+  for D1: reproduce with `/tmp/tt-handoff/stall/probe.sh` (scratch). Extensions (E1-E13 in the
 report) come after.
 
 ## Extensions: typing at local speed (Joe and claude-29, 2026-12-14)
