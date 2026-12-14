@@ -49,6 +49,16 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q1 done (codex-24 takeover discovery, phone2 and the deployed 09be376f
+  terminal, 2026-12-14): local insert + forced redisplay was 0.51 ms median;
+  a mirrored printable prediction was visible after 5.32 ms; confirmed host
+  output arrived after 236 ms. The snapshot round trip itself was 230 ms
+  median, while the host spent 0.33 ms building a snapshot and 5.45 ms from
+  post-command to its scheduled send; terminal rendering was 6.50 ms median.
+  Thus network latency dominates for interactive keys; Q5 row deltas will
+  save bytes but not the ordinary key delay at today's roughly 0.55 KB
+  snapshots. Prefer Q8 prediction and then Q6/Q7 line mode after the already
+  agreed Q2/Q16/Q17 sequence. Full method and distributions are below.
 - P12 done: 8f33bfd0 (connecting/connected messages; up to 256 typed events
   retained without prediction until both channels are ready; input-off header
   and dim face without changing advertised geometry; the public mode command
@@ -254,6 +264,50 @@ Super, which the phone's Emacs passes through (`C-x @` today).
 
 Not queued: L3 (a local copy of the whole buffer). Commands would run on
 the phone, which breaks for process buffers, and TRAMP already covers files.
+
+### Q1 latency discovery (phone2, 2026-12-14)
+
+This measured the application path on the real phone display and live tunnel,
+without changing or restarting the deployed 7097 mirror. Phone-side intervals
+use the phone Emacs's own `float-time`, and Zone-side intervals use Zone's;
+wall clocks were deliberately not subtracted because an SSH clock probe includes
+seconds of command latency. Each phone measurement ended with `(redisplay t)`,
+so it covers Emacs producing the displayed glyph, but not a separately filmed
+Android compositor interval.
+
+- **Local baseline, observed:** while `*tt-q1-local*` occupied phone2's selected
+  window, 30 repetitions of `(insert "x")` plus `(redisplay t)` took median
+  0.510 ms, p90 1.122 ms, mean 0.659 ms, range 0.449--2.445 ms. The command was
+  evaluated with `/tmp/emacs-apk/pe.sh`; the mirror window was restored after
+  the loop.
+- **Wire round trip, observed:** `(tt-mirror-ping 20)` on phone2 produced median
+  230 ms, p90 289 ms, mean 237 ms, range 173--405 ms.
+- **Printable local echo, observed:** advice around `tt-mirror-render`, plus a
+  start time immediately before each of 20 `tt-mirror-send-event` calls spaced
+  600 ms apart, measured the local predicted glyph after forced redisplay at
+  median 5.325 ms, p90 7.267 ms, mean 4.819 ms, range 2.083--7.728 ms.
+- **Confirmed glyph, observed:** those same 20 keys were matched by their exact
+  per-connection `:acked` numbers to the first rendered host snapshot. Median
+  was 236.233 ms, p90 304.892 ms, mean 250.081 ms, range 200.290--456.893 ms.
+  Snapshot sizes in this small `*tt-qa*` case were 539--559 printed bytes.
+  Terminal rendering itself was median 6.496 ms and p90 15.357 ms; one 195.679
+  ms outlier (consistent with a pause such as GC) made its mean 17.086 ms.
+- **Host split, observed:** temporary advice in the live daemon, removed after
+  the run, measured 20 command-triggered sends. Post-command to the 5 ms
+  scheduled tick/send was median 5.448 ms (p90 6.178 ms; one 10.312 ms outlier),
+  and `process-send-string` took median 0.072 ms. Across 192 periodic and
+  command snapshots, `tt-mirror-snapshot` took median 0.327 ms, p90 0.434 ms,
+  maximum 0.763 ms.
+
+**Reasoning from the observations:** the confirmed-glyph median is accounted
+for by the 230 ms network round trip plus roughly 5 ms host scheduling and 6 ms
+terminal rendering. Snapshot construction and sending are below 1 ms here, and
+the payload is already small, so Q5 row deltas are not the first latency lever.
+L1/Q8 removes the round trip from common editing keys at moderate complexity;
+L2/Q6-Q7 removes it from whole REPL input lines and therefore has the larger
+eventual payoff. After Q2, Q16 and Q17, do Q8, then Q6/Q7; retain Q5 as a
+bandwidth and large-frame optimization rather than a prerequisite for local
+typing speed.
 
 ## Extensions: typing at local speed (Joe and claude-29, 2026-12-14)
 
