@@ -630,43 +630,119 @@ characters this Emacs cannot display are mapped."
     (set-window-point w (point))
     (set-window-start w (point-min) t)))
 
+(defvar tt-mirror-own-minibuffer 'graphic
+  "Where the host's bottom line (minibuffer or echo area) is shown.
+Non-nil: in this Emacs's own minibuffer window, so the screen has one
+minibuffer line, as a terminal does, rather than the mirrored one plus
+this Emacs's own.  The symbol `graphic' means only when *tt-mirror* is
+on a graphical frame.  nil: as the last line of *tt-mirror*.")
+
+(defvar tt-mirror--cursor-in-mini nil
+  "Non-nil when the host's cursor is drawn in the local minibuffer window.")
+(defvar tt-mirror--mini-cursor nil "Overlay drawing the host's cursor there.")
+
+(defun tt-mirror--own-mini-window ()
+  "The local minibuffer window that shows the host's bottom line, or nil."
+  (let* ((w (get-buffer-window "*tt-mirror*" t))
+         (frame (if w (window-frame w) (selected-frame)))
+         (mw (minibuffer-window frame)))
+    (and (if (eq tt-mirror-own-minibuffer 'graphic)
+             (and w (display-graphic-p frame))
+           tt-mirror-own-minibuffer)
+         ;; While a local prompt is open there, it keeps the window.
+         (not (minibuffer-window-active-p mw))
+         mw)))
+
+(defun tt-mirror--mini-cursor-at (pos)
+  "Draw the host's cursor at POS in the local minibuffer copy."
+  (unless (overlayp tt-mirror--mini-cursor)
+    (setq tt-mirror--mini-cursor (make-overlay 1 1 nil t t)))
+  (let ((ov tt-mirror--mini-cursor)
+        (cursor '(:inverse-video t)))
+    (if (< pos (point-max))
+        (progn (move-overlay ov pos (1+ pos) (current-buffer))
+               (overlay-put ov 'face cursor)
+               (overlay-put ov 'after-string nil))
+      (move-overlay ov pos pos (current-buffer))
+      (overlay-put ov 'face nil)
+      (overlay-put ov 'after-string (propertize " " 'face cursor)))))
+
+(defun tt-mirror--draw-mini (mw text col)
+  "Show TEXT in local minibuffer window MW, with the cursor at COL if non-nil."
+  (let ((buf (get-buffer-create " *tt-mirror-mini*")))
+    (with-current-buffer buf
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        (insert text)
+        (if (not col)
+            (when (overlayp tt-mirror--mini-cursor)
+              (delete-overlay tt-mirror--mini-cursor))
+          (goto-char (min (point-max) (+ (point-min) col)))
+          (tt-mirror--show-predictions)
+          (tt-mirror--mini-cursor-at (point)))))
+    (unless (eq (window-buffer mw) buf)
+      (set-window-buffer mw buf))))
+
 (defun tt-mirror-render (snap)
-  "Draw SNAP into the buffer *tt-mirror*."
-  (with-current-buffer (get-buffer-create "*tt-mirror*")
-    (let ((inhibit-read-only t)
-          (acked (or (plist-get snap :acked) 0))
-          (now (float-time)))
-      ;; Predictions the host has now read are in the snapshot itself.
-      ;; The newest one confirmed says how long the host takes.
-      (let ((done (seq-find (lambda (p) (<= (nth 0 p) acked))
-                            tt-mirror--predictions)))
-        (when done
-          (let ((took (- now (nth 2 done))))
-            (setq tt-mirror--confirm-time
-                  (if tt-mirror--confirm-time
-                      (+ (* 0.875 tt-mirror--confirm-time) (* 0.125 took))
-                    took)))))
-      ;; A guess older than two seconds was wrong; drop it.
-      (setq tt-mirror--predictions
-            (seq-filter (lambda (p) (and (> (nth 0 p) acked)
-                                         (< (- now (nth 2 p)) 2.0)))
-                        tt-mirror--predictions))
-      (pcase-let ((`(,lines ,cline ,ccol ,in-mini) (tt-mirror--lines snap)))
-        (tt-mirror--draw-lines lines)
-        (setq-local mode-line-format nil
-                    truncate-lines t
-                    cursor-in-non-selected-windows nil)
-        (unless buffer-display-table
-          (setq buffer-display-table (tt-mirror--fallback-table)))
-        (goto-char (point-min))
-        (when cline
-          (forward-line cline)
-          (if in-mini
-              (forward-char (min ccol (- (point-max) (point))))
-            (move-to-column ccol))))
-      (tt-mirror--show-predictions)
-      (tt-mirror--place-point)
-      (setq buffer-read-only t))))
+  "Draw SNAP into the buffer *tt-mirror*.
+The host's bottom line goes to the local minibuffer window instead when
+`tt-mirror-own-minibuffer' says so."
+  (let ((acked (or (plist-get snap :acked) 0))
+        (now (float-time))
+        (mw (tt-mirror--own-mini-window)))
+    ;; Predictions the host has now read are in the snapshot itself.
+    ;; The newest one confirmed says how long the host takes.
+    (let ((done (seq-find (lambda (p) (<= (nth 0 p) acked))
+                          tt-mirror--predictions)))
+      (when done
+        (let ((took (- now (nth 2 done))))
+          (setq tt-mirror--confirm-time
+                (if tt-mirror--confirm-time
+                    (+ (* 0.875 tt-mirror--confirm-time) (* 0.125 took))
+                  took)))))
+    ;; A guess older than two seconds was wrong; drop it.
+    (setq tt-mirror--predictions
+          (seq-filter (lambda (p) (and (> (nth 0 p) acked)
+                                       (< (- now (nth 2 p)) 2.0)))
+                      tt-mirror--predictions))
+    (pcase-let ((`(,lines ,cline ,ccol ,in-mini) (tt-mirror--lines snap)))
+      ;; In the minibuffer the cursor is a character offset across its
+      ;; lines; make it a line and a character on that line.
+      (let ((cl cline) (cc ccol))
+        (when (and cline in-mini)
+          (while (and (< (1+ cl) (length lines))
+                      (> cc (length (aref lines cl))))
+            (setq cc (- cc (length (aref lines cl)) 1)
+                  cl (1+ cl))))
+        (let* ((last (1- (length lines)))
+               (body (if mw (seq-subseq lines 0 last) lines))
+               (in-own-mini (and mw cline (= cl last))))
+          (setq tt-mirror--cursor-in-mini in-own-mini)
+          (with-current-buffer (get-buffer-create "*tt-mirror*")
+            (let ((inhibit-read-only t))
+              (tt-mirror--draw-lines body)
+              (setq-local mode-line-format nil
+                          truncate-lines t
+                          cursor-in-non-selected-windows nil)
+              (unless buffer-display-table
+                (setq buffer-display-table (tt-mirror--fallback-table)))
+              ;; With the cursor in the minibuffer line, this buffer
+              ;; shows none.
+              (if in-own-mini
+                  (setq-local cursor-type nil)
+                (kill-local-variable 'cursor-type))
+              (goto-char (point-min))
+              (when (and cline (not in-own-mini))
+                (forward-line cl)
+                (if in-mini
+                    (forward-char (min cc (- (line-end-position) (point))))
+                  (move-to-column cc)))
+              (unless in-own-mini (tt-mirror--show-predictions))
+              (tt-mirror--place-point)
+              (setq buffer-read-only t)))
+          (when mw
+            (tt-mirror--draw-mini mw (aref lines last)
+                                  (and in-own-mini cc))))))))
 
 (defun tt-mirror--filter (_proc string)
   "Read complete snapshot lines from STRING and draw the latest."
@@ -739,13 +815,17 @@ EVENT is the key just sent, number `tt-mirror--sent'."
              (characterp event) (>= event 32) (/= event 127)
              (plist-get snap :self-insert)
              (>= acked tt-mirror--hold))
-        (with-current-buffer (get-buffer-create "*tt-mirror*")
+        (with-current-buffer (get-buffer-create
+                              (if tt-mirror--cursor-in-mini " *tt-mirror-mini*"
+                                "*tt-mirror*"))
           (push (list tt-mirror--sent event (float-time))
                 tt-mirror--predictions)
           (let ((inhibit-read-only t))
             (let ((tt-mirror--predictions (list (car tt-mirror--predictions))))
               (tt-mirror--show-predictions))
-            (tt-mirror--place-point)))
+            (if tt-mirror--cursor-in-mini
+                (tt-mirror--mini-cursor-at (point))
+              (tt-mirror--place-point))))
       ;; Anything else may change what a printable key does.
       (setq tt-mirror--hold tt-mirror--sent))))
 
@@ -760,7 +840,9 @@ EVENT is the key just sent, number `tt-mirror--sent'."
 
 (defun tt-mirror-send-size (&optional _frame)
   "Tell the host the size of the window showing *tt-mirror*.
-The host frame is made that size, less one line for the minibuffer."
+The host frame is made that size: its windows fill this window, and its
+minibuffer line goes in the last line here or in the local minibuffer
+window (see `tt-mirror-own-minibuffer')."
   (let ((w (get-buffer-window "*tt-mirror*" t)))
     (when (and w (process-live-p tt-mirror--connection))
       (let ((print-escape-newlines t))
@@ -768,7 +850,10 @@ The host frame is made that size, less one line for the minibuffer."
          tt-mirror--connection
          (concat (prin1-to-string
                   (list :size nil :cols (window-body-width w)
-                        :lines (window-body-height w)))
+                        ;; The host's bottom line is shown in the local
+                        ;; minibuffer window, not in this one.
+                        :lines (+ (window-body-height w)
+                                  (if (tt-mirror--own-mini-window) 1 0))))
                  "\n"))))))
 
 (add-hook 'window-size-change-functions #'tt-mirror-send-size)
@@ -865,6 +950,10 @@ input on, and reconnects whenever the tunnel or connection drops."
   (setq tt-mirror--retry-timer nil)
   (when (process-live-p tt-mirror--connection) (delete-process tt-mirror--connection))
   (when (get-process "tt-tunnel") (delete-process "tt-tunnel"))
+  (dolist (f (frame-list))
+    (let ((mw (minibuffer-window f)))
+      (when (and mw (equal (buffer-name (window-buffer mw)) " *tt-mirror-mini*"))
+        (set-window-buffer mw (get-buffer-create " *Minibuf-0*")))))
   (when (and tt-mirror--saved-menu-bar (frame-live-p (car tt-mirror--saved-menu-bar)))
     (set-frame-parameter (car tt-mirror--saved-menu-bar) 'menu-bar-lines
                          (cdr tt-mirror--saved-menu-bar)))

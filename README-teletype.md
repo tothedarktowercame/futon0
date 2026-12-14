@@ -211,6 +211,14 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
   minibuffer. Its window size is sent to the host, which resizes the pty, so the host
   frame always matches the phone window (the keyboard opening or closing included).
   While `tt-mirror-start` runs, the terminal frame's menu bar is hidden.
+- **One minibuffer line.** On a graphical terminal (the phone), the host's bottom
+  line (minibuffer or echo area) is drawn in the terminal's own minibuffer window,
+  and the host frame is made one line taller to match, so the screen has one
+  minibuffer line as a tty does, not the mirrored one plus the phone's own (Joe saw
+  about three lines of minibuffer, one of them a stale local error). The host's cursor
+  is drawn there with an inverse-video overlay; a local prompt (`C-]`, `M-x`) takes the
+  window back while it is open; `tt-mirror-quit` restores it.
+  `tt-mirror-own-minibuffer` nil keeps the old layout.
 - **Glyphs.** The phone's default font (Droid Sans Mono) has no box drawing, so the
   REPLs' `─` rules showed as boxes with hex codes, and the only fonts that have them
   are proportional. `*tt-mirror*` gets a display table that shows U+2500..U+259F as
@@ -241,7 +249,7 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
-`contrib/teletype/test-relay.sh` (37 checks; host-held pty, terminal does all the
+`contrib/teletype/test-relay.sh` (43 checks; host-held pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by

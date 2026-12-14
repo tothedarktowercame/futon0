@@ -130,6 +130,20 @@ tmux send-keys -t "$D" C-g; sleep 0.6
 check "the desk's Quit does not reach the mirror"  'nil' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (and (string-match-p "Quit" (buffer-string)) t))')"
 tmux kill-session -t "$D" 2>/dev/null; sleep 0.3
 
+# The host's bottom line in the terminal's own minibuffer window: one
+# minibuffer line on screen, not the mirrored one plus the local one.
+emacsclient -s "$T" -e '(progn (setq tt-mirror-own-minibuffer t) (tt-mirror-render tt-mirror-last-snapshot))' >/dev/null
+send '?\M-x ?u ?p ?c' 0.6
+check "host minibuffer shown in the local one"      '"M-x upc"' "$(emacsclient -s "$T" -e '(with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max)))')"
+check "and that window shows it"                    't' "$(emacsclient -s "$T" -e '(eq (window-buffer (minibuffer-window)) (get-buffer " *tt-mirror-mini*"))')"
+check "mirror keeps only the host's windows"        "$(emacsclient -s "$H" -e '(window-total-height (frame-root-window tt-mirror--frame))')" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
+check "cursor drawn after upc, none in the mirror"  '(8 nil)' "$(emacsclient -s "$T" -e '(list (overlay-start tt-mirror--mini-cursor) (buffer-local-value (quote cursor-type) (get-buffer "*tt-mirror*")))')"
+check "a guess typed there lands there"             '"M-x upcQ"' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max))))')"
+send '?\C-g' 0.6
+emacsclient -s "$T" -e '(progn (tt-mirror-quit) (setq tt-mirror-own-minibuffer nil))' >/dev/null
+check "quitting gives the minibuffer window back"   '" *Minibuf-0*"' "$(emacsclient -s "$T" -e '(buffer-name (window-buffer (minibuffer-window)))')"
+emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
+
 # Staying connected: a terminal started with `tt-mirror-start' (no tunnel)
 # reconnects after the host drops it, and typing works again.
 emacsclient -s "$T" -e "(progn (tt-mirror-quit) (setq tt-mirror-ssh-host nil) (tt-mirror-start $PORT))" >/dev/null; sleep 1
