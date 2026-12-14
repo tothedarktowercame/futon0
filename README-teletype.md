@@ -239,7 +239,11 @@ local, so `extra-keys.el`
 - **Picture out.** After each command in the mirrored frame (from a 5 ms timer, so
   redisplay has moved `window-start` first), and otherwise every 0.1 s for output
   that arrives on its own, the host snapshots the frame: for each window its
-  edges, its screen rows (from `vertical-motion`, so they wrap or are cut exactly
+  edges, display-line-number gutter (absolute, relative, or visual), text rows, and
+  tab/header/mode lines are kept in their tty columns; continuation rows reserve
+  a blank gutter. The gutter width is `line-number-display-width` plus Emacs's two
+  tty padding columns, and the mirrored cursor column includes it. Margins and
+  `linum.el` are not mirrored. Screen rows come from `vertical-motion`, so they wrap or are cut exactly
   where the host does, with tabs expanded), point as row and column, and the mode
   line; plus the minibuffer, its point, and the echo area. Each terminal may have
   only one numbered snapshot outstanding and acknowledges it with `(:got N)`;
@@ -333,7 +337,7 @@ local, so `extra-keys.el`
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only),
 `contrib/teletype/test-phoneclient.sh` (9 checks; authenticated raw input, rejection,
 busy `C-g`, parent-death cleanup, backpressure and acknowledgement state), and
-`contrib/teletype/test-relay.sh` (134 checks; helper-owned pty, terminal does all the
+`contrib/teletype/test-relay.sh` (140 checks; helper-owned pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by

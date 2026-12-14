@@ -281,7 +281,9 @@ wider line on the terminal, where the tab stops would fall elsewhere."
 
 (defun tt-mirror--rows (w)
   "Return W's screen rows as a list of strings, and where point is.
-The value is (ROWS POINT-ROW POINT-COL), POINT-COL in display columns.
+The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH).
+POINT-COL is in buffer-text display columns.  Each LINE-NUMBERS entry
+is (NUMBER . CURRENT), or nil for a continuation row.
 A row that continues on the next one ends in a backslash, as a tty
 draws it.  Rows come from `vertical-motion', so they wrap exactly where
 the host wraps them."
@@ -290,7 +292,13 @@ the host wraps them."
       (let* ((body (window-body-height w))
              (end (or (window-end w t) (point-max)))
              (pt (window-point w))
-             rows point-row point-col)
+             (numbers-on display-line-numbers)
+             (number-width
+              (and numbers-on
+                   (+ 2 (with-selected-window w
+                          (line-number-display-width)))))
+             (current-number (and numbers-on (line-number-at-pos pt t)))
+             rows row-positions point-row point-col)
         (goto-char (window-start w))
         (while (and (< (length rows) body) (<= (point) end)
                     (not (and rows (eobp))))
@@ -310,13 +318,39 @@ the host wraps them."
                      (tt-mirror--expand-tabs
                       (substring (car displayed) 0 (cadr displayed))
                       start-col))))
+            (push b row-positions)
             (push (if (or eol (= moved 0) (= e b)) row (concat row "\\")) rows)
             (when (or (= moved 0) (= e b)) (goto-char (1+ end)))))
-        (list (nreverse rows) point-row point-col)))))
+        (setq rows (nreverse rows) row-positions (nreverse row-positions))
+        (let ((i 0) numbers)
+          (dolist (pos row-positions)
+            (let* ((continuation (/= pos (save-excursion
+                                            (goto-char pos)
+                                            (line-beginning-position))))
+                   (line (and numbers-on (not continuation)
+                              (line-number-at-pos pos t)))
+                   (current (and line (= line current-number)))
+                   (number
+                    (and line
+                         (pcase display-line-numbers
+                           ('relative
+                            (if current
+                                (if display-line-numbers-current-absolute line 0)
+                              (abs (- line current-number))))
+                           ('visual
+                            (if current
+                                (if display-line-numbers-current-absolute line 0)
+                              (abs (- i (or point-row 0)))))
+                           (_ line)))))
+              (push (and number (cons number current)) numbers)
+              (setq i (1+ i))))
+          (list rows point-row point-col
+                (and numbers-on (nreverse numbers)) number-width))))))
 
 (defun tt-mirror--window (w)
   "Snapshot of window W."
-  (pcase-let ((`(,rows ,prow ,pcol) (tt-mirror--rows w)))
+  (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width)
+               (tt-mirror--rows w)))
     (with-current-buffer (window-buffer w)
       (let ((tab (and (> (window-tab-line-height w) 0)
                       tab-line-format))
@@ -335,6 +369,8 @@ the host wraps them."
                                         (format-mode-line header
                                                           'header-line w)))
               :rows rows
+              :line-numbers line-numbers
+              :line-number-width line-number-width
               :point-row prow
               :point-col pcol
               :mode-line-present mode
@@ -1048,6 +1084,19 @@ That is how a tty marks a line cut at the window's edge."
       (concat (truncate-string-to-width row (1- width) nil ?\s) "$")
     (tt-mirror--fit row width)))
 
+(defun tt-mirror--line-number-gutter (entry width)
+  "Render line-number ENTRY in a gutter WIDTH columns wide."
+  (when width
+    (let ((text (if entry
+                    (format (format "%%%dd " (max 1 (1- width))) (car entry))
+                  (make-string width ?\s))))
+      (add-face-text-property 0 (length text)
+                              (if (cdr-safe entry)
+                                  'line-number-current-line
+                                'line-number)
+                              t text)
+      text)))
+
 (defun tt-mirror--compose (snap)
   "Lay SNAP out as the host frame's lines.
 Returns (LINES CURSOR-LINE CURSOR-COL).  Each window occupies the
@@ -1066,6 +1115,8 @@ divider, as a tty does.  The minibuffer is the last line."
                    (divider (< right frame-cols))
                    (body-width (if divider (1- width) width))
                    (rows (plist-get w :rows))
+                   (line-numbers (plist-get w :line-numbers))
+                   (line-number-width (plist-get w :line-number-width))
                    (tab (plist-get w :tab-line))
                    (header (plist-get w :header-line))
                    (mode (plist-get w :mode-line-present))
@@ -1083,13 +1134,18 @@ divider, as a tty does.  The minibuffer is the last line."
                                   (aref segs line)))))
         (cl-loop for line from text-top below text-bottom
                  for i from 0
-                 do (aset segs line
+                 do (let ((row (concat
+                                (or (tt-mirror--line-number-gutter
+                                     (nth i line-numbers) line-number-width)
+                                    "")
+                                (or (nth i rows) ""))))
+                      (aset segs line
                           (cons (cons left
-                                      (concat (tt-mirror--cut (or (nth i rows) "")
+                                      (concat (tt-mirror--cut row
                                                               body-width
                                                               (plist-get w :truncate))
                                               (if divider "|" "")))
-                                (aref segs line))))
+                                (aref segs line)))))
         (when mode
           (let ((ml (tt-mirror--fit (or (plist-get w :mode-line) "") width)))
             (add-face-text-property 0 (length ml) 'mode-line t ml)
@@ -1097,7 +1153,8 @@ divider, as a tty does.  The minibuffer is the last line."
                   (cons (cons left ml) (aref segs (1- bottom))))))
         (when (and (plist-get w :selected) (plist-get w :point-row))
           (setq cursor-line (+ text-top (plist-get w :point-row))
-                cursor-col (+ left (plist-get w :point-col))))))
+                cursor-col (+ left (or line-number-width 0)
+                              (plist-get w :point-col))))))
     (let ((lines
            (cl-loop for line below (1- nlines)
                     collect

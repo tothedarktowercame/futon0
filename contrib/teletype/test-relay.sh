@@ -156,6 +156,27 @@ check "plain invisible text is omitted" '"abcd"' \
 check "cursor column follows invisible text" '4' \
   "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
 
+# Tty line numbers consume `line-number-display-width' plus Emacs's two
+# padding columns.  They precede text but continuation rows keep that gutter
+# blank, while vertical-motion still chooses the host's exact wrap points.
+emacsclient -s "$H" -e '(progn (tt-mirror--resize 53 12) (with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "line-number-test")) (erase-buffer) (insert (make-string 90 ?a)) (goto-char 11) (setq-local display-line-numbers t)))' >/dev/null; sleep 0.6
+check "line-number gutter width includes tty padding" 't' \
+  "$(emacsclient -s "$T" -e '(let* ((w (car (plist-get tt-mirror-last-snapshot :windows))) (n (plist-get w :line-number-width)) (gutter (substring (car (car (tt-mirror--compose tt-mirror-last-snapshot))) 0 n))) (and (= n 4) (equal (substring-no-properties gutter) "  1 ") (eq (get-text-property 0 (quote face) gutter) (quote line-number-current-line))))')"
+check "numbered text wraps at the host wrap point" 't' \
+  "$(emacsclient -s "$H" -e '(let* ((w (frame-selected-window tt-mirror--frame)) (snap (tt-mirror--window w)) (row (car (plist-get snap :rows)))) (and (= (1- (string-width row)) (window-max-chars-per-line w)) (string-suffix-p "\\" row)))')"
+check "a continuation row has a blank line-number gutter" '"    "' \
+  "$(emacsclient -s "$T" -e '(let* ((w (car (plist-get tt-mirror-last-snapshot :windows))) (n (plist-get w :line-number-width)) (line (nth 1 (car (tt-mirror--compose tt-mirror-last-snapshot))))) (substring-no-properties line 0 n))')"
+check "cursor column includes the line-number gutter" 't' \
+  "$(emacsclient -s "$T" -e '(let* ((w (car (plist-get tt-mirror-last-snapshot :windows))) (composed (tt-mirror--compose tt-mirror-last-snapshot))) (= (nth 2 composed) (+ (plist-get w :line-number-width) (plist-get w :point-col))))')"
+
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "line-number-test" (erase-buffer) (insert "one\ntwo\nthree\nfour\nfive\n") (goto-char (point-min)) (forward-line 2) (setq-local display-line-numbers (quote relative) display-line-numbers-current-absolute t)))' >/dev/null; sleep 0.5
+check "relative line numbers use distance and absolute current line" '((2) (1) (3 . t) (1) (2))' \
+  "$(emacsclient -s "$T" -e '(seq-take (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :line-numbers) 5)')"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "line-number-test" (setq-local display-line-numbers nil) (erase-buffer) (insert "plain") (goto-char (point-max))))' >/dev/null; sleep 0.5
+check "rows are unchanged when line numbers are off" '(nil nil "plain" 5)' \
+  "$(emacsclient -s "$T" -e '(let ((w (car (plist-get tt-mirror-last-snapshot :windows)))) (list (plist-get w :line-number-width) (plist-get w :line-numbers) (substring-no-properties (car (plist-get w :rows))) (plist-get w :point-col)))')"
+emacsclient -s "$H" -e '(tt-mirror--resize 70 14)' >/dev/null; sleep 0.4
+
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "outline-test")) (erase-buffer) (insert "* One\nbody one\nbody two\n* Two\n* Three\n") (outline-mode) (goto-char (point-min)) (outline-hide-subtree))' >/dev/null; sleep 0.5
 check "folded outline stays one frame high" '14' \
   "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
