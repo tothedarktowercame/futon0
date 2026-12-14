@@ -270,7 +270,12 @@ it redisplays, so the delay is not zero."
   (interactive)
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
-  (dolist (c tt-mirror--clients) (ignore-errors (delete-process c)))
+  ;; Tell each terminal this is deliberate, so it detaches instead of
+  ;; reconnecting to nothing (2026-12-14: run from the phone itself, the
+  ;; stop left the phone retrying with its keys going nowhere).
+  (dolist (c tt-mirror--clients)
+    (ignore-errors (process-send-string c "(:bye)\n"))
+    (ignore-errors (delete-process c)))
   (when tt-mirror--server (delete-process tt-mirror--server))
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil))
 
@@ -807,10 +812,13 @@ The host's bottom line goes to the local minibuffer window instead when
                     (setq tt-mirror--partial
                           (substring tt-mirror--partial (match-end 0)))
                     (car (read-from-string line)))))
-        (if (eq (car-safe msg) :pong)
-            (push (round (* 1000 (- (float-time) (nth 1 msg))))
-                  tt-mirror--pings)
-          (setq latest msg))))
+        (pcase (car-safe msg)
+          (:pong (push (round (* 1000 (- (float-time) (nth 1 msg))))
+                       tt-mirror--pings))
+          (:bye (setq latest nil)
+                (run-at-time 0 nil #'tt-mirror--detach
+                             "tt-mirror: the host stopped mirroring; detached"))
+          (_ (setq latest msg)))))
     (when latest
       (setq tt-mirror-last-snapshot latest)
       (tt-mirror-render latest))))
@@ -851,7 +859,11 @@ The host's bottom line goes to the local minibuffer window instead when
 ;;;; Terminal side: input
 
 (defun tt-mirror-send-event (event)
-  "Send EVENT to the host, where it is typed into the mirrored frame."
+  "Send EVENT to the host, where it is typed into the mirrored frame.
+With no connection, say so rather than drop the key silently."
+  (unless (process-live-p tt-mirror--connection)
+    (message "tt-mirror: not connected%s; C-] gives the keys back here"
+             (if tt-mirror--want " (reconnecting)" "")))
   (when (process-live-p tt-mirror--connection)
     (let ((print-escape-newlines t) (print-escape-control-characters t))
       (process-send-string tt-mirror--connection
@@ -999,9 +1011,19 @@ input on, and reconnects whenever the tunnel or connection drops."
   (pop-to-buffer (get-buffer-create "*tt-mirror*"))
   (tt-mirror-input-mode 1))
 
+(defun tt-mirror--detach (&optional why)
+  "Stop mirroring and give this Emacs its keys back; show WHY."
+  (tt-mirror-quit)
+  (when why (message "%s" why)))
+
 (defun tt-mirror-quit ()
-  "Stop mirroring: close the connection and the tunnel."
+  "Stop mirroring: close the connection and the tunnel.
+*tt-mirror* keeps the last picture, with input off."
   (interactive)
+  (when (get-buffer "*tt-mirror*")
+    (with-current-buffer "*tt-mirror*"
+      (tt-mirror-input-mode -1)
+      (kill-local-variable 'cursor-type)))
   (setq tt-mirror--want nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
   (setq tt-mirror--retry-timer nil)

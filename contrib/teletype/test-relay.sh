@@ -162,6 +162,20 @@ check "reconnects after the host drops it"   '1' "$(emacsclient -s "$H" -e '(len
 send '?\C-x ?b ?n ?o ?t ?e ?s (quote return) (quote end) ?!' 0.8
 check "typing works after reconnecting"      'yes' "$(case "$(hostbuf notes)" in *'!"') echo yes;; *) echo no;; esac)"
 
+# Disconnected: a key is not dropped silently.
+emacsclient -s "$T" -e '(delete-process tt-mirror--connection)' >/dev/null
+check "a key with no connection says so"           't' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?x) (with-current-buffer "*Messages*" (save-excursion (goto-char (point-max)) (forward-line -1) (and (looking-at ".*not connected") t))))')"
+sleep 3
+check "and it reconnects"                          't' "$(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--connection) t)')"
+# Stopping on the host (here, as Joe did, by typing M-x tt-mirror-stop RET
+# from the terminal) detaches the terminal cleanly instead of leaving it
+# retrying with its keys going nowhere.
+emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (tt-mirror-input-mode 1))' >/dev/null
+send '?\M-x ?t ?t ?- ?m ?i ?r ?r ?o ?r ?- ?s ?t ?o ?p (quote return)' 1.5
+check "host stopped serving"                       'nil' "$(emacsclient -s "$H" -e 'tt-mirror--server')"
+check "terminal detached: no retry, input off"     '(nil nil nil nil)' "$(emacsclient -s "$T" -e '(list tt-mirror--want (timerp tt-mirror--retry-timer) (process-live-p tt-mirror--connection) (buffer-local-value (quote tt-mirror-input-mode) (get-buffer "*tt-mirror*")))')"
+check "and says why"                               't' "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "stopped mirroring" (buffer-substring (max (point-min) (- (point-max) 300)) (point-max))) t))')"
+
 # Starting the host from M-: in a terminal frame must not lock that terminal
 # (with `emacsclient -t' it did: typing went nowhere until C-g).
 L=ttr-lock-$$
