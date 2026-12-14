@@ -230,7 +230,10 @@ local, so `extra-keys.el`
 - **Displayed text.** String-valued `display` properties replace the covered
   buffer or minibuffer text in snapshots, including the replacement's faces and
   width. Thus `read-passwd` sends and draws its mask characters, never the typed
-  password. Other display forms remain plain underlying text for now.
+  password. Text hidden by the buffer's invisibility specification is omitted;
+  folds that request an ellipsis send `...` once for the hidden run. Snapshot
+  rows never contain embedded newlines. Other display forms remain plain
+  underlying text for now.
 - **Fault containment.** Malformed terminal messages are ignored one line at a
   time, without losing later input from the same read. Snapshot and rendering
   errors are reported once rather than on every poll; after 20 consecutive host

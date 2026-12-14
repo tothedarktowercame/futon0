@@ -54,6 +54,24 @@ check "display replacement keeps its face" 'bold' \
 check "cursor column follows displayed width" '3' \
   "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
 
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "invisible-test")) (erase-buffer) (insert "abHIDDENcd") (put-text-property 3 9 (quote invisible) t) (setq buffer-invisibility-spec t) (goto-char (point-max)))' >/dev/null; sleep 0.5
+check "plain invisible text is omitted" '"abcd"' \
+  "$(emacsclient -s "$T" -e '(substring-no-properties (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))')"
+check "cursor column follows invisible text" '4' \
+  "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
+
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "outline-test")) (erase-buffer) (insert "* One\nbody one\nbody two\n* Two\n* Three\n") (outline-mode) (goto-char (point-min)) (outline-hide-subtree))' >/dev/null; sleep 0.5
+check "folded outline stays one frame high" '14' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
+check "folded outline shows ellipsis and following headings" 'yes' \
+  "$(case "$(mirror)" in *'* One...'*'* Two'*'* Three'*) echo yes;; *) echo no;; esac)"
+check "folded outline sends no body text" 'no' \
+  "$(case "$(mirror)" in *'body one'*|*'body two'*) echo yes;; *) echo no;; esac)"
+
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "display-newline-test")) (erase-buffer) (insert "LXR") (put-text-property 2 3 (quote display) "a\nb") (goto-char (point-max)))' >/dev/null; sleep 0.5
+check "a display newline cannot split a snapshot row" 'nil' \
+  "$(emacsclient -s "$T" -e '(string-match-p "\n" (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))')"
+
 # Capture incoming bytes before the terminal filter parses them: the password
 # must be absent from the wire itself, not merely hidden by terminal drawing.
 emacsclient -s "$T" -e '(progn (setq ttr-wire "") (set-process-filter tt-mirror--connection (lambda (p s) (setq ttr-wire (concat ttr-wire s)) (tt-mirror--filter p s))))' >/dev/null

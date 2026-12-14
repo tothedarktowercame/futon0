@@ -165,6 +165,69 @@ Return (STRING MAPPED-POINT); see `tt-mirror--displayed-string'."
   (pcase-let ((`(,shown ,mapped) (tt-mirror--displayed-string string point)))
     (list (tt-mirror--faces-only shown) mapped)))
 
+(defun tt-mirror--one-line (string)
+  "Return STRING with embedded newlines replaced by spaces.
+A snapshot row is a wire-protocol row even when a `display' string is
+malformed for that use, so it must never contain a literal newline."
+  (let ((out (copy-sequence string))
+        (pos 0))
+    (while (setq pos (string-search "\n" out pos))
+      (aset out pos ?\s)
+      (setq pos (1+ pos)))
+    out))
+
+(defun tt-mirror--displayed-region (begin end &optional point)
+  "Return (DISPLAYED MAPPED-POINT) for buffer text BEGIN through END.
+This applies string-valued `display' properties and buffer invisibility
+in one pass.  Invisible runs whose `invisible-p' value is 2 become one
+ellipsis; other invisible runs disappear.  Character properties are
+read from buffer positions so overlay invisibility is honored."
+  (let ((pos begin) (out "") mapped)
+    (while (< pos end)
+      (let* ((invisible (invisible-p pos))
+             (ellipsis (eq invisible 2))
+             (display (and (not invisible)
+                           (get-char-property pos 'display)))
+             (next (1+ pos)))
+        ;; A display string is drawn once over its eq-identical run.  Likewise
+        ;; one contiguous invisible run contributes at most one ellipsis.
+        (while (and (< next end)
+                    (if invisible
+                        (let ((next-invisible (invisible-p next)))
+                          (when (eq next-invisible 2) (setq ellipsis t))
+                          next-invisible)
+                      (and (not (invisible-p next))
+                           (eq (get-char-property next 'display) display))))
+          (setq next (1+ next)))
+        (let* ((replacement
+                (cond
+                 (ellipsis "...")
+                 (invisible "")
+                 ((stringp display)
+                  (car (tt-mirror--displayed-faces display)))
+                 (t (tt-mirror--faces-only
+                     (buffer-substring pos next)))))
+               (replacement (tt-mirror--one-line replacement))
+               (face (and (not invisible)
+                          (get-char-property pos 'face)))
+               (out-start (length out)))
+          (when (and face (> (length replacement) 0)
+                     (not (text-property-not-all
+                           0 (length replacement) 'face nil replacement)))
+            (setq replacement (copy-sequence replacement))
+            (put-text-property 0 (length replacement) 'face face replacement))
+          (when (and point (null mapped))
+            (cond
+             ((<= point pos) (setq mapped out-start))
+             ((<= point next)
+              (setq mapped
+                    (if (or invisible (stringp display))
+                        (+ out-start (length replacement))
+                      (+ out-start (- point pos)))))))
+          (setq out (concat out replacement)
+                pos next))))
+    (list out (and point (or mapped (length out))))))
+
 (defun tt-mirror--expand-tabs (row start-col)
   "Return ROW with tabs replaced by spaces, as if it began at START-COL.
 Faces are kept.  Needed because a window's rows are drawn inside a
@@ -206,15 +269,16 @@ the host wraps them."
                  (e (point))
                  (eol (and (> e b) (eq (char-before e) ?\n)))
                  (text-end (if eol (1- e) e))
-                 (row (tt-mirror--expand-tabs
-                       (car (tt-mirror--displayed-faces
-                             (buffer-substring b text-end)))
-                       start-col)))
+                 (displayed (tt-mirror--displayed-region b text-end pt))
+                 (row (tt-mirror--expand-tabs (car displayed) start-col)))
             (when (and (null point-row) (<= b pt)
                        (or (< pt e) (= moved 0) (and (= pt e) (eobp))))
               (setq point-row (length rows)
-                    point-col (- (save-excursion (goto-char pt) (current-column))
-                                 start-col)))
+                    point-col
+                    (string-width
+                     (tt-mirror--expand-tabs
+                      (substring (car displayed) 0 (cadr displayed))
+                      start-col))))
             (push (if (or eol (= moved 0) (= e b)) row (concat row "\\")) rows)
             (when (or (= moved 0) (= e b)) (goto-char (1+ end)))))
         (list (nreverse rows) point-row point-col)))))
@@ -261,8 +325,8 @@ not reach it."
          (selected (frame-selected-window frame))
          (mini-display
           (with-current-buffer (window-buffer mini)
-            (tt-mirror--displayed-faces
-             (buffer-string) (- (window-point mini) (point-min)))))
+            (tt-mirror--displayed-region
+             (point-min) (point-max) (window-point mini))))
          (in-key-sequence (and (eq (selected-frame) frame)
                                (> (length (this-command-keys-vector)) 0)))
          (windows (sort (window-list frame 'no-minibuf)
