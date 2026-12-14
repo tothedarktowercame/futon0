@@ -531,7 +531,7 @@ it redisplays, so the delay is not zero."
 
 (defun tt-mirror-serve (frame port)
   "Mirror FRAME to terminals connecting on localhost PORT."
-  (tt-mirror-stop)
+  (tt-mirror--stop-serving)
   (tt-mirror--write-token port)
   ;; The tty menu bar line is not mirrored; drop it so the frame's lines
   ;; match what the terminal shows.
@@ -552,9 +552,8 @@ it redisplays, so the delay is not zero."
   (add-hook 'post-command-hook #'tt-mirror--after-command)
   tt-mirror--server)
 
-(defun tt-mirror-stop ()
-  "Stop serving (the frame stays; see `tt-mirror-host-stop')."
-  (interactive)
+(defun tt-mirror--stop-serving ()
+  "Stop the snapshot service and detach all terminals."
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
   (advice-remove 'save-buffers-kill-terminal #'tt-mirror--kill-terminal)
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
@@ -570,6 +569,12 @@ it redisplays, so the delay is not zero."
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
         tt-mirror--token nil tt-mirror--token-file nil))
 
+(defun tt-mirror-stop ()
+  "Stop serving and stop an owned `phoneclient', if any."
+  (interactive)
+  (tt-mirror--stop-serving)
+  (tt-mirror--stop-phoneclient))
+
 ;;;; Host side: a frame with its own terminal, and key input into it
 ;;;
 ;;; `tt-mirror-host-start' makes the mirrored frame itself, on a
@@ -581,7 +586,69 @@ it redisplays, so the delay is not zero."
 ;;; non-ASCII) go through Emacs's own `C-x @' prefixes, which
 ;;; `function-key-map' turns back into modifiers.
 
-(defvar tt-mirror--pty nil "Process holding the host frame's pseudo-terminal.")
+(defconst tt-mirror--phoneclient-program
+  (expand-file-name "phoneclient"
+                    (file-name-directory (or load-file-name
+                                             buffer-file-name)))
+  "The packaged helper that owns and drains the mirror pty.")
+
+(defvar tt-mirror--phoneclient nil "The pty-owning helper process.")
+(defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
+(defvar tt-mirror--phoneclient-socket nil "Its Unix control socket path.")
+(defvar tt-mirror--phoneclient-slave nil "Slave tty published at startup.")
+(defvar tt-mirror--phoneclient-starting nil)
+(defvar tt-mirror--phoneclient-stopping nil)
+(defvar tt-mirror--pty nil
+  "Compatibility alias for `tt-mirror--phoneclient'.")
+
+(defun tt-mirror-phoneclient-socket (port)
+  "Return the private `phoneclient' control socket for PORT."
+  (expand-file-name (format "~/.cache/tt-mirror/%d.ctl" port)))
+
+(defun tt-mirror--phoneclient-filter (proc string)
+  "Read the slave tty name published by PROC."
+  (let ((text (concat (or (process-get proc 'partial) "") string)))
+    (if (string-match "\\`\\([^\n]+\\)\n" text)
+        (progn
+          (setq tt-mirror--phoneclient-slave (match-string 1 text))
+          (process-put proc 'partial (substring text (match-end 0))))
+      (process-put proc 'partial text))))
+
+(defun tt-mirror--phoneclient-sentinel (proc event)
+  "Tear down the mirror when its pty owner PROC exits unexpectedly."
+  (when (and (eq proc tt-mirror--phoneclient)
+             (not (process-live-p proc))
+             (not tt-mirror--phoneclient-stopping)
+             (not tt-mirror--phoneclient-starting))
+    (message "tt-mirror: phoneclient exited (%s); stopped mirroring"
+             (string-trim event))
+    (tt-mirror-stop)))
+
+(defun tt-mirror--stop-phoneclient ()
+  "Stop exactly the owned helper and remove its frame and socket."
+  (let ((proc tt-mirror--phoneclient)
+        (control tt-mirror--phoneclient-control)
+        (socket tt-mirror--phoneclient-socket)
+        (tt-mirror--phoneclient-stopping t))
+    (when (frame-live-p tt-mirror--frame)
+      (ignore-errors (delete-frame tt-mirror--frame t)))
+    (when (process-live-p control)
+      (ignore-errors (delete-process control)))
+    ;; EOF is the helper's normal lifetime signal.  Kill only this recorded
+    ;; child if it does not finish its cleanup promptly.
+    (when (process-live-p proc)
+      (ignore-errors (process-send-eof proc))
+      (let ((until (+ (float-time) 1.0)))
+        (while (and (process-live-p proc) (< (float-time) until))
+          (accept-process-output proc 0.05)))
+      (when (process-live-p proc)
+        (ignore-errors (delete-process proc))))
+    (when socket (ignore-errors (delete-file socket)))
+    (setq tt-mirror--frame nil
+          tt-mirror--phoneclient nil tt-mirror--pty nil
+          tt-mirror--phoneclient-control nil
+          tt-mirror--phoneclient-socket nil
+          tt-mirror--phoneclient-slave nil)))
 
 (defconst tt-mirror--xterm-keys
   '((up . "A") (down . "B") (right . "C") (left . "D")
@@ -664,6 +731,10 @@ it redisplays, so the delay is not zero."
            (> (length (tt-mirror-encode event)) 0)
          (error nil))))
 
+(defun tt-mirror--hex-bytes (string)
+  "Return the bytes in unibyte STRING as lowercase hexadecimal."
+  (mapconcat (lambda (byte) (format "%02x" byte)) string ""))
+
 (defun tt-mirror--host-line (proc line)
   "Validate and dispatch one complete LINE received from PROC."
   (let* ((parsed (ignore-errors (read-from-string line)))
@@ -706,10 +777,14 @@ it redisplays, so the delay is not zero."
              ;; type normally but cannot participate in exact local echo.
              (when (and (or (= (length msg) 2) numbered)
                         (tt-mirror--valid-event-p (cadr msg))
-                        (process-live-p tt-mirror--pty))
+                        (process-live-p tt-mirror--phoneclient-control))
                (when (frame-live-p tt-mirror--frame)
                  (select-frame tt-mirror--frame 'norecord))
-               (process-send-string tt-mirror--pty (tt-mirror-encode (cadr msg)))
+               (process-send-string
+                tt-mirror--phoneclient-control
+                (format "KEY %s\n"
+                        (tt-mirror--hex-bytes
+                         (tt-mirror-encode (cadr msg)))))
                (when numbered
                  (process-put proc 'tt-mirror-key-written
                               (max (nth 3 msg)
@@ -743,50 +818,70 @@ it redisplays, so the delay is not zero."
                       (error-message-string err)))))))))
 
 (defun tt-mirror-host-start (port &optional cols lines)
-  "Make a frame on a pseudo-terminal held by this Emacs and mirror it on PORT.
+  "Make a frame on a pseudo-terminal owned by `phoneclient' and mirror it.
 The frame is COLS by LINES (default 80 by 30) and is not selected.
 
-The pty is held by a `sleep' that never reads it, so every byte written
-to it is read by the frame alone.  The frame is made with `make-frame'
-on that tty rather than with `emacsclient -t': a server-made frame is
-selected on arrival, and when this was called from a terminal (M-: in
-a tty frame) that terminal stopped taking input until C-g (2026-12-14,
-emacs-graph)."
+The helper continuously drains frame output so a busy redisplay cannot
+fill the pty.  The frame is made with `make-frame' on the helper's slave
+tty rather than with `emacsclient -t', which would select it on arrival."
   (interactive (list (read-number "Port: " tt-mirror-default-port)))
   (tt-mirror-host-stop)
-  (let* ((proc (make-process :name "tt-mirror-pty"
-                             :command '("sleep" "infinity")
-                             :connection-type 'pty
-                             :noquery t
-                             :filter #'ignore))
-         (frame nil))
-    (set-process-window-size proc (or lines 30) (or cols 80))
-    (setq tt-mirror--pty proc)
-    (let ((default-minibuffer-frame nil))
-      (setq frame (make-frame `((window-system . nil)
-                                (tty . ,(process-tty-name proc))
-                                (tty-type . "xterm-256color")
-                                (name . "tt-mirror")))))
-    (tt-mirror-serve frame port)
-    frame))
+  (let* ((cols (or cols 80)) (lines (or lines 30))
+         (socket (tt-mirror-phoneclient-socket port))
+         (proc nil) (frame nil)
+         (tt-mirror--phoneclient-starting t))
+    (condition-case err
+        (progn
+          (setq tt-mirror--phoneclient-slave nil
+                tt-mirror--phoneclient-socket socket
+                proc (make-process
+                      :name "tt-mirror-phoneclient"
+                      :command (list tt-mirror--phoneclient-program
+                                     "--socket" socket
+                                     "--cols" (number-to-string cols)
+                                     "--lines" (number-to-string lines)
+                                     "--emacs-pid" (number-to-string (emacs-pid)))
+                      :connection-type 'pipe :coding 'binary :noquery t
+                      :filter #'tt-mirror--phoneclient-filter
+                      :sentinel #'tt-mirror--phoneclient-sentinel)
+                tt-mirror--phoneclient proc tt-mirror--pty proc)
+          (let ((until (+ (float-time) 5.0)))
+            (while (and (process-live-p proc)
+                        (not tt-mirror--phoneclient-slave)
+                        (< (float-time) until))
+              (accept-process-output proc 0.05)))
+          (unless (and (process-live-p proc) tt-mirror--phoneclient-slave)
+            (error "phoneclient did not publish a slave tty"))
+          (let ((default-minibuffer-frame nil))
+            (setq frame (make-frame `((window-system . nil)
+                                      (tty . ,tt-mirror--phoneclient-slave)
+                                      (tty-type . "xterm-256color")
+                                      (name . "tt-mirror")))))
+          (setq tt-mirror--phoneclient-control
+                (make-network-process
+                 :name "tt-mirror-phoneclient-control"
+                 :family 'local :service socket :coding 'binary :noquery t))
+          (set-process-query-on-exit-flag tt-mirror--phoneclient-control nil)
+          (process-send-string proc "READY\n")
+          (setq tt-mirror--phoneclient-starting nil)
+          (tt-mirror-serve frame port)
+          frame)
+      (error
+       (setq tt-mirror--phoneclient-starting nil)
+       (tt-mirror-host-stop)
+       (signal (car err) (cdr err))))))
 
 (defun tt-mirror--resize (cols lines)
   "Make the host frame COLS by LINES.
-Resize the pty, then tell Emacs: the pty's SIGWINCH goes to the `sleep'
-holding it, not to Emacs."
-  (when (process-live-p tt-mirror--pty)
-    (set-process-window-size tt-mirror--pty lines cols)
-    (signal-process (emacs-pid) 'sigwinch)))
+The pty owner applies TIOCSWINSZ and sends SIGWINCH back to Emacs."
+  (when (process-live-p tt-mirror--phoneclient-control)
+    (process-send-string tt-mirror--phoneclient-control
+                         (format "SIZE %d %d\n" cols lines))))
 
 (defun tt-mirror-host-stop ()
-  "Stop serving, and delete the host frame and its pty."
+  "Stop serving and delete the host frame and its `phoneclient'."
   (interactive)
-  (tt-mirror-stop)
-  (when (frame-live-p tt-mirror--frame)
-    (delete-frame tt-mirror--frame t))
-  (when (process-live-p tt-mirror--pty)
-    (delete-process tt-mirror--pty))
-  (setq tt-mirror--frame nil tt-mirror--pty nil))
+  (tt-mirror-stop))
 
 ;;;; Terminal side
 

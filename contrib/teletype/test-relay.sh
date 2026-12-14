@@ -46,6 +46,8 @@ emacs -Q --daemon="$T" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
 check "host transport processes do not query on exit" '(nil nil nil)' \
   "$(emacsclient -s "$H" -e '(mapcar (function process-query-on-exit-flag) (list (car tt-mirror--clients) tt-mirror--server tt-mirror--pty))')"
+check "phoneclient control is private and no-query" '(t 384 nil)' \
+  "$(emacsclient -s "$H" -e '(and (boundp (quote tt-mirror--phoneclient-control)) (process-live-p tt-mirror--phoneclient-control) (list (eq (process-type tt-mirror--phoneclient-control) (quote network)) (file-modes tt-mirror--phoneclient-socket) (process-query-on-exit-flag tt-mirror--phoneclient-control))))' 2>/dev/null || echo nil)"
 
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "display-test")) (erase-buffer) (insert "abcdef") (add-text-properties 2 6 (list (quote display) (propertize "XY" (quote face) (quote bold)))) (goto-char 6))' >/dev/null; sleep 0.5
 check "string display replaces its whole run" '"aXYf"' \
@@ -360,11 +362,27 @@ sleep 1.5
 check "a healthy terminal survives an idle timeout" '1' \
   "$(emacsclient -s "$H" -e '(length (seq-filter (function process-live-p) tt-mirror--clients))')"
 
+# Losing the pty owner cleanly tears down this mirror, but not the daemon.
+HELPER_PID=$(emacsclient -s "$H" -e '(and (boundp (quote tt-mirror--phoneclient)) (process-live-p tt-mirror--phoneclient) (process-id tt-mirror--phoneclient))' 2>/dev/null | tr -dc '0-9')
+HELPER_SOCKET=$(emacsclient -s "$H" -e '(and (boundp (quote tt-mirror--phoneclient-socket)) tt-mirror--phoneclient-socket)' 2>/dev/null | tr -d '"')
+if [ -n "$HELPER_PID" ]; then kill -KILL "$HELPER_PID"; fi
+sleep 1
+check "phoneclient death cleanly detaches without killing host" '(alive nil (nil nil) gone)' \
+  "($(timeout 3 emacsclient -s "$H" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead) $(emacsclient -s "$H" -e '(frame-live-p tt-mirror--frame)') $(emacsclient -s "$T" -e '(list tt-mirror--want (process-live-p tt-mirror--connection))') $([ -n "$HELPER_SOCKET" ] && [ ! -e "$HELPER_SOCKET" ] && echo gone || echo present))"
+if [ -n "$HELPER_PID" ]; then
+  emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 50 12)" >/dev/null
+  emacsclient -s "$T" -e "(tt-mirror-start $PORT)" >/dev/null
+  sleep 1.5
+fi
+
 # Disconnected: a key is not dropped silently.
 emacsclient -s "$T" -e '(delete-process tt-mirror--connection)' >/dev/null
 check "a key with no connection says so"           't' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?x) (with-current-buffer "*Messages*" (save-excursion (goto-char (point-max)) (forward-line -1) (and (looking-at ".*not connected") t))))')"
 sleep 3
 check "and it reconnects"                          't' "$(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--connection) t)')"
+send '?\C-x ?b ?a ?f ?t ?e ?r ?- ?h ?e ?l ?p ?e ?r (quote return) ?R' 0.8
+check "keys still arrive after phoneclient restart" '(t "R")' \
+  "$(emacsclient -s "$H" -e '(list (and (boundp (quote tt-mirror--phoneclient)) (process-live-p tt-mirror--phoneclient) t) (with-current-buffer "after-helper" (buffer-string)))')"
 # The kill-terminal interception is conditional on the selected frame.  Use
 # a fake different frame and fake original function rather than actually
 # killing this private daemon.
@@ -375,6 +393,8 @@ check "C-x C-c interception is inactive in another frame" 't' \
 # must stop the mirror but not this host daemon.  Bound every host probe so a
 # killed or wedged daemon fails instead of hanging the suite.
 emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (tt-mirror-input-mode 1))' >/dev/null
+CLEAN_SOCKET=$(emacsclient -s "$H" -e '(and (boundp (quote tt-mirror--phoneclient-socket)) tt-mirror--phoneclient-socket)' 2>/dev/null | tr -d '"')
+CLEAN_TOKEN=$(emacsclient -s "$H" -e 'tt-mirror--token-file' | tr -d '"')
 send '?\C-x ?\C-c ?y' 1.5
 check "C-x C-c leaves the host daemon alive"      'alive' "$(timeout 3 emacsclient -s "$H" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead)"
 check "host stopped serving"                       'nil' "$(timeout 3 emacsclient -s "$H" -e 'tt-mirror--server' || echo dead)"
@@ -382,6 +402,8 @@ check "kill-terminal advice is removed on stop"   'nil' "$(emacsclient -s "$H" -
 check "terminal detached: no retry, no connection" '(nil nil nil)' "$(emacsclient -s "$T" -e '(list tt-mirror--want (timerp tt-mirror--retry-timer) (process-live-p tt-mirror--connection))')"
 check "and the share is off the screen"           '(nil nil "before")' "$(emacsclient -s "$T" -e '(list (get-buffer "*tt-mirror*") (get-buffer " *tt-mirror-mini*") (buffer-name (window-buffer (selected-window))))')"
 check "and says why"                               't' "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "stopped mirroring" (buffer-substring (max (point-min) (- (point-max) 300)) (point-max))) t))')"
+check "host stop removes phoneclient and private files" '(t nil) gone gone' \
+  "$(emacsclient -s "$H" -e '(list (boundp (quote tt-mirror--phoneclient)) (and (boundp (quote tt-mirror--phoneclient)) (process-live-p tt-mirror--phoneclient)))' 2>/dev/null) $([ -z "$CLEAN_SOCKET" ] || [ ! -e "$CLEAN_SOCKET" ] && echo gone || echo present) $([ -n "$CLEAN_TOKEN" ] && [ ! -e "$CLEAN_TOKEN" ] && echo gone || echo present)"
 
 # Starting the host from M-: in a terminal frame must not lock that terminal
 # (with `emacsclient -t' it did: typing went nowhere until C-g).
@@ -392,7 +414,15 @@ tmux send-keys -t "$L" M-: ; sleep 0.3; tmux send-keys -t "$L" -l "(tt-mirror-ho
 tmux send-keys -t "$L" -l 'still typing'; sleep 1
 check "host-start from M-: leaves the terminal usable" 'yes' "$(case "$(tmux capture-pane -p -t "$L")" in *'still typing'*) echo yes;; *) echo no;; esac)"
 check "and the host frame is not selected"   'nil' "$(emacsclient -s "$L" -e '(eq (selected-frame) tt-mirror--frame)')"
-emacsclient -s "$L" -e '(kill-emacs)' >/dev/null 2>&1; tmux kill-session -t "$L" 2>/dev/null
+
+# Forced redisplay must not fill the mirror pty while Lisp is busy.  This is
+# last because the old implementation wedges the private daemon in tty write.
+L_PID=$(emacsclient -s "$L" -e '(emacs-pid)' | tr -dc '0-9')
+M1=$(timeout 25 emacsclient -s "$L" -e '(with-selected-frame tt-mirror--frame (tt-mirror--resize 250 80) (dotimes (i 60000) (message "%05d %s" i (make-string 240 ?x)) (redisplay t)) (list 59999 t))' 2>/dev/null || echo timed-out)
+check "phoneclient drains 60000 forced redisplays" '(59999 t)' "$M1"
+check "host answers after forced redisplay" 'alive' "$(timeout 3 emacsclient -s "$L" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead)"
+if timeout 2 emacsclient -s "$L" -e '(kill-emacs)' >/dev/null 2>&1; then :; else kill -KILL "$L_PID" 2>/dev/null; fi
+tmux kill-session -t "$L" 2>/dev/null
 
 [ $fail = 0 ] && echo "all passed" || echo "SOME FAILED"
 exit $fail

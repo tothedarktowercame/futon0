@@ -178,15 +178,14 @@ local, so `extra-keys.el`
 
 ### How it works
 
-- **Host frame on a pty the host holds.** `tt-mirror-host-start` holds a pty with a
-  `sleep` that never reads it and makes a frame on it with `make-frame` (tty
-  parameters), so the host's own command loop reads every byte written there:
-  prompts, prefix keys, `C-g` and recursive edits behave as on any tty, and the
-  read-primitive advice of `teletype.el` is not needed. The frame is not selected
-  and needs no server. (The first version ran `emacsclient -t` on the pty instead;
-  the server selected that frame on arrival, and started from `M-:` in emacs-graph it
-  left Joe's terminal taking no input until `C-g`.) Resizing sets the pty's size and
-  sends Emacs a SIGWINCH itself, since the pty's own goes to the `sleep`.
+- **Host frame on a `phoneclient` pty.** `tt-mirror-host-start` starts the packaged
+  Python helper `phoneclient`, which owns the pty master and continuously drains
+  the frame's terminal output without logging it. Emacs makes the frame directly
+  on the published slave tty, so it appears without being selected and needs no
+  server. Lisp still forwards encoded keys in this packet, over a private mode-600
+  Unix control socket; `phoneclient` writes them without blocking and handles
+  resize plus SIGWINCH. Stopping the mirror closes the helper's stdin and waits for
+  that exact child, leaving no control socket or pty owner behind.
 - **The right frame.** Emacs inserts a switch-frame only when input comes from a
   frame other than the last one input came from, so after anything else selected
   another frame (an `emacsclient --eval`, which emacs-graph gets constantly) the
