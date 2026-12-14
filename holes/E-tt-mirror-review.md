@@ -8,6 +8,24 @@ no authentication, no error handling in tick/filter, no `BatchMode`,
 packet list. Joe (2026-12-14): work through it later, as packets for Kimi or
 similar.
 
+## INSTANTIATE: recorded handoffs
+
+Handoff: P12-terminal-connection-UX
+Spec: Queue keys while the terminal is connecting; make connection and input
+ownership visible; make the public input-mode command target `*tt-mirror*`.
+Acceptance: Delayed-host input arrives in order without local echo, inactive
+input is visibly marked without changing geometry, and all prior gates pass.
+Worker: codex-24
+Job: invoke-1797290254278-55280-e70d21a8
+Bell-back: 8f33bfd0 implemented P12; 6d23f2f5 is the review fix (free private
+test port, explicit overflow gate, and one-window phone startup). Verdict:
+accepted after relay 148/148, mirror 7/7, phoneclient 9/9, check-parens and
+warning-free byte compilation. Reviewer continuity exception: claude-29 ran
+out of usage after dispatch, so codex-24 re-ran the gates and fixed findings;
+Joe explicitly transferred the Excursion to codex-24. The review-fix commit
+carries `Mission: E-tt-mirror-review`; the already-returned worker commit
+predates that requirement and is recorded here rather than rewritten.
+
 ## Packets
 
 One behaviour each. Every packet: add a check to `test-relay.sh` that fails on
@@ -31,6 +49,16 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- P12 done: 8f33bfd0 (connecting/connected messages; up to 256 typed events
+  retained without prediction until both channels are ready; input-off header
+  and dim face without changing advertised geometry; the public mode command
+  always targets `*tt-mirror*`). Takeover review by codex-24 first found the
+  delayed-host acceptance check could collide at `PORT+7`; 6d23f2f5 uses an
+  OS-selected private port, pins the documented reject-newest overflow policy,
+  and replaces the current phone window instead of allowing `pop-to-buffer` to
+  split its frame (observed by claude-29 on phone2). Relay 148/148, mirror 7/7,
+  phoneclient 9/9; parens and byte compilation clean. Not deployed because the
+  live 7097 mirror still had a connected terminal at handoff.
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
 - P10 done: 09be376f (line-number gutter: width = line-number-display-width
   + 2, per-row numbers for absolute/relative/visual, blank on continuation
