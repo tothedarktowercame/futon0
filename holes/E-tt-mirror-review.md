@@ -32,6 +32,14 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P9 done: fac5e9e0 (tab lines, header lines and mode-line presence drawn
+  per window; cursor offset by the top rows). Reviewed with side-by-side
+  windows in a private host, left with header-line-format "HDR", right with
+  tab-line-mode and mode-line-format nil: the mirror showed HDR + 11 rows +
+  mode line on the left and the tab line + 12 rows on the right, matching
+  the host's window-body-height (11, 12); snapshots did not change the
+  desk's selected frame and took 0.7 ms. No changes needed. With P9 all
+  nine review packets are done; D1a and the extensions wait for Joe.
 - P8 done: 68f22383 (invisible text skipped, overlays included; one "..."
   per folded run; no newline in any row). Reviewed with an outline-mode fold
   (overlays) in a private host: 13 mirror lines folded, unfolded and refolded,
