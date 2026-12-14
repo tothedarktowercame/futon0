@@ -32,6 +32,21 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- D1c done: 0ca79381 (snapshot hello carries a random client id; the
+  terminal sends KEY n hex and SIZE over phoneclient's input socket, through
+  a second ssh forward to the Unix socket; the host advances :acked from
+  PORT.acks; Lisp key path kept as fallback, reported once). Reviewed on a
+  private host: typing "hello" sent no (:key ...) lines to the host filter
+  and was acked 5; after killing the input channel "XY" arrived by the
+  Lisp path with one message. No changes kept. Two concerns passed to D1d:
+  (a) `tt-mirror--after-command` puts `(current-buffer)` into the mirror's
+  window whenever `last-event-frame` is the mirror, so a phone command that
+  leaves a desk frame selected could put the desk's buffer there; guarding
+  it on the selected frame broke three fallback checks (the test daemon
+  runs direct-pty commands with another frame selected), so it is left for
+  D1d, which removes the Lisp key path this resync exists for; (b) serving
+  sets `multiple-terminals-merge-keyboards` to t globally, so phone keys can
+  reach a prompt left open at the desk.
 - D1c dispatched. Checked first by claude-29: phone2's OpenSSH (10.6p2)
   forwards a local TCP port to a mode-600 Unix socket on Zone
   (`ssh -L 7399:/tmp/....sock zone`); bytes went both ways. This was the
