@@ -76,6 +76,34 @@ NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
 check "terminal keys use the authenticated input channel" '(t "d" 0)' \
   "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
 
+# C-z is `suspend-frame' on this tty.  The mirrored frame must refuse it
+# without letting its pty hang up, while the advice is conditional elsewhere.
+check "C-z is suspend-frame in the mirror tty" 'suspend-frame' \
+  "$(emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (key-binding (kbd "C-z")))')"
+send '?\C-z' 0.5
+check "C-z leaves the mirror and helper alive and explains why" '(t t t)' \
+  "$(emacsclient -s "$H" -e '(list (and (process-live-p tt-mirror--server) t) (and (process-live-p tt-mirror--phoneclient) t) (with-current-buffer "*Messages*" (and (string-match-p "C-z: the mirror frame cannot be suspended" (buffer-string)) t)))')"
+check "suspend advice is inactive outside the mirror frame" 't' \
+  "$(emacsclient -s "$H" -e '(cl-letf (((symbol-function (quote selected-frame)) (lambda () (quote desk)))) (let (called) (tt-mirror--suspend (lambda (&rest _) (setq called t))) called))')"
+
+# Pin xterm modifyOtherKeys decoding, including after C-x.  The two prefixed
+# bindings are test commands so success means Emacs received exactly those
+# two-event sequences rather than the old C-x @ c bytes.
+emacsclient -s "$H" -e '(progn (setq ttr-modified-key nil) (global-set-key (kbd "C-x C--") (lambda () (interactive) (setq ttr-modified-key (quote cx-minus)))) (global-set-key (kbd "C-x C-/") (lambda () (interactive) (setq ttr-modified-key (quote cx-slash)))))' >/dev/null
+send '?\C-x (aref (kbd "C--") 0)' 0.4
+check "C-x C-- is decoded as one prefixed sequence" 'cx-minus' "$(emacsclient -s "$H" -e 'ttr-modified-key')"
+emacsclient -s "$H" -e '(setq ttr-modified-key nil)' >/dev/null
+send '?\C-x (aref (kbd "C-/") 0)' 0.4
+check "C-x C-/ is decoded as one prefixed sequence" 'cx-slash' "$(emacsclient -s "$H" -e 'ttr-modified-key')"
+check "C-- keeps its default negative-argument binding" 'negative-argument' \
+  "$(emacsclient -s "$H" -e '(key-binding (kbd "C--"))')"
+send '(aref (kbd "C--") 0)' 0.3
+check "C-- runs negative-argument" '-' "$(emacsclient -s "$H" -e 'prefix-arg')"
+send '?\C-g' 0.2
+send '?\C-x ?b ?u ?n ?d ?o ?- ?k ?e ?y (quote return) ?a ?b ?c' 0.4
+send '(aref (kbd "C-/") 0)' 0.4
+check "C-/ runs undo" '("" undo)' "$(emacsclient -s "$H" -e '(list (with-current-buffer "undo-key" (buffer-string)) last-command)')"
+
 # A real second tty frame exercises normal command-loop routing.  While an
 # eval waits with the desk frame selected, direct phone input must queue for
 # and then run in the mirror frame without changing the eval's frame.
@@ -488,6 +516,7 @@ send '?\C-x ?\C-c ?y' 1.5
 check "C-x C-c leaves the host daemon alive"      'alive' "$(timeout 3 emacsclient -s "$H" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead)"
 check "host stopped serving"                       'nil' "$(timeout 3 emacsclient -s "$H" -e 'tt-mirror--server' || echo dead)"
 check "kill-terminal advice is removed on stop"   'nil' "$(emacsclient -s "$H" -e '(advice-member-p (function tt-mirror--kill-terminal) (quote save-buffers-kill-terminal))')"
+check "suspend advice is removed on stop"         '(nil nil)' "$(emacsclient -s "$H" -e '(list (advice-member-p (function tt-mirror--suspend) (quote suspend-frame)) (and (fboundp (quote suspend-tty)) (advice-member-p (function tt-mirror--suspend) (quote suspend-tty))))')"
 check "terminal detached: no retry, no connection" '(nil nil nil)' "$(emacsclient -s "$T" -e '(list tt-mirror--want (timerp tt-mirror--retry-timer) (process-live-p tt-mirror--connection))')"
 check "and the share is off the screen"           '(nil nil "before")' "$(emacsclient -s "$T" -e '(list (get-buffer "*tt-mirror*") (get-buffer " *tt-mirror-mini*") (buffer-name (window-buffer (selected-window))))')"
 check "and says why"                               't' "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "stopped mirroring" (buffer-substring (max (point-min) (- (point-max) 300)) (point-max))) t))')"

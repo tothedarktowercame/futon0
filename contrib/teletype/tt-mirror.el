@@ -593,6 +593,12 @@ it redisplays, so the delay is not zero."
       (tt-mirror-stop)
     (apply original args)))
 
+(defun tt-mirror--suspend (original &rest args)
+  "Refuse to suspend the mirror frame; otherwise call ORIGINAL with ARGS."
+  (if (eq (selected-frame) tt-mirror--frame)
+      (message "C-z: the mirror frame cannot be suspended")
+    (apply original args)))
+
 (defun tt-mirror-serve (frame port)
   "Mirror FRAME to terminals connecting on localhost PORT."
   (tt-mirror--stop-serving)
@@ -613,6 +619,9 @@ it redisplays, so the delay is not zero."
                               :filter #'tt-mirror--host-filter)
         tt-mirror--timer (run-at-time 0 tt-mirror-interval #'tt-mirror--tick))
   (advice-add 'save-buffers-kill-terminal :around #'tt-mirror--kill-terminal)
+  (advice-add 'suspend-frame :around #'tt-mirror--suspend)
+  (when (fboundp 'suspend-tty)
+    (advice-add 'suspend-tty :around #'tt-mirror--suspend))
   (add-hook 'post-command-hook #'tt-mirror--after-command)
   tt-mirror--server)
 
@@ -620,6 +629,9 @@ it redisplays, so the delay is not zero."
   "Stop the snapshot service and detach all terminals."
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
   (advice-remove 'save-buffers-kill-terminal #'tt-mirror--kill-terminal)
+  (advice-remove 'suspend-frame #'tt-mirror--suspend)
+  (when (fboundp 'suspend-tty)
+    (advice-remove 'suspend-tty #'tt-mirror--suspend))
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
   ;; Tell each terminal this is deliberate, so it detaches instead of
   ;; reconnecting to nothing (2026-12-14: run from the phone itself, the
@@ -790,11 +802,19 @@ phoneclient closes it when its bounded key queue overflows."
                                          ((= c ??) 127)
                                          ((<= ?@ (upcase c) ?_)
                                           (logand (upcase c) 31)))))
-              (rest (cl-set-difference mods (if ctrl-char '(control meta) '(meta))))
+              (modify-other (and ctrl (not ctrl-char)))
+              (xterm-mods (and modify-other
+                               (+ 1 (if (memq 'shift mods) 1 0)
+                                  (if (memq 'meta mods) 2 0) 4)))
+              (rest (cl-set-difference
+                     mods (if modify-other '(shift meta control)
+                            (if ctrl-char '(control meta) '(meta)))))
               (meta (memq 'meta mods)))
          (concat (tt-mirror--modifier-prefixes rest)
-                 (if meta "\e" "")
-                 (string (or ctrl-char c)))))
+                 (cond (modify-other
+                        (format "\e[27;%d;%d~" xterm-mods c))
+                       (t (concat (if meta "\e" "")
+                                  (string (or ctrl-char c))))))))
       ;; Function keys with an xterm sequence; Shift, Meta and Control go in
       ;; the CSI modifier parameter, the rest through `C-x @'.
       ((assq base tt-mirror--xterm-keys)

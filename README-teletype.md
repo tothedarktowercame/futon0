@@ -174,7 +174,9 @@ sends a picture or accepts keys.
 `*tt-mirror*` then shows the host frame, and every key typed there runs on the host.
 `C-]` gives the keys back to the local Emacs (and again to resume); `M-x
 tt-mirror-quit` stops. `C-x C-c` from the mirrored frame stops the mirror and
-detaches its terminals; it never exits the host Emacs. Clicks on the tab bar stay
+detaches its terminals; it never exits the host Emacs. `C-z` reports that the
+mirror frame cannot be suspended, because suspending its private tty would end
+the mirror. Clicks on the tab bar stay
 local, so `extra-keys.el`
 (github.com/holtzermann17/emacs-extra-keys) works for sticky Ctrl/Meta/Hyper/Super.
 
@@ -224,9 +226,11 @@ local, so `extra-keys.el`
     top-level value off while it runs (Emacs reads the top-level value, so `let`
     does nothing).
 - **Keys in.** The terminal sends each key event as the bytes an xterm would send;
-  `phoneclient` writes them into the pty. Modifiers a tty cannot encode (Super, Hyper, Alt,
-  Shift on non-letters, Control on non-ASCII) go through Emacs's own `C-x @` prefixes,
-  which `function-key-map` turns back into modifiers. Unmodified Home/End are sent
+  `phoneclient` writes them into the pty. Control characters (including their
+  Meta/Shift combinations) without a traditional tty byte use xterm
+  modifyOtherKeys sequences, which remain
+  unambiguous after a prefix such as `C-x`. Super, Hyper, and Alt use Emacs's
+  `C-x @` prefixes, which `function-key-map` turns back into modifiers. Unmodified Home/End are sent
   as SS3 (`ESC O H/F`), which is what `xterm.el` decodes.
 - **Authentication.** Each connection must present the host's per-run secret as
   its first line. Until it does, the host sends no snapshots and accepts no input;
@@ -329,7 +333,7 @@ local, so `extra-keys.el`
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only),
 `contrib/teletype/test-phoneclient.sh` (9 checks; authenticated raw input, rejection,
 busy `C-g`, parent-death cleanup, backpressure and acknowledgement state), and
-`contrib/teletype/test-relay.sh` (125 checks; helper-owned pty, terminal does all the
+`contrib/teletype/test-relay.sh` (134 checks; helper-owned pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by
