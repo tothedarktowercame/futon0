@@ -26,7 +26,9 @@ $K C-x b n o t e s Enter; sleep 0.5
 emacsclient -s "$H" -e "(tt-mirror-serve (car (filtered-frame-list (lambda (f) (and (eq (framep f) t) (not (eq f terminal-frame)))))) $PORT)" >/dev/null
 
 emacs -Q --daemon="$T" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
-emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
+# This suite types through tmux and exercises snapshots only; give the terminal
+# a private sink standing in for D1d's required phoneclient input channel.
+emacsclient -s "$T" -e "(progn (setq tt-mirror-input-open-function (lambda (_) (make-process :name \"ttm-input-sink\" :command '(\"cat\") :connection-type 'pipe :coding 'binary :noquery t))) (tt-mirror-connect \"localhost\" $PORT))" >/dev/null; sleep 0.8
 check "initial picture arrives"          'notes'              "$(mirror)"
 
 $K -l 'hello mirror'; sleep 0.6

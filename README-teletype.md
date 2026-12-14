@@ -182,10 +182,9 @@ local, so `extra-keys.el`
   Python helper `phoneclient`, which owns the pty master and continuously drains
   the frame's terminal output without logging it. Emacs makes the frame directly
   on the published slave tty, so it appears without being selected and needs no
-  server. Lisp still forwards encoded keys in this packet, over a private mode-600
-  Unix control socket; `phoneclient` writes them without blocking and handles
-  resize plus SIGWINCH. Stopping the mirror closes the helper's stdin and waits for
-  that exact child, leaving no control socket or pty owner behind.
+  server. `phoneclient` handles resize plus SIGWINCH. Stopping the mirror closes
+  the helper's stdin and waits for that exact child, leaving no control socket or
+  pty owner behind.
 - **Direct input channel.** `phoneclient` also listens on a separate mode-600
   `PORT.input.sock` for terminal keys. Its first line
   must authenticate with the mirror's per-run token and a 128-bit client id;
@@ -194,17 +193,19 @@ local, so `extra-keys.el`
   and its nonblocking input queue, and atomically publishes fully written key
   numbers in a mode-600 `PORT.acks` file. The terminal uses a second SSH forward
   to this socket and sends numbered encoded keys directly; the host reads the ack
-  file after complete commands for exact local echo. If direct input fails, keys
-  fall back to the snapshot connection until its next reconnect.
-- **The right frame.** Emacs inserts a switch-frame only when input comes from a
-  frame other than the last one input came from, so after anything else selected
-  another frame (an `emacsclient --eval`, which emacs-graph gets constantly) the
-  relayed keys would run there. The host selects the mirrored frame before writing
-  each key.
-- **Locking.** As with any two terminals on one Emacs: while a minibuffer is open
-  in one, the others' keys wait (Emacs 32 says "Frame is locked; see
-  `multiple-terminals-merge-keyboards`"). A prompt left open on the phone holds up
-  the desk terminal until it is answered or `C-g`'d.
+  file after complete commands for exact local echo. If direct input fails, the
+  paired snapshot connection is closed and both channels reconnect; keys typed
+  meanwhile report "not connected" and are not sent. Old terminals' `(:key ...)`
+  snapshot messages are ignored.
+- **The right frame.** Keys enter Emacs only through the helper pty. Emacs's normal
+  command loop associates that input with the tty frame, so the snapshot network
+  filter neither selects a frame nor writes key bytes. An unrelated desk eval
+  keeps its selected frame until it returns, then the queued phone key runs in the
+  mirror frame.
+- **Locking.** As with any two terminals on one Emacs, a recursive edit belongs to
+  the terminal that opened it. `multiple-terminals-merge-keyboards` is left at its
+  normal value: phone keys cannot answer a prompt left open at the desk, and desk
+  keys cannot answer one left open on the phone.
 - **Other terminals stay out.** Joe's desk terminals are frames of the same
   Emacs. Two things leaked from them into the mirrored frame until 2026-12-14:
   - the echo area is one for the whole Emacs, so the desk's "Quit" or "Mark set"
@@ -216,8 +217,8 @@ local, so `extra-keys.el`
     grew and pushed its mode line up. The snapshot switches that variable's
     top-level value off while it runs (Emacs reads the top-level value, so `let`
     does nothing).
-- **Keys in.** The terminal sends each key event; the host writes the bytes an
-  xterm would send into the pty. Modifiers a tty cannot encode (Super, Hyper, Alt,
+- **Keys in.** The terminal sends each key event as the bytes an xterm would send;
+  `phoneclient` writes them into the pty. Modifiers a tty cannot encode (Super, Hyper, Alt,
   Shift on non-letters, Control on non-ASCII) go through Emacs's own `C-x @` prefixes,
   which `function-key-map` turns back into modifiers. Unmodified Home/End are sent
   as SS3 (`ESC O H/F`), which is what `xterm.el` decodes.

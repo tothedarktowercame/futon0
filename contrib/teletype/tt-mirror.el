@@ -69,8 +69,6 @@
 (defvar tt-mirror--host-filter-error-reported nil)
 (defvar tt-mirror--terminal-filter-error-reported nil)
 (defvar tt-mirror--tick-soon nil "Timer for a snapshot right after a command.")
-(defvar tt-mirror--saved-merge-keyboards nil
-  "Saved `multiple-terminals-merge-keyboards' while serving.")
 (defvar tt-mirror--token nil "Current host authentication token.")
 (defvar tt-mirror--token-file nil "File holding the current host token.")
 (defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
@@ -474,7 +472,8 @@ for the heartbeat's answer before its snapshot could go."
     ;; phoneclient publishes only after write(2) completes; a very fast Emacs
     ;; command can reach post-command-hook just before the atomic rename.  The
     ;; delayed tick closes that race, under the same complete-input guard.
-    (when (and (eq (selected-frame) tt-mirror--frame)
+    (when (and (or (eq (selected-frame) tt-mirror--frame)
+                   (eq last-event-frame tt-mirror--frame))
                (not (input-pending-p))
                (= (length (this-command-keys-vector)) 0))
       (tt-mirror--refresh-client-acks))
@@ -520,15 +519,14 @@ for the heartbeat's answer before its snapshot could go."
     table))
 
 (defun tt-mirror--refresh-client-acks ()
-  "Advance client acknowledgements from direct and fallback input state."
+  "Advance client acknowledgements from phoneclient's input state."
   (let ((acks (tt-mirror--read-phoneclient-acks)))
     (dolist (c tt-mirror--clients)
       (let* ((client-id (process-get c 'tt-mirror-client-id))
-             (direct (and client-id (gethash client-id acks)))
-             (written (or (process-get c 'tt-mirror-key-written) 0)))
+             (direct (and client-id (gethash client-id acks))))
         (process-put c 'tt-mirror-key-acked
                      (max (or (process-get c 'tt-mirror-key-acked) 0)
-                          (or direct 0) written))))))
+                          (or direct 0)))))))
 
 (defun tt-mirror--after-command ()
   "After a command in the mirrored frame, send a snapshot without waiting.
@@ -538,14 +536,6 @@ it redisplays, so the delay is not zero."
   (when (and tt-mirror--clients
              (or (eq (selected-frame) tt-mirror--frame)
                  (eq last-event-frame tt-mirror--frame)))
-    ;; Direct pty commands update the command loop's buffer point before a
-    ;; redisplay necessarily copies it to the selected window.  Keep the
-    ;; window point current so an immediate Lisp-fallback key resumes at the
-    ;; same place rather than one character behind.
-    (let ((window (frame-selected-window tt-mirror--frame)))
-      (unless (eq (window-buffer window) (current-buffer))
-        (set-window-buffer window (current-buffer)))
-      (set-window-point window (point)))
     ;; This hook runs only after a complete command, never while Emacs is
     ;; waiting for the rest of a prefix key sequence.
     ;; If several messages were written before the command loop caught up,
@@ -579,12 +569,6 @@ it redisplays, so the delay is not zero."
   "Mirror FRAME to terminals connecting on localhost PORT."
   (tt-mirror--stop-serving)
   (tt-mirror--write-token port)
-  (unless tt-mirror--saved-merge-keyboards
-    (setq tt-mirror--saved-merge-keyboards
-          (cons t multiple-terminals-merge-keyboards))
-    ;; Direct pty input must be allowed to enter recursive edits even when a
-    ;; desk terminal was the last keyboard Emacs used.
-    (setq multiple-terminals-merge-keyboards t))
   ;; The tty menu bar line is not mirrored; drop it so the frame's lines
   ;; match what the terminal shows.
   (set-frame-parameter frame 'menu-bar-lines 0)
@@ -618,10 +602,6 @@ it redisplays, so the delay is not zero."
   (when tt-mirror--server (delete-process tt-mirror--server))
   (when tt-mirror--token-file
     (ignore-errors (delete-file tt-mirror--token-file)))
-  (when tt-mirror--saved-merge-keyboards
-    (setq multiple-terminals-merge-keyboards
-          (cdr tt-mirror--saved-merge-keyboards)
-          tt-mirror--saved-merge-keyboards nil))
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
         tt-mirror--token nil tt-mirror--token-file nil))
 
@@ -631,13 +611,14 @@ it redisplays, so the delay is not zero."
   (tt-mirror--stop-serving)
   (tt-mirror--stop-phoneclient))
 
-;;;; Host side: a frame with its own terminal, and key input into it
+;;;; Host side: a frame with its own terminal
 ;;;
 ;;; `tt-mirror-host-start' makes the mirrored frame itself, on a
-;;; pseudo-terminal that this Emacs holds.  Keys from a
-;;; terminal are encoded as the bytes an xterm would send and written into
-;;; that pty, so the frame's own command loop reads them: prompts, prefix
-;;; keys and recursive edits behave exactly as on a real tty.  Modifiers a tty
+;;; pseudo-terminal owned and drained by `phoneclient'.  The terminal sends
+;;; encoded xterm bytes directly to that helper's authenticated input socket,
+;;; so the frame's own command loop reads them without a Lisp filter selecting
+;;; a frame.  Prompts, prefix keys and recursive edits behave as on a real tty.
+;;; Modifiers a tty
 ;;; cannot encode (Super, Hyper, Alt, Shift on non-letters, Control on
 ;;; non-ASCII) go through Emacs's own `C-x @' prefixes, which
 ;;; `function-key-map' turns back into modifiers.
@@ -847,7 +828,6 @@ phoneclient closes it when its bounded key queue overflows."
               (process-put proc 'tt-mirror-outstanding nil)
               (process-put proc 'tt-mirror-last-snapshot nil)
               (process-put proc 'tt-mirror-last-send (float-time))
-              (process-put proc 'tt-mirror-key-written 0)
               (process-put proc 'tt-mirror-key-acked 0)
               (push proc tt-mirror--clients)
               (when (frame-live-p tt-mirror--frame)
@@ -863,41 +843,10 @@ phoneclient closes it when its bounded key queue overflows."
              (process-put proc 'tt-mirror-heartbeat-outstanding nil)
              (process-put proc 'tt-mirror-outstanding-at nil)
              (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
-          (:key
-           (let ((numbered (and (= (length msg) 4)
-                                (eq (nth 2 msg) :n)
-                                (integerp (nth 3 msg))
-                                (> (nth 3 msg) 0))))
-             ;; Two-element messages are accepted for older terminals.  They
-             ;; type normally but cannot participate in exact local echo.
-             (when (and (or (= (length msg) 2) numbered)
-                        (tt-mirror--valid-event-p (cadr msg))
-                        (process-live-p tt-mirror--phoneclient-control))
-               (when (frame-live-p tt-mirror--frame)
-                 (let* ((window (frame-selected-window tt-mirror--frame))
-                        (buffer (window-buffer window))
-                        (buffer-point (with-current-buffer buffer (point))))
-                   (select-frame tt-mirror--frame 'norecord)
-                   (select-window window 'norecord)
-                   ;; A direct pty command can advance BUFFER's point before
-                   ;; redisplay copies it into WINDOW.  Resume fallback from
-                   ;; the command-loop point, not the stale window point.
-                   (set-window-point window buffer-point))
-                 ;; Direct input may have left LAST-EVENT-FRAME equal to the
-                 ;; mirror already.  Force the compatibility write to produce
-                 ;; a switch-frame event and resynchronise the command loop's
-                 ;; current buffer with this selected window.
-                 (setq last-event-frame nil))
-               (process-send-string
-                tt-mirror--phoneclient-control
-                (format "KEY %s\n"
-                        (tt-mirror--hex-bytes
-                         (tt-mirror-encode (cadr msg)))))
-               (when numbered
-                 (process-put proc 'tt-mirror-key-written
-                              (max (nth 3 msg)
-                                   (or (process-get proc 'tt-mirror-key-written)
-                                       0)))))))
+          ;; Pre-D1d terminals sent keys on the snapshot connection.  Ignore
+          ;; them: accepting them would put frame selection back in this
+          ;; network filter and make unrelated running Lisp change frames.
+          (:key nil)
           (:ping
            (when (and (= (length msg) 2) (numberp (cadr msg)))
              (process-send-string proc (format "(:pong %S)\n" (cadr msg)))))
@@ -1464,8 +1413,6 @@ The host's bottom line goes to the local minibuffer window instead when
 
 (defvar tt-mirror--input-connection nil "Terminal's direct input process.")
 (defvar tt-mirror--client-id nil "Random id for the current snapshot connection.")
-(defvar tt-mirror--input-closing nil)
-(defvar tt-mirror--input-fallback-reported nil)
 
 (defun tt-mirror--input-local-port (port)
   "Return the local TCP port forwarding input for snapshot PORT."
@@ -1492,29 +1439,34 @@ The host's bottom line goes to the local minibuffer window instead when
 (defvar tt-mirror-input-open-function #'tt-mirror--open-input-default
   "Function called with PORT to open a terminal input process.")
 
-(defun tt-mirror--input-fallback (&optional proc)
-  "Mark direct input PROC unavailable and report Lisp fallback once."
+(defun tt-mirror--input-lost (&optional proc)
+  "Mark input PROC unavailable and reconnect both mirror channels."
   (when (or (null proc) (eq proc tt-mirror--input-connection))
     (setq tt-mirror--input-connection nil)
-    (unless (or tt-mirror--input-closing tt-mirror--input-fallback-reported)
-      (setq tt-mirror--input-fallback-reported t)
-      (message "tt-mirror: direct input unavailable; using Lisp fallback"))))
+    (message "tt-mirror: not connected%s"
+             (if tt-mirror--want " (reconnecting)" ""))
+    ;; The snapshot and input channels share a token and client id.  Tear
+    ;; down the pair so the ordinary snapshot retry recreates both.
+    (when (process-live-p tt-mirror--connection)
+      (delete-process tt-mirror--connection))
+    (when (and tt-mirror--want (fboundp 'tt-mirror--schedule-retry))
+      (tt-mirror--schedule-retry))))
 
 (defun tt-mirror--input-sentinel (proc _event)
-  "Fall back when direct input PROC closes."
-  (unless (process-live-p proc) (tt-mirror--input-fallback proc)))
+  "Reconnect both channels when direct input PROC closes."
+  (unless (process-live-p proc) (tt-mirror--input-lost proc)))
 
 (defun tt-mirror--close-input ()
   "Close the direct input process without reporting a failure."
-  (let ((tt-mirror--input-closing t))
+  (when (processp tt-mirror--input-connection)
+    (set-process-sentinel tt-mirror--input-connection #'ignore)
     (when (process-live-p tt-mirror--input-connection)
-      (delete-process tt-mirror--input-connection))
-    (setq tt-mirror--input-connection nil)))
+      (delete-process tt-mirror--input-connection)))
+  (setq tt-mirror--input-connection nil))
 
 (defun tt-mirror--start-input (token client-id port)
   "Open and authenticate direct input for TOKEN CLIENT-ID and PORT."
   (tt-mirror--close-input)
-  (setq tt-mirror--input-fallback-reported nil)
   (condition-case nil
       (let ((proc (funcall tt-mirror-input-open-function port)))
         (set-process-coding-system proc 'binary 'binary)
@@ -1523,7 +1475,7 @@ The host's bottom line goes to the local minibuffer window instead when
         (setq tt-mirror--input-connection proc)
         (process-send-string proc (format "HELLO %s %s\n" token client-id))
         proc)
-    (error (tt-mirror--input-fallback) nil)))
+    (error (tt-mirror--input-lost) nil)))
 
 (defvar tt-mirror-token-fetch-function #'tt-mirror--fetch-token
   "Function called with SSH-HOST and PORT to obtain the current token.
@@ -1585,28 +1537,27 @@ different local file.")
 (defun tt-mirror--send-input-line (line)
   "Send LINE to direct input, returning non-nil on success."
   (if (not (process-live-p tt-mirror--input-connection))
-      (progn (tt-mirror--input-fallback tt-mirror--input-connection) nil)
+      (progn (tt-mirror--input-lost tt-mirror--input-connection) nil)
     (condition-case nil
         (progn (process-send-string tt-mirror--input-connection line) t)
-      (error (tt-mirror--input-fallback tt-mirror--input-connection) nil))))
+      (error (tt-mirror--input-lost tt-mirror--input-connection) nil))))
 
 (defun tt-mirror-send-event (event)
   "Send EVENT to the host, where it is typed into the mirrored frame.
 With no connection, say so rather than drop the key silently."
   (when (tt-mirror--sendable-event-p event)
-    (unless (process-live-p tt-mirror--connection)
+    (unless (and (process-live-p tt-mirror--connection)
+                 (process-live-p tt-mirror--input-connection))
       (message "tt-mirror: not connected%s; C-] gives the keys back here"
                (if tt-mirror--want " (reconnecting)" "")))
-    (when (process-live-p tt-mirror--connection)
+    (when (and (process-live-p tt-mirror--connection)
+               (process-live-p tt-mirror--input-connection))
       (let ((print-escape-newlines t) (print-escape-control-characters t))
         (setq tt-mirror--sent (1+ tt-mirror--sent))
-        (unless (tt-mirror--send-input-line
-                 (format "KEY %d %s\n" tt-mirror--sent
-                         (tt-mirror--hex-bytes (tt-mirror-encode event))))
-          (process-send-string
-           tt-mirror--connection
-           (concat (prin1-to-string (list :key event :n tt-mirror--sent)) "\n")))
-        (tt-mirror--predict event)))))
+        (when (tt-mirror--send-input-line
+               (format "KEY %d %s\n" tt-mirror--sent
+                       (tt-mirror--hex-bytes (tt-mirror-encode event))))
+          (tt-mirror--predict event))))))
 
 (defun tt-mirror--sendable-event-p (event)
   "Return non-nil if EVENT can round-trip over the wire and be encoded."

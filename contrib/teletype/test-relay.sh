@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 # Headless test for tt-mirror.el input relay.  A private host daemon makes its
 # own frame on a pty it holds (`tt-mirror-host-start'); a private terminal
-# daemon connects and types into it with `tt-mirror-send-event'.  No tmux.
+# daemon connects and types into it with `tt-mirror-send-event'.  One bounded
+# routing check adds a private tmux desk tty to the host daemon.
 # Usage: contrib/teletype/test-relay.sh   (needs emacs; touches nothing else)
 set -u
-HERE=$(cd "$(dirname "$0")" && pwd)
-H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 )); SLOW_PID= ; K= ; U=
+HERE=${TT_MIRROR_TEST_HERE:-$(cd "$(dirname "$0")" && pwd)}
+H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 )); SLOW_PID= ; K= ; U= ; DESK=
 fail=0
 check() {  # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: $2"; echo "     got:  $3"; fail=1; fi
@@ -16,9 +17,13 @@ cleanup() {
   emacsclient -s "$T" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$K" ] || emacsclient -s "$K" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$U" ] || emacsclient -s "$U" -e '(kill-emacs)' >/dev/null 2>&1
+  [ -z "$DESK" ] || tmux kill-session -t "$DESK" 2>/dev/null
 }
 trap cleanup EXIT
-send() { emacsclient -s "$T" -e "(dolist (e (list $1)) (tt-mirror-send-event e))" >/dev/null; sleep "${2:-0.4}"; }
+# Most relay checks use emacsclient host probes between phone commands.  Put
+# the mirror frame back where those synthetic probes found it; the dedicated
+# two-terminal routing checks below deliberately bypass this helper.
+send() { emacsclient -s "$H" -e '(select-frame tt-mirror--frame)' >/dev/null; emacsclient -s "$T" -e "(dolist (e (list $1)) (tt-mirror-send-event e))" >/dev/null; sleep "${2:-0.4}"; }
 hostbuf() { emacsclient -s "$H" -e "(with-current-buffer \"$1\" (buffer-substring-no-properties (point-min) (point-max)))"; }
 mirror() { emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-substring-no-properties (point-min) (point-max)))'; }
 mirrorline() { emacsclient -s "$T" -e "(with-current-buffer \"*tt-mirror*\" (save-excursion (goto-char (point-min)) (forward-line $(($1 - 1))) (buffer-substring-no-properties (line-beginning-position) (line-end-position))))"; }
@@ -46,11 +51,15 @@ check "a wrong token gets no snapshot and closes" '("" closed)' "$WRONG"
 
 emacs -Q --daemon="$T" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$H" -e '(progn (setq ttr-host-key-lines 0) (advice-add (quote tt-mirror--host-line) :before (lambda (_ line) (when (string-match-p "\\`(:key" line) (setq ttr-host-key-lines (1+ ttr-host-key-lines))))))' >/dev/null
-emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
+emacsclient -s "$T" -e "(progn (setq tt-mirror--want t tt-mirror--port $PORT tt-mirror-ssh-host nil) (tt-mirror-connect \"localhost\" $PORT))" >/dev/null; sleep 0.8
 check "host transport processes do not query on exit" '(nil nil nil)' \
   "$(emacsclient -s "$H" -e '(mapcar (function process-query-on-exit-flag) (list (car tt-mirror--clients) tt-mirror--server tt-mirror--pty))')"
 check "phoneclient control is private and no-query" '(t 384 nil)' \
   "$(emacsclient -s "$H" -e '(and (boundp (quote tt-mirror--phoneclient-control)) (process-live-p tt-mirror--phoneclient-control) (list (eq (process-type tt-mirror--phoneclient-control) (quote network)) (file-modes tt-mirror--phoneclient-socket) (process-query-on-exit-flag tt-mirror--phoneclient-control))))' 2>/dev/null || echo nil)"
+check "host filter has no frame selection or key write" '(nil nil nil)' \
+  "$(emacsclient -s "$H" -e '(let ((body (prin1-to-string (symbol-function (quote tt-mirror--host-line))))) (list (and (string-match-p "select-frame" body) t) (and (string-match-p "select-window" body) t) (and (string-match-p "KEY %" body) t)))')"
+check "serving does not merge terminal keyboards" 'nil' \
+  "$(emacsclient -s "$H" -e 'multiple-terminals-merge-keyboards')"
 
 KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
 send '?d' 0.5
@@ -58,18 +67,43 @@ NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
 check "terminal keys use the authenticated input channel" '(t "d" 0)' \
   "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
 
-# Dropping only the direct-input side falls back once to snapshot :key lines.
+# A real second tty frame exercises normal command-loop routing.  While an
+# eval waits with the desk frame selected, direct phone input must queue for
+# and then run in the mirror frame without changing the eval's frame.
+DESK=ttr-desk-$$
+tmux new-session -d -s "$DESK" -x 70 -y 14 "TERM=xterm-256color emacsclient -s $H -t"; sleep 1
+emacsclient -s "$H" -e '(setq ttr-desk-frame (seq-find (lambda (f) (and (frame-live-p f) (not (eq f tt-mirror--frame)) (not (eq f terminal-frame)))) (frame-list)))' >/dev/null
+tmux send-keys -t "$DESK" C-x b d e s k - r o u t e Enter; sleep 0.3
+send '?\C-x ?b ?m ?i ?r ?r ?o ?r ?- ?r ?o ?u ?t ?e (quote return)' 0.4
+# Make the desk tty the most recent input source before its waiting eval.
+tmux send-keys -t "$DESK" C-g; sleep 0.2
+emacsclient -s "$H" -e '(select-frame ttr-desk-frame)' >/dev/null
+ROUTE_OUT=/tmp/tt-d1d-route-$$.out
+emacsclient -s "$H" -e '(let ((before (selected-frame))) (sit-for 2) (list (eq before (selected-frame)) (eq before ttr-desk-frame)))' >"$ROUTE_OUT" & ROUTE_PID=$!
+sleep 0.4; emacsclient -s "$T" -e '(tt-mirror-send-event ?x)' >/dev/null; wait "$ROUTE_PID"; sleep 0.3
+check "desk eval keeps its selected frame while phone input waits" '(t t)' "$(cat "$ROUTE_OUT")"
+check "queued phone input lands in the mirror frame" '"x"' "$(hostbuf mirror-route)"
+tmux send-keys -t "$DESK" -l D; sleep 0.2
+emacsclient -s "$T" -e '(tt-mirror-send-event ?P)' >/dev/null; sleep 0.5
+check "desk and phone type-ahead stay in their own buffers" '("D" "xP")' \
+  "$(emacsclient -s "$H" -e '(list (with-current-buffer "desk-route" (buffer-string)) (with-current-buffer "mirror-route" (buffer-string)))')"
+tmux kill-session -t "$DESK" 2>/dev/null; DESK=
+sleep 0.3
+emacsclient -s "$H" -e '(select-frame tt-mirror--frame)' >/dev/null
+send '?\C-x ?b ?* ?s ?c ?r ?a ?t ?c ?h ?* (quote return)' 0.4
+
+# Dropping direct input tears down the paired snapshot connection.  A key
+# typed while they are down is not sent, and the normal retry recreates both.
 emacsclient -s "$T" -e '(when (and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection)) (delete-process tt-mirror--input-connection))' >/dev/null; sleep 0.3
 send '?f' 0.5
 NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
-check "input loss reports once and falls back to Lisp" '(nil "df" 1 1)' \
-  "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection))' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)) $(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (how-many "tt-mirror: direct input unavailable; using Lisp fallback" (point-min) (point-max)))'))"
-emacsclient -s "$T" -e '(when (process-live-p tt-mirror--connection) (delete-process tt-mirror--connection))' >/dev/null
-emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
+check "input loss disconnects both channels and drops typed keys" '(nil nil "d" 0 t)' \
+  "($(emacsclient -s "$T" -e '(process-live-p tt-mirror--input-connection)' 2>/dev/null || echo nil) $(emacsclient -s "$T" -e '(process-live-p tt-mirror--connection)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)) $(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "not connected (reconnecting)" (buffer-string)) t))'))"
+sleep 2.5
 send '?g' 0.5
 NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
-check "snapshot reconnect restores direct input" '(t "dfg" 1)' \
-  "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
+check "retry restores both channels and direct input" '(t t "dg" 0)' \
+  "($(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(emacsclient -s "$T" -e '(and (process-live-p tt-mirror--connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
 
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "display-test")) (erase-buffer) (insert "abcdef") (add-text-properties 2 6 (list (quote display) (propertize "XY" (quote face) (quote bold)))) (goto-char 6))' >/dev/null; sleep 0.5
 check "string display replaces its whole run" '"aXYf"' \
@@ -148,7 +182,7 @@ emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 70 14)" >/dev/null; sleep 0.
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
 
 check "host and terminal interactive defaults agree" '((7097) (7097) 7097)' \
-  "$(emacsclient -s "$T" -e '(condition-case nil (cl-letf (((symbol-function (quote read-number)) (lambda (_ default) default))) (list (eval (cadr (interactive-form (quote tt-mirror-host-start)))) (eval (cadr (interactive-form (quote tt-mirror-start)))) tt-mirror--port)) (error nil))')"
+  "$(emacsclient -s "$T" -e '(condition-case nil (cl-letf (((symbol-function (quote read-number)) (lambda (_ default) default))) (list (eval (cadr (interactive-form (quote tt-mirror-host-start)))) (eval (cadr (interactive-form (quote tt-mirror-start)))) tt-mirror-default-port)) (error nil))')"
 
 # Stub start-process so this inspects the ssh argv without contacting a host.
 check "tunnel ssh is noninteractive, bounded, and forwards input" '(yes yes yes)' \
@@ -159,17 +193,20 @@ check "tunnel ssh is noninteractive, bounded, and forwards input" '(yes yes yes)
 check "fast tunnel failures are reported once per streak" '1' \
   "$(emacsclient -s "$T" -e '(let ((real (symbol-function (quote start-process))) (start (with-current-buffer (get-buffer-create "*Messages*") (point-max)))) (when (get-buffer "*tt-tunnel*") (kill-buffer "*tt-tunnel*")) (setq tt-mirror--want t tt-mirror--tunnel-failure-reported nil) (cl-letf (((symbol-function (quote start-process)) (lambda (name buffer &rest _) (funcall real name buffer "sh" "-c" "echo stub-tunnel-error; exit 255")))) (dotimes (_ 2) (let ((p (tt-mirror--start-tunnel))) (while (process-live-p p) (accept-process-output p 0.1)) (accept-process-output p 0.1)))) (setq tt-mirror--want nil) (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer)) (setq tt-mirror--retry-timer nil) (with-current-buffer "*Messages*" (how-many "tt-mirror: ssh tunnel failed; see \\*tt-tunnel\\*" start (point-max))))')"
 
-# Bad authenticated lines in one write must not discard the valid key after
-# them.  Invalid sizes must neither resize the frame nor discard later input.
-send '?\C-x ?b ?b ?a ?d ?- ?i ?n ?p ?u ?t (quote return)' 0.5
-emacsclient -s "$T" -e '(let ((n (1+ tt-mirror--sent))) (process-send-string tt-mirror--connection (format "(:key [1 2])\n(:key\ngarbage)\n(:key 86 :n %d)\n" n)) (setq tt-mirror--sent n))' >/dev/null; sleep 0.5
-check "bad key lines are ignored and a later key runs" '"V"' "$(hostbuf bad-input)"
+# Bad snapshot lines and legacy snapshot keys are ignored.  Invalid sizes
+# must neither resize the frame nor interfere with later direct input.
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "bad-input")) (erase-buffer))' >/dev/null
+emacsclient -s "$T" -e '(process-send-string tt-mirror--connection "(:key [1 2])\n(:key\ngarbage)\n(:key 86 :n 1)\n")' >/dev/null; sleep 0.3
+check "snapshot key lines are ignored" '""' "$(hostbuf bad-input)"
+send '?V ?W' 0.5
+check "direct input still runs after bad snapshot lines" '"W"' "$(hostbuf bad-input)"
 OLD_SIZE=$(emacsclient -s "$H" -e '(cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame))')
-emacsclient -s "$T" -e '(let ((n (1+ tt-mirror--sent))) (process-send-string tt-mirror--connection (format "(:size nil :cols \"x\" :lines 5)\n(:size nil :cols 999999999 :lines 999999999)\n(:key 87 :n %d)\n" n)) (setq tt-mirror--sent n))' >/dev/null; sleep 0.5
-check "bad sizes are ignored and a later key runs" "(\"VW\" $OLD_SIZE)" \
+emacsclient -s "$T" -e '(process-send-string tt-mirror--connection "(:size nil :cols \"x\" :lines 5)\n(:size nil :cols 999999999 :lines 999999999)\n")' >/dev/null
+send '?X' 0.5
+check "bad sizes are ignored and a later key runs" "(\"WX\" $OLD_SIZE)" \
   "$(emacsclient -s "$H" -e '(list (with-current-buffer "bad-input" (buffer-string)) (cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame)))')"
 emacsclient -s "$T" -e '(process-send-string tt-mirror--connection "(:key 85)\n")' >/dev/null; sleep 0.4
-check "an old unnumbered key still types" '"VWU"' "$(hostbuf bad-input)"
+check "an old unnumbered key is ignored" '"WX"' "$(hostbuf bad-input)"
 
 check "wide characters always make wrapping progress" 't' \
   "$(timeout 2 emacs -Q --batch -l "$HERE/tt-mirror.el" --eval '(princ (let ((wide (tt-mirror--wrap "日本語" 2)) (one (tt-mirror--wrap "abc" 1))) (and (equal (apply (function concat) (mapcar (function car) wide)) "日本語") (seq-every-p (lambda (r) (<= (string-width (car r)) 2)) wide) (equal (mapcar (function car) one) (list "a" "b" "c")) (condition-case nil (progn (tt-mirror--wrap "x" 0) nil) (error t)))))' 2>/dev/null || echo timed-out)"
@@ -402,6 +439,20 @@ emacsclient -s "$H" -e '(progn
 sleep 1.5
 check "a healthy terminal survives an idle timeout" '1' \
   "$(emacsclient -s "$H" -e '(length (seq-filter (function process-live-p) tt-mirror--clients))')"
+
+# A phone command may intentionally select a different frame.  With no
+# after-command buffer resync, that desk buffer must not be copied into the
+# mirror window.
+DESK=ttr-switch-desk-$$
+tmux new-session -d -s "$DESK" -x 50 -y 12 "TERM=xterm-256color emacsclient -s $H -t"; sleep 1
+emacsclient -s "$H" -e '(setq ttr-desk-frame (seq-find (lambda (f) (and (frame-live-p f) (not (eq f tt-mirror--frame)) (not (eq f terminal-frame)))) (frame-list)))' >/dev/null
+tmux send-keys -t "$DESK" C-g; sleep 0.2
+MIRROR_BUFFER=$(emacsclient -s "$H" -e '(buffer-name (window-buffer (frame-selected-window tt-mirror--frame)))')
+send '?\C-x ?5 ?o' 0.5
+check "phone frame switch does not replace the mirror window buffer" "$MIRROR_BUFFER" \
+  "$(emacsclient -s "$H" -e '(buffer-name (window-buffer (frame-selected-window tt-mirror--frame)))')"
+tmux kill-session -t "$DESK" 2>/dev/null; DESK=; sleep 0.3
+emacsclient -s "$H" -e '(select-frame tt-mirror--frame)' >/dev/null
 
 # Disconnected: a key is not dropped silently.
 emacsclient -s "$T" -e '(delete-process tt-mirror--connection)' >/dev/null
