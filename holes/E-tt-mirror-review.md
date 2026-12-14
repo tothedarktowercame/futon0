@@ -32,6 +32,16 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- D1e done: f68952f7 (hello timeouts on both sockets; staged host-start
+  with rollback naming the failed stage; phoneclient exits on stdin EOF or
+  parent death and removes sockets, acks and token; control socket is SIZE
+  only; `tt-mirror-cache-directory`, tests use temp dirs; M1 check has its
+  own daemon). Reviewed on a private host: after SIGKILL of the host Emacs
+  no phoneclient and no files remained; five starts with a missing helper
+  each failed "at phoneclient executable" and left pts, frames, processes
+  and files unchanged; all three scripts passed with ~/.cache/tt-mirror
+  unchanged. claude-29 then removed 299 stale test files from it. D1
+  complete.
 - D1d done: 285af8f0 (the host filter ignores (:key ...), never selects a
   frame, writes no keys; a lost input channel drops both channels and
   reconnects; D1c's after-command resync and the global
