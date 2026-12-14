@@ -61,6 +61,8 @@ emacsclient -s "$T" -e '(dolist (e (append (kbd "M-:") (string-to-list "(setq pw
 emacsclient -s "$T" -e '(dolist (e (string-to-list "hunter2")) (tt-mirror-send-event e))' >/dev/null; sleep 0.6
 check "password plaintext is absent from raw snapshots" 'nil' \
   "$(emacsclient -s "$T" -e '(and (string-match-p "hunter2" ttr-wire) t)')"
+check "no local echo at a password prompt" 'nil' \
+  "$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :self-insert)')"
 check "password prompt shows stars" 'yes' \
   "$(case "$(mirror)" in *'pw: *******'*) echo yes;; *) echo no;; esac)"
 check "password cursor is after the stars" '"pw: *******"' \

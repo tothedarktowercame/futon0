@@ -32,6 +32,13 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P7 done: 7c7d911e (string `display` properties replace the text they
+  cover in buffer rows and the minibuffer row; cursor columns follow). Review
+  fix in the next commit: the host still reported `:self-insert t` at a
+  read-passwd prompt, so with a slow host the phone's local echo drew
+  "hunter2" in `*tt-mirror*` until the snapshot replaced it (seen by
+  SIGSTOPping a private host). Now no local echo under `read-passwd-mode` or
+  next to a `display` string at point.
 - D1 done (design note only): 3bc47aec, `holes/D1-tt-mirror-pty-helper.md`.
   Recommends a helper process that owns and drains the pty, in five packets
   D1a-D1e. Reviewed by rerunning its experiments: the 60,000-redisplay M1

@@ -293,6 +293,16 @@ not reach it."
           :self-insert (with-current-buffer (window-buffer selected)
                          (and (not in-key-sequence)
                               (not buffer-read-only)
+                              ;; Never echo plaintext where the host masks
+                              ;; it (read-passwd, or any display string
+                              ;; at point): the local guess would show the
+                              ;; password until the host's answer came.
+                              (not (bound-and-true-p read-passwd-mode))
+                              (let ((pt (window-point selected)))
+                                (not (or (get-char-property pt 'display)
+                                         (and (> pt (point-min))
+                                              (get-char-property
+                                               (1- pt) 'display)))))
                               (eq (key-binding "a") 'self-insert-command))))))
 
 (defun tt-mirror--client-snapshot (proc snapshot)
