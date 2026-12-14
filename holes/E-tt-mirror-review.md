@@ -32,6 +32,15 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P11 done: 46f69915 (live findings 3 and 4: suspend-frame/suspend-tty
+  advised while serving, so C-z in the mirror frame shows a message;
+  control keys with no tty byte go as xterm modifyOtherKeys
+  `ESC [27;MOD;CODE~`, Hyper/Super/Alt keep `C-x @`). Reviewed on a private
+  host: C-x then C-- from a terminal ran text-scale-adjust (the host's
+  recent keys show the decoded bytes) with no "@c-" inserted; C-/ ran undo;
+  C-z left phoneclient and the client connected with the message shown; no
+  advice left after stop. Three scripts pass. Known limit: a Hyper/Super/Alt
+  key after a prefix key still fails, as before.
 - D1e done: f68952f7 (hello timeouts on both sockets; staged host-start
   with rollback naming the failed stage; phoneclient exits on stdin EOF or
   parent death and removes sockets, acks and token; control socket is SIZE
@@ -40,7 +49,7 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
   no phoneclient and no files remained; five starts with a missing helper
   each failed "at phoneclient executable" and left pts, frames, processes
   and files unchanged; all three scripts passed with ~/.cache/tt-mirror
-  unchanged. claude-29 then removed 299 stale test files from it. D1
+  unchanged. claude-29 then removed 296 stale test files from it (299 less the live 7097.*). D1
   complete.
 - D1d done: 285af8f0 (the host filter ignores (:key ...), never selects a
   frame, writes no keys; a lost input channel drops both channels and
