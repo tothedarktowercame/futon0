@@ -32,6 +32,11 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- P6 done: 1c5fdf7f (keys numbered per connection; ack from post-command-hook
+  in the mirror frame; :self-insert nil while this-command-keys-vector is
+  non-empty; unreadable events not sent). Reviewed with a raw client: after
+  C-x alone acked 0 and :self-insert nil; an undefined C-c C-q still acked;
+  a second client joining left the first one's acks advancing.
 - P5 done: 035da1a0 (default port 7097 everywhere; tunnel ssh BatchMode,
   one failure message per streak). Reviewed: no 7099 left in the file or README.
 - P4 done: 8305a483, review fix in the next commit (after 20 failed ticks in
