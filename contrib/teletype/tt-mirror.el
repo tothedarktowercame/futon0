@@ -1962,7 +1962,9 @@ input on, and reconnects whenever the tunnel or connection drops."
   (tt-mirror--ensure)
   (unless (equal (buffer-name) "*tt-mirror*")
     (setq tt-mirror--saved-buffer (current-buffer)))
-  (pop-to-buffer (get-buffer-create "*tt-mirror*"))
+  ;; This is a terminal application, not an auxiliary buffer.  In
+  ;; particular, `pop-to-buffer' may split the phone's only window.
+  (switch-to-buffer (get-buffer-create "*tt-mirror*"))
   (tt-mirror-input-mode 1))
 
 (defun tt-mirror--detach (&optional why)

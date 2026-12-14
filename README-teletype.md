@@ -306,7 +306,8 @@ local, so `extra-keys.el`
   nothing and every key went nowhere, which looked like a hang.
 - **Staying connected.** A phone drops connections whenever the network changes or
   Android pauses the app. `tt-mirror-start` restarts the ssh tunnel and the
-  connection every 2 s until both are up. The echo area says "tt-mirror:
+  connection every 2 s until both are up, replacing the current window with the
+  mirror rather than splitting the phone's frame. The echo area says "tt-mirror:
   connecting…" during startup and each reconnect, then "tt-mirror: connected"
   when the first snapshot arrives. While input mode owns the keys, as many as 256
   events typed during that interval wait without local echo and are sent in order;

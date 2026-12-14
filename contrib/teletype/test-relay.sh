@@ -34,6 +34,7 @@ send() { emacsclient -s "$H" -e '(select-frame tt-mirror--frame)' >/dev/null; em
 hostbuf() { emacsclient -s "$H" -e "(with-current-buffer \"$1\" (buffer-substring-no-properties (point-min) (point-max)))"; }
 mirror() { emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-substring-no-properties (point-min) (point-max)))'; }
 mirrorline() { emacsclient -s "$T" -e "(with-current-buffer \"*tt-mirror*\" (save-excursion (goto-char (point-min)) (forward-line $(($1 - 1))) (buffer-substring-no-properties (line-beginning-position) (line-end-position))))"; }
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'; }
 
 emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" \
   --eval '(setq tt-mirror-hello-timeout 0.5)' \
@@ -565,12 +566,14 @@ check "host stop removes phoneclient and private files" '(t nil) gone gone' \
 # Start the terminal two seconds before its host.  Input mode owns the keys
 # immediately, queues them without prediction, and flushes them in order only
 # after the first authenticated snapshot marks both channels connected.
-Q=ttr-delay-host-$$; V=ttr-delay-term-$$; QPORT=$((PORT + 7))
+Q=ttr-delay-host-$$; V=ttr-delay-term-$$; QPORT=$(free_port)
 emacs -Q --daemon="$V" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$V" -e "(progn (setq tt-mirror-ssh-host nil) (tt-mirror-start $QPORT))" >/dev/null
-emacsclient -s "$V" -e '(dolist (e (string-to-list "abc")) (tt-mirror-send-event e))' >/dev/null
-check "keys wait without local echo while connecting" '(3 nil t)' \
-  "$(emacsclient -s "$V" -e '(list (length tt-mirror--queued-events) tt-mirror--predictions (with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connecting…" (buffer-string)) t)))')"
+emacsclient -s "$V" -e '(let ((tt-mirror-input-queue-limit 3)) (dolist (e (string-to-list "abcd")) (tt-mirror-send-event e)))' >/dev/null
+check "keys wait bounded and without local echo while connecting" '("abc" nil t t)' \
+  "$(emacsclient -s "$V" -e '(list (concat tt-mirror--queued-events) tt-mirror--predictions (with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connecting…" (buffer-string)) t)) (with-current-buffer "*Messages*" (and (string-match-p "input queue full; key dropped" (buffer-string)) t)))')"
+check "start replaces rather than splits the terminal window" '1' \
+  "$(emacsclient -s "$V" -e '(length (window-list nil (quote no-minibuffer)))')"
 sleep 2
 emacs -Q --daemon="$Q" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$Q" -e "(tt-mirror-host-start $QPORT 50 12)" >/dev/null
