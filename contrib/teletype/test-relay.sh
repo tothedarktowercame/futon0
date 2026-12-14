@@ -5,12 +5,13 @@
 # Usage: contrib/teletype/test-relay.sh   (needs emacs; touches nothing else)
 set -u
 HERE=$(cd "$(dirname "$0")" && pwd)
-H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 ))
+H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 )); SLOW_PID=
 fail=0
 check() {  # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: $2"; echo "     got:  $3"; fail=1; fi
 }
 cleanup() {
+  [ -z "$SLOW_PID" ] || kill "$SLOW_PID" >/dev/null 2>&1
   emacsclient -s "$H" -e '(kill-emacs)' >/dev/null 2>&1
   emacsclient -s "$T" -e '(kill-emacs)' >/dev/null 2>&1
 }
@@ -177,6 +178,47 @@ emacsclient -s "$H" -e '(dolist (c tt-mirror--clients) (delete-process c))' >/de
 check "reconnects after the host drops it"   '1' "$(emacsclient -s "$H" -e '(length (seq-filter (function process-live-p) tt-mirror--clients))')"
 send '?\C-x ?b ?n ?o ?t ?e ?s (quote return) (quote end) ?!' 0.8
 check "typing works after reconnecting"      'yes' "$(case "$(hostbuf notes)" in *'!"') echo yes;; *) echo no;; esac)"
+
+# A client that authenticates and then never reads must neither fill the
+# host's socket buffer nor linger.  Give it a tiny receive buffer, make a
+# large frame change rapidly, and keep the check bounded so a regression
+# fails instead of hanging this suite.
+TOKEN=$(emacsclient -s "$H" -e 'tt-mirror--token' | tr -d '"')
+python3 -c 'import socket,sys,time
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_RCVBUF,1024)
+s.connect(("127.0.0.1",int(sys.argv[1])))
+s.sendall(("(:hello \"%s\")\n" % sys.argv[2]).encode())
+time.sleep(20)' "$PORT" "$TOKEN" &
+SLOW_PID=$!
+emacsclient -s "$H" -e '(progn
+  (setq tt-mirror-client-timeout 1 tt-mirror-heartbeat-interval 0.2)
+  (tt-mirror--resize 250 80)
+  (with-current-buffer (get-buffer-create "slow-flood")
+    (erase-buffer)
+    (dotimes (_ 80) (insert (make-string 248 ?x) "\n")))
+  (with-selected-frame tt-mirror--frame
+    (switch-to-buffer "slow-flood")
+    (goto-char (point-max)))
+  (setq ttr-flood-timer
+        (run-at-time 0 0.01 (lambda ()
+          (with-current-buffer "slow-flood"
+            (save-excursion (goto-char (point-min))
+              (let ((c (char-after)))
+                (delete-char 1) (insert (if (eq c ?x) "y" "x")))))))))' >/dev/null
+sleep 2
+send '?\C-x ?b ?s ?l ?o ?w ?- ?c ?h ?e ?c ?k (quote return) ?Z' 0.8
+check "a stalled reader does not block healthy keys" '"Z"' \
+  "$(timeout 3 emacsclient -s "$H" -e '(with-current-buffer "slow-check" (buffer-string))' || echo timed-out)"
+check "the stalled reader is dropped" '1' \
+  "$(timeout 3 emacsclient -s "$H" -e '(length (seq-filter (function process-live-p) tt-mirror--clients))' || echo timed-out)"
+kill "$SLOW_PID" >/dev/null 2>&1; wait "$SLOW_PID" 2>/dev/null; SLOW_PID=
+emacsclient -s "$H" -e '(progn
+  (cancel-timer ttr-flood-timer)
+  (setq tt-mirror-client-timeout 5 tt-mirror-heartbeat-interval 1)
+  (tt-mirror--resize 50 12))' >/dev/null
+sleep 1.5
+check "a healthy terminal survives an idle timeout" '1' \
+  "$(emacsclient -s "$H" -e '(length (seq-filter (function process-live-p) tt-mirror--clients))')"
 
 # Disconnected: a key is not dropped silently.
 emacsclient -s "$T" -e '(delete-process tt-mirror--connection)' >/dev/null

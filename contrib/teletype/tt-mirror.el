@@ -54,6 +54,10 @@
 (defvar tt-mirror--timer nil)
 (defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
 (defvar tt-mirror--seq 0)
+(defvar tt-mirror-client-timeout 5
+  "Seconds to wait for a terminal to acknowledge an outstanding message.")
+(defvar tt-mirror-heartbeat-interval 1
+  "Idle seconds before sending a heartbeat to a terminal.")
 (defvar tt-mirror--keys-written 0 "Keys written into the host frame's pty.")
 (defvar tt-mirror--acked 0
   "Keys the host frame has read, as of the last snapshot.")
@@ -239,30 +243,66 @@ not reach it."
           :acked tt-mirror--acked)))
 
 (defun tt-mirror--send (proc snapshot)
-  "Send SNAPSHOT to PROC as one line."
+  "Send SNAPSHOT to PROC as its single outstanding numbered message."
   (let ((print-escape-newlines t)
         (print-escape-control-characters t)
         (print-length nil)
-        (print-level nil))
+        (print-level nil)
+        (seq (1+ (or (process-get proc 'tt-mirror-next-seq) 0))))
+    (process-put proc 'tt-mirror-next-seq seq)
+    (process-put proc 'tt-mirror-outstanding seq)
+    (process-put proc 'tt-mirror-outstanding-at (float-time))
+    (process-put proc 'tt-mirror-last-send (float-time))
+    (process-put proc 'tt-mirror-last-snapshot snapshot)
     (process-send-string
-     proc (concat (prin1-to-string (append (list :seq tt-mirror--seq) snapshot))
+     proc (concat (prin1-to-string (append (list :seq seq) snapshot))
                   "\n"))))
 
+(defun tt-mirror--send-heartbeat (proc)
+  "Send a numbered heartbeat to idle PROC."
+  (let ((seq (1+ (or (process-get proc 'tt-mirror-next-seq) 0))))
+    (process-put proc 'tt-mirror-next-seq seq)
+    (process-put proc 'tt-mirror-outstanding seq)
+    (process-put proc 'tt-mirror-outstanding-at (float-time))
+    (process-put proc 'tt-mirror-last-send (float-time))
+    (process-send-string proc (format "(:heartbeat %d)\n" seq))))
+
+(defun tt-mirror--offer (proc snapshot)
+  "Send latest SNAPSHOT to PROC if its one-message slot is free."
+  (when (and (process-live-p proc)
+             (not (process-get proc 'tt-mirror-outstanding))
+             (not (equal-including-properties
+                   snapshot (process-get proc 'tt-mirror-last-snapshot))))
+    (tt-mirror--send proc snapshot)))
+
 (defun tt-mirror--tick ()
-  "Send a snapshot to all clients if the frame changed."
+  "Offer the latest snapshot to clients and enforce client liveness."
   (when (and tt-mirror--clients (frame-live-p tt-mirror--frame))
     ;; With no input pending, every key written to the pty has been read
     ;; by the frame's command loop, so the snapshot shows its effect.
     (unless (input-pending-p)
       (setq tt-mirror--acked tt-mirror--keys-written))
-    (let ((snap (tt-mirror-snapshot tt-mirror--frame)))
+    (let ((snap (tt-mirror-snapshot tt-mirror--frame))
+          (now (float-time)))
       (unless (equal-including-properties snap tt-mirror--last)
         (setq tt-mirror--last snap
-              tt-mirror--seq (1+ tt-mirror--seq))
-        (dolist (c tt-mirror--clients)
-          (if (process-live-p c)
+              tt-mirror--seq (1+ tt-mirror--seq)))
+      (dolist (c (copy-sequence tt-mirror--clients))
+        (cond
+         ((not (process-live-p c))
+          (setq tt-mirror--clients (delq c tt-mirror--clients)))
+         ((and (process-get c 'tt-mirror-outstanding)
+               (> (- now (process-get c 'tt-mirror-outstanding-at))
+                  tt-mirror-client-timeout))
+          (delete-process c)
+          (setq tt-mirror--clients (delq c tt-mirror--clients)))
+         ((not (process-get c 'tt-mirror-outstanding))
+          (if (not (equal-including-properties
+                    snap (process-get c 'tt-mirror-last-snapshot)))
               (tt-mirror--send c snap)
-            (setq tt-mirror--clients (delq c tt-mirror--clients))))))))
+            (when (> (- now (or (process-get c 'tt-mirror-last-send) 0))
+                     tt-mirror-heartbeat-interval)
+              (tt-mirror--send-heartbeat c)))))))))
 
 (defun tt-mirror--after-command ()
   "After a command in the mirrored frame, send a snapshot without waiting.
@@ -428,30 +468,43 @@ it redisplays, so the delay is not zero."
                        (tt-mirror--same-token-p (cadr msg) tt-mirror--token))
                   (progn
                     (process-put proc 'tt-mirror-authenticated t)
+                    (process-put proc 'tt-mirror-next-seq 0)
+                    (process-put proc 'tt-mirror-outstanding nil)
+                    (process-put proc 'tt-mirror-last-snapshot nil)
+                    (process-put proc 'tt-mirror-last-send (float-time))
                     (push proc tt-mirror--clients)
                     (setq tt-mirror--keys-written 0 tt-mirror--acked 0)
                     (when (frame-live-p tt-mirror--frame)
                       (tt-mirror--send proc
                                        (tt-mirror-snapshot tt-mirror--frame))))
                 (delete-process proc))
-            (when (process-live-p tt-mirror--pty)
             (pcase (car-safe msg)
+              (:got
+               (when (equal (cadr msg)
+                            (process-get proc 'tt-mirror-outstanding))
+                 (process-put proc 'tt-mirror-outstanding nil)
+                 (process-put proc 'tt-mirror-outstanding-at nil)
+                 ;; If the frame changed while this client was waiting,
+                 ;; give it the latest picture immediately.
+                 (when tt-mirror--last
+                   (tt-mirror--offer proc tt-mirror--last))))
               (:key
                ;; Emacs inserts a switch-frame only when input comes from a
                ;; frame other than the last one input came from, so if
                ;; something else (an emacsclient --eval, say) selected another
                ;; frame since, these keys would run there.  Select ours.
-               (when (frame-live-p tt-mirror--frame)
-                 (select-frame tt-mirror--frame 'norecord))
-               (process-send-string tt-mirror--pty
-                                    (tt-mirror-encode (plist-get msg :key)))
-               (setq tt-mirror--keys-written (1+ tt-mirror--keys-written)))
+               (when (process-live-p tt-mirror--pty)
+                 (when (frame-live-p tt-mirror--frame)
+                   (select-frame tt-mirror--frame 'norecord))
+                 (process-send-string tt-mirror--pty
+                                      (tt-mirror-encode (plist-get msg :key)))
+                 (setq tt-mirror--keys-written (1+ tt-mirror--keys-written))))
               ;; Round-trip measurement: answer at once.
               (:ping (process-send-string
                       proc (format "(:pong %S)\n" (plist-get msg :ping))))
               ;; The terminal's window size: the host frame takes it.
               (:size (tt-mirror--resize (plist-get msg :cols)
-                                        (plist-get msg :lines)))))))))
+                                        (plist-get msg :lines))))))))
     (when (process-live-p proc)
       (process-put proc 'partial buf))))
 
@@ -864,7 +917,7 @@ The host's bottom line goes to the local minibuffer window instead when
             (tt-mirror--draw-mini mw (aref lines last)
                                   (and in-own-mini cc))))))))
 
-(defun tt-mirror--filter (_proc string)
+(defun tt-mirror--filter (proc string)
   "Read complete snapshot lines from STRING and draw the latest."
   (setq tt-mirror--partial (concat tt-mirror--partial string))
   (let (latest)
@@ -877,10 +930,15 @@ The host's bottom line goes to the local minibuffer window instead when
         (pcase (car-safe msg)
           (:pong (push (round (* 1000 (- (float-time) (nth 1 msg))))
                        tt-mirror--pings))
+          (:heartbeat
+           (process-send-string proc (format "(:got %S)\n" (cadr msg))))
           (:bye (setq latest nil)
                 (run-at-time 0 nil #'tt-mirror--detach
                              "tt-mirror: the host stopped mirroring; detached"))
-          (_ (setq latest msg)))))
+          (_ (when (plist-member msg :seq)
+               (process-send-string
+                proc (format "(:got %S)\n" (plist-get msg :seq))))
+             (setq latest msg)))))
     (when latest
       (setq tt-mirror-last-snapshot latest)
       (tt-mirror-render latest))))

@@ -213,8 +213,13 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
   that arrives on its own, the host snapshots the frame: for each window its
   edges, its screen rows (from `vertical-motion`, so they wrap or are cut exactly
   where the host does, with tabs expanded), point as row and column, and the mode
-  line; plus the minibuffer, its point, and the echo area. A changed snapshot goes to
-  each terminal as one line of printed Lisp; an idle host sends nothing.
+  line; plus the minibuffer, its point, and the echo area. Each terminal may have
+  only one numbered snapshot outstanding and acknowledges it with `(:got N)`;
+  while that acknowledgement is pending the host keeps only the latest picture,
+  without writing more to that socket. Once acknowledged, the latest changed
+  picture is sent immediately. Numbered heartbeats use the same one-outstanding
+  rule when the frame is idle, and a terminal that does not acknowledge either a
+  snapshot or heartbeat within five seconds is disconnected.
 - **Drawing.** The terminal lays each window into its rectangle, so side-by-side
   windows share lines, with the `|` divider and the `\` and `$` continuation marks a
   tty draws. The terminal's own cursor is put where the host's is, including in the

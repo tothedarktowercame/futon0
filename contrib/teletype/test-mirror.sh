@@ -50,7 +50,7 @@ check "faces travel (font-lock keyword)" 'font-lock-keyword-face' \
 
 N1=$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :seq)'); sleep 1
 N2=$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :seq)')
-check "idle host sends nothing"          "$N1"                "$N2"
+check "idle host sends no snapshot"      "$N1"                "$N2"
 
 [ $fail = 0 ] && echo "all passed" || echo "SOME FAILED"
 exit $fail
