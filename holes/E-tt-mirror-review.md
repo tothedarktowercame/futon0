@@ -1,0 +1,147 @@
+# E-tt-mirror-review: findings from the 2026-12-14 review, as packets
+
+Status: open. Review of `contrib/teletype/tt-mirror.el` at 21b88e7c by a Fable
+subagent (findings reproduced in private `emacs -Q` daemons; scripts were in
+`/tmp/tt-review/`). Spot-checked by claude-29 against the code: port defaults,
+no authentication, no error handling in tick/filter, no `BatchMode`,
+`mouse-event-p` nil for `wheel-up` all confirmed. The full report follows the
+packet list. Joe (2026-12-14): work through it later, as packets for Kimi or
+similar.
+
+## Packets
+
+One behaviour each. Every packet: add a check to `test-relay.sh` that fails on
+the bad case before the fix, run `test-relay.sh` and `test-mirror.sh`, and
+`futon4/dev/check-parens.el` on `tt-mirror.el`. The host side runs in
+emacs-graph, so reload there only after review.
+
+| # | Finding | Change | Acceptance check |
+|---|---------|--------|------------------|
+| P1 | H2 | Shared secret: host writes a random token (mode 600) at start; the first line from a client must be `(:hello TOKEN)`, anything else is closed; terminal fetches the token over ssh | the review's `curl` POST types nothing; a client with the token works |
+| P2 | H1 | No blocking send from the timer: one pending snapshot per client (latest wins), drop a client whose socket is not draining; heartbeat so stale clients go in seconds | a client that never reads does not stop a second client's keys from running |
+| P3 | M4 | `C-x C-c` in the mirrored frame detaches instead of offering to kill the daemon; accepted connections no-query | `C-x C-c` from the terminal leaves the host alive |
+| P4 | M5 | `condition-case` round the tick (stop the timer after N failures), shape checks in the host filter, store `partial` before dispatch, guard the terminal filter; fix the `tt-mirror--wrap` infinite loop | `(:key [1 2])` and a malformed line are ignored and later keys still work; `(tt-mirror--wrap "日本語" 2)` returns |
+| P5 | M6, low | One default port (7097) everywhere; `tt-mirror-start` reads it interactively; ssh with `BatchMode=yes` | interactive start and host-start agree |
+| P6 | M2 | Per-connection key numbers; ack advanced from `post-command-hook` in the mirror frame; `:self-insert` nil mid key sequence; don't send unreadable events (`wheel-up`) | `C-x` then `b` is not echoed as text; a second connection does not stop the first one's echo |
+| P7 | H4 (password) | Apply `display` properties when building rows | a `read-passwd` prompt shows no plaintext in `*tt-mirror*` or on the wire |
+| P8 | H4 (invisible) | Skip `invisible` text when building rows | a folded outline keeps the mirror at the frame's height |
+| P9 | low | Header and tab lines drawn | a window with a header line keeps its rows aligned |
+| D1 | H3, M1, M3 | **Discovery first, no code:** can a small helper own the pty master (copy keys in, drain frame output) so delivery needs no `select-frame` in a filter, `C-g` reaches a busy host, and the pty cannot fill? Write up the design and risks; implementation is a separate packet after review | a design note |
+
+Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9. Extensions (E1-E13 in the
+report) come after.
+
+# tt-mirror.el review (HEAD 21b88e7c, 2026-12-14)
+
+**Read:** `/home/joe/code/futon0/contrib/teletype/tt-mirror.el` (all), `test-relay.sh`, `test-mirror.sh`, the "Teletype as a terminal" section of `/home/joe/code/futon0/README-teletype.md`, and the commit history. I did not read `teletype.el`; it was listed as context only.
+
+**Ran:** `test-relay.sh` once: 55 of 55 pass on Emacs 32.0.50 (log in `/tmp/tt-review/relay.log`). I did not run `test-mirror.sh`. Findings marked "reproduced" were reproduced with private `emacs -Q` daemons (`/tmp/tt-review/e*.sh`, sharing `lib.sh`). Nothing touched the live daemons, no repo file was changed, and no private daemons are left running.
+
+Line numbers refer to `tt-mirror.el`.
+
+## 1. Findings, by severity
+
+### High
+
+**H1. A terminal that stops reading blocks the host's command loop.** Lines 197-205, 214-221. Reproduced.
+- **What goes wrong:** `tt-mirror--tick` calls `process-send-string` for every client from a timer. When a client's socket buffer is full, the send does not return until it drains.
+- **Experiment:** a client that connects and never reads, a 250x80 frame, content changing. The host got stuck after 118 snapshots, about 2.4 MB.
+- **While stuck:** other timers ran and `emacsclient --eval` was answered, but keys written to the pty were not executed (`C-x b zzz RET` from a second, healthy terminal made no buffer). The desk terminals would lose keyboard input by the same mechanism.
+- **Scenario:** the phone sleeps or loses its network while a REPL in the mirrored frame is streaming output. sshd on Zone keeps the forwarded connection until it notices the dead client, which can take minutes without `ClientAliveInterval`. Every changed snapshot is a full frame, and a reconnect adds a second client while the stale one stays in `tt-mirror--clients`.
+- **Not resolved:** after I killed the stalled client, the host did not answer an eval for over 20 s. That may be my own 100 Hz test timer catching up; I did not separate the two.
+- **Fix direction:** never do a blocking send from the timer. Keep at most one pending snapshot per client, drop a client whose queue is not draining, and add a heartbeat so stale clients go in seconds.
+
+**H2. Anything that can reach the port can type into emacs-graph, including a web page.** Lines 259-263, 369-394. Reproduced.
+- **What goes wrong:** the filter accepts any line that reads as `(:key N)`; there is no handshake.
+- **Experiment:** `curl -X POST --data-binary $'(:key 112)\n(:key 119)\n(:key 110)\n' http://127.0.0.1:PORT/` typed "pwn" into the host buffer. The HTTP header lines are ignored and the body lines are executed.
+- **Scenario:** a plain-text POST is a "simple" cross-origin request, so a page open in a browser on Zone can send `M-:` followed by a form. The same holds on the phone, because the `-L` tunnel listens on the phone's localhost, which any Android app or page can reach. Other local uids on Zone can do it with `nc`.
+- **Fix direction:** a shared secret as the first line (generated by `tt-mirror-host-start`, mode 600, fetched over ssh), closing on anything else. A Unix socket with `ssh -L port:/path/to/socket` removes the Zone-side port, but the phone-side listener still needs the secret.
+
+**H3. `select-frame` in the host filter changes the selected frame under code that is already running.** Line 384. Reproduced for the eval case; the type-ahead case is by reasoning.
+- **What goes wrong:** process filters run whenever Emacs waits, including inside a command or an `emacsclient --eval` that calls `accept-process-output` or `sit-for`.
+- **Experiment:** an eval that records `(selected-frame)`, waits 3 s and compares. One key from the terminal during the wait gave `(:same-frame nil :now-mirror t)`.
+- **Scenario:** on emacs-graph, an agent's eval waits on a process and then uses `selected-window`, `pop-to-buffer` or `display-buffer`. If Joe types on the phone meanwhile, it acts on the phone's frame.
+- **Second consequence (medium confidence):** Emacs inserts a switch-frame only when a key's frame differs from both the last event's frame and the selected frame. If desk keys are queued during a slow command and the filter selects the mirror frame before they are read, those desk keys run in the phone's frame.
+- **Fix direction:** queue keys and select only when no command is running (tracked with `pre-command-hook`/`post-command-hook`), and skip the select when `last-event-frame` is already the mirror frame. That does not cover evals arriving through the server filter; a full fix probably needs the key path outside Lisp (E1).
+
+**H4. Text properties other than `face` are dropped, so the mirror shows buffer text, not what the host displays.** Lines 59-70, 114, 176-177. Reproduced, two cases.
+- **Passwords:** `read-passwd` hides characters with a `display` property. Typing `hunter2` at a host `read-passwd` prompt showed `pw: hunter2` in `*tt-mirror*`. The plaintext is in every snapshot on the wire, which matters once the transport is the Agency websocket or snapshots are recorded.
+- **Invisible text** (org or outline folding, magit sections, hideshow): `vertical-motion` treats a folded region as one row, but `buffer-substring` returns the hidden text with its newlines. One folded heading gave a 16-line mirror for a 14-line host frame. The extra lines also break the changed-lines redraw, which walks the buffer by line number (lines 596-603).
+- **Fix direction:** build each row from what is visible (skip `invisible` text, apply `display` strings), and strip newlines from a row as a guard.
+
+### Medium
+
+**M1. The pty can fill with the frame's own output and hang the host.** Lines 408-412. Confidence medium-high.
+- **What goes wrong:** the frame's redisplay output goes to the pty, and the only reader is Emacs itself, in the `sleep` process's filter, which runs only while Emacs waits.
+- **Experiment:** a loop of 60,000 `message` calls with the mirror frame selected did not finish in 25 s. The process was sleeping in the kernel at `wait_woken` (consistent with a blocked tty write), not running. I could not get a gdb backtrace, so the blocked write is inferred from that state.
+- **Scenario:** a long command run from the phone that reports progress with `message` or calls `redisplay` many times without reading process output. Nothing inside Emacs can break the state.
+- **Fix direction:** drain the master outside Emacs (E1).
+
+**M2. `:acked` means "no input pending", not "the command has run", and the counter is shared.** Lines 212-213, 192-194, 244, 387; terminal side 874-899.
+- **Prefix keys (reproduced):** after `C-x` the host is waiting for the next key, yet the tick sets acked to written and reports `:self-insert t`. The terminal had `(:sent 13 :hold 13 :acked 13 :self-insert t)`, and the next `b` was drawn as inserted text ("hib") until the host's answer replaced it. At a 250 ms round trip this happens on every `C-x b`, `C-x o` or `M-g g` typed at normal speed.
+- **A second connection (reproduced):** `tt-mirror--accept` zeroes `keys-written` and `acked` for everyone. After any other connection (a viewer, the curl above), the first terminal had `(:sent 17 :hold 17 :acked 3)` and stopped echoing; the gap never closes. With two terminals typing, acked instead runs ahead of each one's own count.
+- **Unreadable events (by reasoning):** `mouse-event-p` returns nil for `wheel-up` (checked), so `tt-mirror-type` sends it. Its printed form contains `#<window ...>`, which the host cannot read and does not count. Local echo is then off until reconnect.
+- **Fix direction:** number each key on the terminal, keep the last number per connection on the host, advance the ack only from `post-command-hook` in the mirror frame, and report `:self-insert` nil while a key sequence is in progress.
+
+**M3. `C-g` from the phone cannot interrupt a busy host.** Line 385. Reproduced.
+- The byte reaches the pty only when the Lisp filter runs, and filters do not run in a busy loop. `M-: (while ...)` for 8 s followed by `C-g` ran to the end.
+- The README's "`C-g` ... behave as on any tty" holds only while Emacs is waiting.
+
+**M4. `C-x C-c` on the phone is one "yes" away from killing the daemon.** Lines 417-420. Reproduced with `-Q`.
+- The frame comes from `make-frame`, so it has no `client` parameter and `save-buffers-kill-terminal` calls `save-buffers-kill-emacs`.
+- The only prompt was "Active processes exist; kill them and exit anyway?", and the process it listed was the tt-mirror client connection itself. Answering yes killed the host. The earlier `emacsclient -t` frame would only have closed itself.
+- **Fix:** make that key detach when the mirror frame is selected, and set no-query on accepted connections.
+
+**M5. Errors in timers and filters are not contained.**
+- **Line 207:** an error anywhere in `tt-mirror--tick` is reported on every run, ten times a second, in emacs-graph's echo area and `*Messages*`, until someone stops the timer.
+- **Lines 371-394 (reproduced):** `(:key [1 2])` signals in `tt-mirror-encode` ("error in process filter" in `*Messages*`). Line 394 is skipped, so the rest of that chunk is lost. `:size` values are passed unchecked to `set-process-window-size`.
+- **Line 814:** the terminal's `read-from-string` and `tt-mirror-render` have no handler in the filter.
+- **Lines 546-550 (reproduced, a hang):** `tt-mirror--wrap` loops forever when the first character is wider than `width - 1` (`"日本語"` at width 2). Not reachable at phone widths, but it runs in a filter.
+- **Fix:** a `condition-case` around the tick with a failure count that stops the timer; shape checks in the host filter; store `partial` before dispatching each line.
+
+**M6. Port defaults disagree.** Lines 406, 844, 958, 1006-1008.
+- `M-x tt-mirror-host-start` offers 7097. `M-x tt-mirror-start` takes no argument interactively and uses 7099. The file header says 7099 and the README 7097.
+- Used interactively, the terminal tunnels to a port nobody serves and retries every 2 s with no message.
+
+### Low
+
+- **Completion candidates (lines 176-177, by reasoning):** UIs that draw with overlays (vertico on emacs-graph, icomplete) send only the prompt and input, while `:mini-rows` reserves the grown window, so `M-x` shows blank rows where the candidates are.
+- **Header lines (lines 479-490, by reasoning):** a window's header or tab line is not drawn; rows shift up by one and the last text row is blank. A window with no mode line loses its last row. Not in "Not yet".
+- **The 5 ms timer (lines 228-235):** it can fire before redisplay when other `post-command-hook` functions are slow. The snapshot then has the old `window-start` plus the ack, so a predicted character disappears until the 0.1 s poll.
+- **Globals left behind:** line 928 adds `window-size-change-functions` at load time in every Emacs that loads the file, host included, and never removes it. Line 255 sets `menu-bar-lines` to 0 on a frame passed to `tt-mirror-serve` and never restores it.
+- **ssh (lines 973-978):** it runs without `BatchMode=yes`, so a passphrase or host-key prompt waits in `*tt-tunnel*` with no retry and no message.
+- **Idle cost (lines 207-221):** with any client connected, including a stale one, the host runs `format-mode-line`, `window-end ... t` and a full copy of the visible text ten times a second.
+- **Wide characters:** `tt-mirror--fit` and `tt-mirror--cut` cut and padded CJK text to the right width in spot checks, and the column arithmetic in `tt-mirror--compose` uses display width. The remaining risks are width tables differing between Emacs 31 and 32 and GUI glyph widths on the phone, both cosmetic.
+
+## 2. Test adequacy
+
+The suite pins the main path well: typing, prompts, layout arithmetic, reconnect, detach. It does not cover:
+
+- **A displayed mirror.** The terminal daemon is headless, so `*tt-mirror*` is never in a window. `tt-mirror-type`, the `[t]` keymap, `tt-mirror-send-size` from a real window, the `graphic` setting of `tt-mirror-own-minibuffer` and `tt-mirror--place-point` are not exercised. "point stays at column 0" checks buffer point, not a window, so the hscroll fix is not pinned.
+- **Prediction after an ack during a prefix (M2).** The existing check sends both keys in one eval and cannot fail for it.
+- **More than one connection:** counters, size contention, both typing.
+- **A slow or silent client (H1)** and **malformed input (M5).**
+- **Content that is not plain text:** invisible text, `display` properties, `read-passwd`, wide and combining characters (only `é` is typed), header lines, overlay completion.
+- **Other activity in the daemon while keys arrive:** an eval waiting on a process (H3), desk type-ahead. The desk test covers snapshots only.
+- **The ssh tunnel path**, `C-x C-c`, `C-g` under load, and a port already in use.
+- **Timing:** every check depends on fixed sleeps, so a loaded box can give false failures. `test-relay.sh` leaves its tmux sessions and third daemon behind if interrupted.
+
+## 3. Extensions
+
+| | Extension | Value | Rough cost |
+|---|---|---|---|
+| E1 | Move the key path and pty drain out of Lisp: a small helper owns the pty master, copies key bytes in and discards frame output | `C-g` works during a busy loop, the pty cannot fill, and delivery no longer needs `select-frame` in a filter (H3 in part, M1, M3) | 1-2 days |
+| E2 | Authentication and a Unix socket | Closes H2 | Half a day |
+| E3 | Per-client send queue with heartbeat: latest snapshot wins, drop on stall | Closes H1; base for multiple viewers | Half a day |
+| E4 | Sequence-numbered acks per connection | Closes M2 | A few hours |
+| E5 | Rows built from what is displayed: invisible text, `display` strings, header and tab lines, prefixes | Closes H4 and the header-line gap | A day |
+| E6 | Overlays, minibuffer first (`before-string`/`after-string`), then region, isearch, hl-line as face spans | Restores vertico; then the author's overlay item | A day each |
+| E7 | Row-level deltas against the last snapshot the client acknowledged | A keystroke drops from kilobytes to tens of bytes on the 250 ms link | Half a day after E3 |
+| E8 | Local echo for DEL and motion (author's list) | Less waiting; only sensible after E4 | A day |
+| E9 | Multiple viewers with roles: one holds the keyboard, others are read-only and send no `:size`; agents ask for the keyboard | This is the consent mechanism from the author's list | A day after E3 and E4 |
+| E10 | Recording and replay: timestamped snapshots under `~/storage`, replayed through `tt-mirror-render` | Regression fixtures for layout; must follow E5 or it records passwords | A few hours |
+| E11 | Mouse and touch: map a tap to host row and column, send xterm mouse sequences | Author's mouse item; drag-scroll is a natural second step | Half a day |
+| E12 | Agency websocket transport (author's list) | Needs client-to-client routing on the server; do after E2 and E5, since snapshots would pass through a logged channel | Server work, unsized |
+| E13 | Split into host and terminal packages, host as a minor mode that restores everything on disable | The phone loads no host code; the host gets no global hook from loading | Half a day |
+
+Suggested order: E2, E3, the M4 and M5 fixes, E4, E1, E5; the rest as wanted.
