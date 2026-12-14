@@ -31,6 +31,34 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9. Extensions (E1-E13 in the
 report) come after.
 
+## Extensions: typing at local speed (Joe and claude-29, 2026-12-14)
+
+Joe noticed he types noticeably faster in the phone's own Emacs than in mosh
+Termux, and asked whether the mirror could keep that "bare metal" feel.
+
+**Why local is faster.** Locally a key runs a command and redisplay is local.
+Through mosh or the mirror the screen changes only when the host answers
+(about 250 ms phone to Zone); local echo hides that for printable keys only.
+
+**Why mosh stops there.** Mosh cannot see the application, only bytes and a
+character grid, so the only safe guess is "a printable character appears at the
+cursor", and it backs off at the first surprise. That is the price of being a
+general terminal. Both ends here are Emacs, so the host can tell the terminal
+what keys mean in the current buffer (`:self-insert` already does this for one
+case).
+
+Three levels, cheapest first:
+
+| # | Extension | What it gives | Cost and dependencies |
+|---|-----------|---------------|-----------------------|
+| L1 | Predict more keys: the host sends what DEL, C-f/C-b/C-a/C-e, the arrows and M-f/M-b do in the current buffer; the terminal applies them to the mirrored line | Most of the keys used while typing a line, without waiting | Moderate; needs P6 (per-connection key numbers), because every guess must be dropped exactly when the host's answer arrives |
+| L2 | Line mode for input areas: when the cursor is in a REPL input region (claude-repl, a shell, the minibuffer) the terminal opens a local editing area over that line; typing, deleting, word motion, yank and undo run in the local Emacs; on RET (or after a pause) the text goes to the host | Local speed for most of what Joe types on the phone, which is REPL prompts (telnet had a line mode for the same reason; mosh cannot tell where an input area is, the host can) | A few days; one packet for the host reporting the input region's bounds and whether it is a prompt, one for the terminal's local edit area, including the handover when the host changes the line underneath; after P1-P6 |
+| L3 | Local copy of the whole buffer: run commands on the terminal and send edits (as crdt.el does) | Local speed everywhere | Large, and commands then run on the phone, which breaks for process buffers and anything depending on host state; for ordinary files TRAMP plus local editing already gives this |
+
+Suggested: L2 for REPL input first, after P1-P6. Before building, measure
+keystroke-to-glyph time on the phone, local and through the mirror, to see how
+much of the difference is the network and how much is redraw.
+
 # tt-mirror.el review (HEAD 21b88e7c, 2026-12-14)
 
 **Read:** `/home/joe/code/futon0/contrib/teletype/tt-mirror.el` (all), `test-relay.sh`, `test-mirror.sh`, the "Teletype as a terminal" section of `/home/joe/code/futon0/README-teletype.md`, and the commit history. I did not read `teletype.el`; it was listed as context only.
