@@ -10,8 +10,9 @@
 ;;   (tt-mirror-serve FRAME 7097)
 ;;
 ;; The host writes a per-run token under ~/.cache/tt-mirror/.  A terminal
-;; must send (:hello "TOKEN") as its first line; only then does the host send
-;; snapshots or accept input.  Every `tt-mirror-interval' seconds the host
+;; must send (:hello "TOKEN" :client "ID") as its first line (the old
+;; two-field hello remains compatible); only then does the host send snapshots
+;; or accept input.  Every `tt-mirror-interval' seconds the host
 ;; takes a snapshot of FRAME: its
 ;; windows (buffer, visible text with faces, point, mode line) and its
 ;; minibuffer/echo area.  When the snapshot changed, it is sent to every
@@ -68,8 +69,11 @@
 (defvar tt-mirror--host-filter-error-reported nil)
 (defvar tt-mirror--terminal-filter-error-reported nil)
 (defvar tt-mirror--tick-soon nil "Timer for a snapshot right after a command.")
+(defvar tt-mirror--saved-merge-keyboards nil
+  "Saved `multiple-terminals-merge-keyboards' while serving.")
 (defvar tt-mirror--token nil "Current host authentication token.")
 (defvar tt-mirror--token-file nil "File holding the current host token.")
+(defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
 
 (defun tt-mirror-token-file (port)
   "Return the token file name for PORT, with ~ left for the relevant host."
@@ -467,6 +471,13 @@ for the heartbeat's answer before its snapshot could go."
 (defun tt-mirror--tick-1 ()
   "Offer the latest snapshot to clients and enforce client liveness."
   (when (and tt-mirror--clients (frame-live-p tt-mirror--frame))
+    ;; phoneclient publishes only after write(2) completes; a very fast Emacs
+    ;; command can reach post-command-hook just before the atomic rename.  The
+    ;; delayed tick closes that race, under the same complete-input guard.
+    (when (and (eq (selected-frame) tt-mirror--frame)
+               (not (input-pending-p))
+               (= (length (this-command-keys-vector)) 0))
+      (tt-mirror--refresh-client-acks))
     (let ((snap (tt-mirror-snapshot tt-mirror--frame))
           (now (float-time)))
       (unless (equal-including-properties snap tt-mirror--last)
@@ -492,20 +503,55 @@ for the heartbeat's answer before its snapshot could go."
                       tt-mirror-heartbeat-interval))
               (tt-mirror--send-heartbeat c))))))))))
 
+(defun tt-mirror--read-phoneclient-acks ()
+  "Return phoneclient's tiny acknowledgement file as an id-to-number table."
+  (let ((table (make-hash-table :test #'equal))
+        (file tt-mirror--phoneclient-acks-file))
+    (when (and file (file-readable-p file))
+      (condition-case nil
+          (with-temp-buffer
+            (insert-file-contents file)
+            (goto-char (point-min))
+            (while (re-search-forward
+                    "^\\([[:xdigit:]]\\{32\\}\\) \\([0-9]+\\)$" nil t)
+              (puthash (downcase (match-string 1))
+                       (string-to-number (match-string 2)) table)))
+        (file-error nil)))
+    table))
+
+(defun tt-mirror--refresh-client-acks ()
+  "Advance client acknowledgements from direct and fallback input state."
+  (let ((acks (tt-mirror--read-phoneclient-acks)))
+    (dolist (c tt-mirror--clients)
+      (let* ((client-id (process-get c 'tt-mirror-client-id))
+             (direct (and client-id (gethash client-id acks)))
+             (written (or (process-get c 'tt-mirror-key-written) 0)))
+        (process-put c 'tt-mirror-key-acked
+                     (max (or (process-get c 'tt-mirror-key-acked) 0)
+                          (or direct 0) written))))))
+
 (defun tt-mirror--after-command ()
   "After a command in the mirrored frame, send a snapshot without waiting.
 The snapshot is taken from a timer so that redisplay, which moves
 `window-start', has run first: `read_char' runs zero-delay timers before
 it redisplays, so the delay is not zero."
-  (when (and tt-mirror--clients (eq (selected-frame) tt-mirror--frame))
+  (when (and tt-mirror--clients
+             (or (eq (selected-frame) tt-mirror--frame)
+                 (eq last-event-frame tt-mirror--frame)))
+    ;; Direct pty commands update the command loop's buffer point before a
+    ;; redisplay necessarily copies it to the selected window.  Keep the
+    ;; window point current so an immediate Lisp-fallback key resumes at the
+    ;; same place rather than one character behind.
+    (let ((window (frame-selected-window tt-mirror--frame)))
+      (unless (eq (window-buffer window) (current-buffer))
+        (set-window-buffer window (current-buffer)))
+      (set-window-point window (point)))
     ;; This hook runs only after a complete command, never while Emacs is
     ;; waiting for the rest of a prefix key sequence.
     ;; If several messages were written before the command loop caught up,
     ;; do not acknowledge their highest number after only the first command.
     (unless (input-pending-p)
-      (dolist (c tt-mirror--clients)
-        (process-put c 'tt-mirror-key-acked
-                     (or (process-get c 'tt-mirror-key-written) 0))))
+      (tt-mirror--refresh-client-acks))
     (when (and (timerp tt-mirror--timer) (not tt-mirror--tick-soon))
       (setq tt-mirror--tick-soon
             (run-at-time 0.005 nil
@@ -533,6 +579,12 @@ it redisplays, so the delay is not zero."
   "Mirror FRAME to terminals connecting on localhost PORT."
   (tt-mirror--stop-serving)
   (tt-mirror--write-token port)
+  (unless tt-mirror--saved-merge-keyboards
+    (setq tt-mirror--saved-merge-keyboards
+          (cons t multiple-terminals-merge-keyboards))
+    ;; Direct pty input must be allowed to enter recursive edits even when a
+    ;; desk terminal was the last keyboard Emacs used.
+    (setq multiple-terminals-merge-keyboards t))
   ;; The tty menu bar line is not mirrored; drop it so the frame's lines
   ;; match what the terminal shows.
   (set-frame-parameter frame 'menu-bar-lines 0)
@@ -566,6 +618,10 @@ it redisplays, so the delay is not zero."
   (when tt-mirror--server (delete-process tt-mirror--server))
   (when tt-mirror--token-file
     (ignore-errors (delete-file tt-mirror--token-file)))
+  (when tt-mirror--saved-merge-keyboards
+    (setq multiple-terminals-merge-keyboards
+          (cdr tt-mirror--saved-merge-keyboards)
+          tt-mirror--saved-merge-keyboards nil))
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
         tt-mirror--token nil tt-mirror--token-file nil))
 
@@ -596,7 +652,6 @@ it redisplays, so the delay is not zero."
 (defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
 (defvar tt-mirror--phoneclient-socket nil "Its Unix control socket path.")
 (defvar tt-mirror--phoneclient-input-socket nil "Its authenticated input socket.")
-(defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
 (defvar tt-mirror--phoneclient-slave nil "Slave tty published at startup.")
 (defvar tt-mirror--phoneclient-ready nil "Non-nil after it loads the host token.")
 (defvar tt-mirror--phoneclient-starting nil)
@@ -775,11 +830,19 @@ phoneclient closes it when its bounded key queue overflows."
                         (string-match-p "\\`[[:space:]]*\\'"
                                         (substring line (cdr parsed))))))
     (if (not (process-get proc 'tt-mirror-authenticated))
-        (if (and complete (proper-list-p msg) (= (length msg) 2)
+        (if (and complete (proper-list-p msg)
+                 (or (= (length msg) 2)
+                     (and (= (length msg) 4)
+                          (eq (nth 2 msg) :client)
+                          (stringp (nth 3 msg))
+                          (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'"
+                                          (nth 3 msg))))
                  (eq (car msg) :hello)
                  (tt-mirror--same-token-p (cadr msg) tt-mirror--token))
             (progn
               (process-put proc 'tt-mirror-authenticated t)
+              (process-put proc 'tt-mirror-client-id
+                           (and (= (length msg) 4) (downcase (nth 3 msg))))
               (process-put proc 'tt-mirror-next-seq 0)
               (process-put proc 'tt-mirror-outstanding nil)
               (process-put proc 'tt-mirror-last-snapshot nil)
@@ -811,7 +874,20 @@ phoneclient closes it when its bounded key queue overflows."
                         (tt-mirror--valid-event-p (cadr msg))
                         (process-live-p tt-mirror--phoneclient-control))
                (when (frame-live-p tt-mirror--frame)
-                 (select-frame tt-mirror--frame 'norecord))
+                 (let* ((window (frame-selected-window tt-mirror--frame))
+                        (buffer (window-buffer window))
+                        (buffer-point (with-current-buffer buffer (point))))
+                   (select-frame tt-mirror--frame 'norecord)
+                   (select-window window 'norecord)
+                   ;; A direct pty command can advance BUFFER's point before
+                   ;; redisplay copies it into WINDOW.  Resume fallback from
+                   ;; the command-loop point, not the stale window point.
+                   (set-window-point window buffer-point))
+                 ;; Direct input may have left LAST-EVENT-FRAME equal to the
+                 ;; mirror already.  Force the compatibility write to produce
+                 ;; a switch-frame event and resynchronise the command loop's
+                 ;; current buffer with this selected window.
+                 (setq last-event-frame nil))
                (process-send-string
                 tt-mirror--phoneclient-control
                 (format "KEY %s\n"
@@ -1380,6 +1456,75 @@ The host's bottom line goes to the local minibuffer window instead when
 (defvar tt-mirror-ssh-host "zone"
   "ssh host the tunnel and token fetch use; nil means a direct connection.")
 
+(defvar tt-mirror-input-port-offset 10000
+  "Offset from the snapshot port for the tunnel's local input port.")
+
+(defvar tt-mirror-remote-cache-directory "/home/joe/.cache/tt-mirror"
+  "Absolute cache directory on `tt-mirror-ssh-host'.")
+
+(defvar tt-mirror--input-connection nil "Terminal's direct input process.")
+(defvar tt-mirror--client-id nil "Random id for the current snapshot connection.")
+(defvar tt-mirror--input-closing nil)
+(defvar tt-mirror--input-fallback-reported nil)
+
+(defun tt-mirror--input-local-port (port)
+  "Return the local TCP port forwarding input for snapshot PORT."
+  (let ((input-port (+ port tt-mirror-input-port-offset)))
+    (unless (<= 1 input-port 65535)
+      (error "tt-mirror: input tunnel port out of range: %d" input-port))
+    input-port))
+
+(defun tt-mirror--remote-input-socket (port)
+  "Return phoneclient's absolute remote input socket for PORT."
+  (expand-file-name (format "%d.input.sock" port)
+                    (file-name-as-directory tt-mirror-remote-cache-directory)))
+
+(defun tt-mirror--open-input-default (port)
+  "Open the direct input transport for snapshot PORT."
+  (if (and tt-mirror--want tt-mirror-ssh-host)
+      (open-network-stream "tt-mirror-input" nil "localhost"
+                           (tt-mirror--input-local-port port))
+    (make-network-process
+     :name "tt-mirror-input" :family 'local
+     :service (tt-mirror-phoneclient-input-socket port)
+     :coding 'binary :noquery t)))
+
+(defvar tt-mirror-input-open-function #'tt-mirror--open-input-default
+  "Function called with PORT to open a terminal input process.")
+
+(defun tt-mirror--input-fallback (&optional proc)
+  "Mark direct input PROC unavailable and report Lisp fallback once."
+  (when (or (null proc) (eq proc tt-mirror--input-connection))
+    (setq tt-mirror--input-connection nil)
+    (unless (or tt-mirror--input-closing tt-mirror--input-fallback-reported)
+      (setq tt-mirror--input-fallback-reported t)
+      (message "tt-mirror: direct input unavailable; using Lisp fallback"))))
+
+(defun tt-mirror--input-sentinel (proc _event)
+  "Fall back when direct input PROC closes."
+  (unless (process-live-p proc) (tt-mirror--input-fallback proc)))
+
+(defun tt-mirror--close-input ()
+  "Close the direct input process without reporting a failure."
+  (let ((tt-mirror--input-closing t))
+    (when (process-live-p tt-mirror--input-connection)
+      (delete-process tt-mirror--input-connection))
+    (setq tt-mirror--input-connection nil)))
+
+(defun tt-mirror--start-input (token client-id port)
+  "Open and authenticate direct input for TOKEN CLIENT-ID and PORT."
+  (tt-mirror--close-input)
+  (setq tt-mirror--input-fallback-reported nil)
+  (condition-case nil
+      (let ((proc (funcall tt-mirror-input-open-function port)))
+        (set-process-coding-system proc 'binary 'binary)
+        (set-process-query-on-exit-flag proc nil)
+        (set-process-sentinel proc #'tt-mirror--input-sentinel)
+        (setq tt-mirror--input-connection proc)
+        (process-send-string proc (format "HELLO %s %s\n" token client-id))
+        proc)
+    (error (tt-mirror--input-fallback) nil)))
+
 (defvar tt-mirror-token-fetch-function #'tt-mirror--fetch-token
   "Function called with SSH-HOST and PORT to obtain the current token.
 SSH-HOST is nil for a local connection.  Tests may bind this to read a
@@ -1409,6 +1554,7 @@ different local file.")
   (setq tt-mirror--partial ""
         tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil
         tt-mirror--terminal-filter-error-reported nil)
+  (tt-mirror--close-input)
   ;; Connect before fetching the token: the connection fails at once when
   ;; the tunnel is down, while the (blocking) fetch would wait on the network
   ;; at every retry.
@@ -1417,14 +1563,17 @@ different local file.")
          (token (condition-case err
                     (funcall tt-mirror-token-fetch-function ssh-host port)
                   (error (delete-process proc)
-                         (signal (car err) (cdr err))))))
+                         (signal (car err) (cdr err)))))
+         (client-id (tt-mirror--new-token)))
     (ignore-errors (set-network-process-option proc :nodelay t))
     (set-process-coding-system proc 'utf-8 'utf-8)
     (set-process-filter proc #'tt-mirror--filter)
     (set-process-query-on-exit-flag proc nil)
-    (setq tt-mirror--connection proc)
+    (setq tt-mirror--connection proc tt-mirror--client-id client-id)
     (process-send-string proc
-                         (concat (prin1-to-string (list :hello token)) "\n"))
+                         (concat (prin1-to-string
+                                  (list :hello token :client client-id)) "\n"))
+    (tt-mirror--start-input token client-id port)
     (run-at-time 0.5 nil #'tt-mirror-send-size)
     (when (called-interactively-p 'any)
       (pop-to-buffer "*tt-mirror*")
@@ -1432,6 +1581,14 @@ different local file.")
     proc))
 
 ;;;; Terminal side: input
+
+(defun tt-mirror--send-input-line (line)
+  "Send LINE to direct input, returning non-nil on success."
+  (if (not (process-live-p tt-mirror--input-connection))
+      (progn (tt-mirror--input-fallback tt-mirror--input-connection) nil)
+    (condition-case nil
+        (progn (process-send-string tt-mirror--input-connection line) t)
+      (error (tt-mirror--input-fallback tt-mirror--input-connection) nil))))
 
 (defun tt-mirror-send-event (event)
   "Send EVENT to the host, where it is typed into the mirrored frame.
@@ -1443,9 +1600,12 @@ With no connection, say so rather than drop the key silently."
     (when (process-live-p tt-mirror--connection)
       (let ((print-escape-newlines t) (print-escape-control-characters t))
         (setq tt-mirror--sent (1+ tt-mirror--sent))
-        (process-send-string
-         tt-mirror--connection
-         (concat (prin1-to-string (list :key event :n tt-mirror--sent)) "\n"))
+        (unless (tt-mirror--send-input-line
+                 (format "KEY %d %s\n" tt-mirror--sent
+                         (tt-mirror--hex-bytes (tt-mirror-encode event))))
+          (process-send-string
+           tt-mirror--connection
+           (concat (prin1-to-string (list :key event :n tt-mirror--sent)) "\n")))
         (tt-mirror--predict event)))))
 
 (defun tt-mirror--sendable-event-p (event)
@@ -1501,16 +1661,18 @@ minibuffer line goes in the last line here or in the local minibuffer
 window (see `tt-mirror-own-minibuffer')."
   (let ((w (get-buffer-window "*tt-mirror*" t)))
     (when (and w (process-live-p tt-mirror--connection))
-      (let ((print-escape-newlines t))
-        (process-send-string
-         tt-mirror--connection
-         (concat (prin1-to-string
-                  (list :size nil :cols (window-body-width w)
-                        ;; The host's bottom line is shown in the local
-                        ;; minibuffer window, not in this one.
-                        :lines (+ (window-body-height w)
-                                  (if (tt-mirror--own-mini-window) 1 0))))
-                 "\n"))))))
+      (let* ((cols (window-body-width w))
+             ;; The host's bottom line is shown in the local minibuffer
+             ;; window, not in this one.
+             (lines (+ (window-body-height w)
+                       (if (tt-mirror--own-mini-window) 1 0))))
+        (unless (tt-mirror--send-input-line
+                 (format "SIZE %d %d\n" cols lines))
+          (let ((print-escape-newlines t))
+            (process-send-string
+             tt-mirror--connection
+             (concat (prin1-to-string
+                      (list :size nil :cols cols :lines lines)) "\n"))))))))
 
 (add-hook 'window-size-change-functions #'tt-mirror-send-size)
 
@@ -1575,15 +1737,22 @@ The host frame has its own; the line is better given to the mirror.")
         (message "tt-mirror: ssh tunnel failed; see *tt-tunnel*")))
     (tt-mirror--schedule-retry)))
 
+(defun tt-mirror--ssh-arguments ()
+  "Return ssh arguments for snapshot and direct-input forwarding."
+  (list "-N"
+        "-o" "BatchMode=yes" "-o" "ConnectTimeout=5"
+        "-o" "ExitOnForwardFailure=yes"
+        "-o" "ServerAliveInterval=15" "-o" "ServerAliveCountMax=2"
+        "-L" (format "%d:localhost:%d" tt-mirror--port tt-mirror--port)
+        "-L" (format "%d:%s" (tt-mirror--input-local-port tt-mirror--port)
+                     (tt-mirror--remote-input-socket tt-mirror--port))
+        tt-mirror-ssh-host))
+
 (defun tt-mirror--start-tunnel ()
   "Start the ssh tunnel to `tt-mirror-ssh-host'."
-  (let ((proc (start-process
-               "tt-tunnel" "*tt-tunnel*" "ssh" "-N"
-               "-o" "BatchMode=yes" "-o" "ConnectTimeout=5"
-               "-o" "ExitOnForwardFailure=yes"
-               "-o" "ServerAliveInterval=15" "-o" "ServerAliveCountMax=2"
-               "-L" (format "%d:localhost:%d" tt-mirror--port tt-mirror--port)
-               tt-mirror-ssh-host)))
+  (let ((proc (apply #'start-process
+                     "tt-tunnel" "*tt-tunnel*" "ssh"
+                     (tt-mirror--ssh-arguments))))
     (set-process-query-on-exit-flag proc nil)
     (process-put proc 'tt-mirror-started-at (float-time))
     (process-put proc 'tt-mirror-output-start
@@ -1651,6 +1820,7 @@ screen read as still being attached (2026-12-14)."
   (setq tt-mirror--want nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
   (setq tt-mirror--retry-timer nil)
+  (tt-mirror--close-input)
   (when (process-live-p tt-mirror--connection) (delete-process tt-mirror--connection))
   (when (get-process "tt-tunnel") (delete-process "tt-tunnel"))
   (when (get-buffer "*tt-tunnel*") (kill-buffer "*tt-tunnel*"))

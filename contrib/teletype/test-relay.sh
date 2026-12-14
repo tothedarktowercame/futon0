@@ -45,11 +45,31 @@ WRONG=$(emacsclient -s "$H" -e "(let ((p (open-network-stream \"wrong-token\" ni
 check "a wrong token gets no snapshot and closes" '("" closed)' "$WRONG"
 
 emacs -Q --daemon="$T" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
+emacsclient -s "$H" -e '(progn (setq ttr-host-key-lines 0) (advice-add (quote tt-mirror--host-line) :before (lambda (_ line) (when (string-match-p "\\`(:key" line) (setq ttr-host-key-lines (1+ ttr-host-key-lines))))))' >/dev/null
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
 check "host transport processes do not query on exit" '(nil nil nil)' \
   "$(emacsclient -s "$H" -e '(mapcar (function process-query-on-exit-flag) (list (car tt-mirror--clients) tt-mirror--server tt-mirror--pty))')"
 check "phoneclient control is private and no-query" '(t 384 nil)' \
   "$(emacsclient -s "$H" -e '(and (boundp (quote tt-mirror--phoneclient-control)) (process-live-p tt-mirror--phoneclient-control) (list (eq (process-type tt-mirror--phoneclient-control) (quote network)) (file-modes tt-mirror--phoneclient-socket) (process-query-on-exit-flag tt-mirror--phoneclient-control))))' 2>/dev/null || echo nil)"
+
+KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
+send '?d' 0.5
+NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
+check "terminal keys use the authenticated input channel" '(t "d" 0)' \
+  "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
+
+# Dropping only the direct-input side falls back once to snapshot :key lines.
+emacsclient -s "$T" -e '(when (and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection)) (delete-process tt-mirror--input-connection))' >/dev/null; sleep 0.3
+send '?f' 0.5
+NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
+check "input loss reports once and falls back to Lisp" '(nil "df" 1 1)' \
+  "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection))' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)) $(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (how-many "tt-mirror: direct input unavailable; using Lisp fallback" (point-min) (point-max)))'))"
+emacsclient -s "$T" -e '(when (process-live-p tt-mirror--connection) (delete-process tt-mirror--connection))' >/dev/null
+emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8
+send '?g' 0.5
+NOW_KEY_LINES=$(emacsclient -s "$H" -e 'ttr-host-key-lines')
+check "snapshot reconnect restores direct input" '(t "dfg" 1)' \
+  "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
 
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "display-test")) (erase-buffer) (insert "abcdef") (add-text-properties 2 6 (list (quote display) (propertize "XY" (quote face) (quote bold)))) (goto-char 6))' >/dev/null; sleep 0.5
 check "string display replaces its whole run" '"aXYf"' \
@@ -131,8 +151,8 @@ check "host and terminal interactive defaults agree" '((7097) (7097) 7097)' \
   "$(emacsclient -s "$T" -e '(condition-case nil (cl-letf (((symbol-function (quote read-number)) (lambda (_ default) default))) (list (eval (cadr (interactive-form (quote tt-mirror-host-start)))) (eval (cadr (interactive-form (quote tt-mirror-start)))) tt-mirror--port)) (error nil))')"
 
 # Stub start-process so this inspects the ssh argv without contacting a host.
-check "tunnel ssh is noninteractive and bounded" '(yes yes)' \
-  "$(emacsclient -s "$T" -e '(let ((real (symbol-function (quote start-process))) args proc) (cl-letf (((symbol-function (quote start-process)) (lambda (&rest a) (setq args a proc (funcall real "tt-tunnel-argv" "*tt-tunnel-argv*" "sleep" "10"))))) (tt-mirror--start-tunnel) (prog1 (list (if (member "BatchMode=yes" args) (quote yes) (quote no)) (if (seq-some (lambda (x) (and (stringp x) (string-prefix-p "ConnectTimeout=" x))) args) (quote yes) (quote no))) (delete-process proc))))')"
+check "tunnel ssh is noninteractive, bounded, and forwards input" '(yes yes yes)' \
+  "$(emacsclient -s "$T" -e '(let ((args (and (fboundp (quote tt-mirror--ssh-arguments)) (tt-mirror--ssh-arguments)))) (list (if (member "BatchMode=yes" args) (quote yes) (quote no)) (if (seq-some (lambda (x) (and (stringp x) (string-prefix-p "ConnectTimeout=" x))) args) (quote yes) (quote no)) (if (seq-some (lambda (x) (and (stringp x) (string-match-p "input\\.sock" x))) args) (quote yes) (quote no))))' 2>/dev/null || echo nil)"
 
 # Replace ssh with a local shell that fails immediately.  Its two failures are
 # one streak, so exactly one diagnostic points at the tunnel buffer.
@@ -228,6 +248,17 @@ emacsclient -s "$H" -e '(progn (cancel-timer tt-mirror--timer) (setq tt-mirror--
 send '?\C-x ?b ?f ?a ?s ?t (quote return)' 0.5
 send '?z' 0.3
 check "snapshot pushed after a command, not polled" 't' "$(emacsclient -s "$T" -e '(= (plist-get tt-mirror-last-snapshot :acked) tt-mirror--sent)')"
+# phoneclient can write a burst while Emacs is busy, but :acked means the
+# commands ran, not merely that their bytes reached the pty master.
+BURST_BASE=$(emacsclient -s "$T" -e 'tt-mirror--sent')
+(emacsclient -s "$H" -e '(sleep-for 1.2)' >/dev/null &) ; sleep 0.2
+emacsclient -s "$T" -e '(dolist (e (string-to-list "ABC")) (tt-mirror-send-event e))' >/dev/null; sleep 0.3
+check "a written burst is not acked while Emacs is busy" "$BURST_BASE" \
+  "$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :acked)')"
+sleep 1.2
+check "the burst is acked after all commands run" "$(emacsclient -s "$T" -e 'tt-mirror--sent')" \
+  "$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :acked)')"
+send '(quote backspace) (quote backspace) (quote backspace)' 0.4
 # Local echo: a printable key shows before the host has answered (one eval,
 # so no host output can arrive in between), marked as a guess ...
 check "printable key echoed before the host answers" '(81 t)' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (save-excursion (goto-char (tt-mirror--cursor-pos)) (list (char-before) (get-text-property (1- (point)) (quote tt-mirror-prediction))))))')"
@@ -296,14 +327,14 @@ done
 check "the desk's Quit does not reach the mirror"  'nil' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (and (string-match-p "Quit" (buffer-string)) t))')"
 tmux kill-session -t "$D" 2>/dev/null; sleep 0.3
 FIRST_SENT=$(emacsclient -s "$T" -e 'tt-mirror--sent')
-check "first client's written and acked numbers stay exact" "($FIRST_SENT $FIRST_SENT)" \
-  "$(emacsclient -s "$H" -e '(let ((c (car tt-mirror--clients))) (list (process-get c (quote tt-mirror-key-written)) (process-get c (quote tt-mirror-key-acked))))')"
+check "first client's direct-input ack stays exact" "(t $FIRST_SENT)" \
+  "$(emacsclient -s "$H" -e '(let ((c (car tt-mirror--clients))) (list (and (process-get c (quote tt-mirror-client-id)) t) (process-get c (quote tt-mirror-key-acked))))')"
 
 # The host's bottom line in the terminal's own minibuffer window: one
 # minibuffer line on screen, not the mirrored one plus the local one.
 emacsclient -s "$T" -e '(progn (setq tt-mirror-own-minibuffer t) (tt-mirror-render tt-mirror-last-snapshot))' >/dev/null
 send '?\M-x ?u ?p ?c' 0.6
-check "numbered M-x keys reached the host pty" "$((FIRST_SENT + 4))" "$(emacsclient -s "$H" -e '(process-get (car tt-mirror--clients) (quote tt-mirror-key-written))')"
+check "numbered M-x keys are acked from phoneclient" "$((FIRST_SENT + 4))" "$(emacsclient -s "$H" -e '(process-get (car tt-mirror--clients) (quote tt-mirror-key-acked))')"
 check "host is reading the mirrored M-x prompt" 't' "$(emacsclient -s "$H" -e '(and (active-minibuffer-window) (eq (window-frame (active-minibuffer-window)) tt-mirror--frame) t)')"
 check "host minibuffer shown in the local one"      '"M-x upc"' "$(emacsclient -s "$T" -e '(with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max)))')"
 check "and that window shows it"                    't' "$(emacsclient -s "$T" -e '(eq (window-buffer (minibuffer-window)) (get-buffer " *tt-mirror-mini*"))')"
