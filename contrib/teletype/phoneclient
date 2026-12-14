@@ -58,8 +58,9 @@ def publish_acks(path, acks):
         with os.fdopen(fd, "w", encoding="ascii") as stream:
             for client_id in sorted(acks):
                 stream.write(f"{client_id} {acks[client_id]}\n")
-            stream.flush()
-            os.fsync(stream.fileno())
+            # No fsync: the file is read locally and lives only as long as
+            # this process; the rename makes it atomic, and an fsync per key
+            # (about 2 ms, far more under disk load) would stall the drain.
         os.replace(temporary, path)
         os.chmod(path, 0o600)
     finally:

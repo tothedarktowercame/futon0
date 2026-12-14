@@ -32,6 +32,15 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
 - P1 done: 8de17d71, review fix e352da0a (token fetch no longer blocks on ssh).
+- D1b done: 8cca1d17 (phoneclient's mode-600 `PORT.input.sock`: HELLO
+  token+client id first, token checked with `hmac.compare_digest`, numbered
+  keys strictly increasing, per-client 32 KiB and global 64 KiB queue
+  limits, `PORT.acks` rewritten atomically after each key's bytes reach the
+  master; new `test-phoneclient.sh`, 5 checks, 0/5 before). Review fix in the
+  next commit: the acks file was fsynced per key, about 2 ms each on Zone
+  and more under disk load, stalling the drain through a paste; the rename
+  alone makes it atomic. One test-relay run at load ~9 failed the tmux
+  host-start check and the M1 check's 25 s bound together; two reruns passed.
 - D1a done: code in ef99d8ec + 8c3af4ba (`phoneclient` owns and drains the
   pty; keys and SIZE go over a mode-600 control socket; old `sleep` pty
   removed). Note: ef99d8ec was claude-29's queue-table commit, made with
