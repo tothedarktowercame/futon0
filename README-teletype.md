@@ -182,12 +182,25 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
   in one, the others' keys wait (Emacs 32 says "Frame is locked; see
   `multiple-terminals-merge-keyboards`"). A prompt left open on the phone holds up
   the desk terminal until it is answered or `C-g`'d.
+- **Other terminals stay out.** Joe's desk terminals are frames of the same
+  Emacs. Two things leaked from them into the mirrored frame until 2026-12-14:
+  - the echo area is one for the whole Emacs, so the desk's "Quit" or "Mark set"
+    showed on the phone. The snapshot now carries the echo area only when the last
+    input came from the mirrored frame (`last-event-frame`);
+  - `format-mode-line` on the mirrored window selects its frame on the way out, and
+    with `minibuffer-follows-selected-frame` each snapshot dragged a minibuffer open
+    at the desk (a vertico `C-x b`) into the mirrored frame, whose minibuffer window
+    grew and pushed its mode line up. The snapshot switches that variable's
+    top-level value off while it runs (Emacs reads the top-level value, so `let`
+    does nothing).
 - **Keys in.** The terminal sends each key event; the host writes the bytes an
   xterm would send into the pty. Modifiers a tty cannot encode (Super, Hyper, Alt,
   Shift on non-letters, Control on non-ASCII) go through Emacs's own `C-x @` prefixes,
   which `function-key-map` turns back into modifiers. Unmodified Home/End are sent
   as SS3 (`ESC O H/F`), which is what `xterm.el` decodes.
-- **Picture out.** Every 0.1 s the host snapshots the frame: for each window its
+- **Picture out.** After each command in the mirrored frame (from a 5 ms timer, so
+  redisplay has moved `window-start` first), and otherwise every 0.1 s for output
+  that arrives on its own, the host snapshots the frame: for each window its
   edges, its screen rows (from `vertical-motion`, so they wrap or are cut exactly
   where the host does, with tabs expanded), point as row and column, and the mode
   line; plus the minibuffer, its point, and the echo area. A changed snapshot goes to
@@ -201,17 +214,38 @@ tt-mirror-quit` stops. Clicks on the tab bar stay local, so `extra-keys.el`
 - **Staying connected.** A phone drops connections whenever the network changes or
   Android pauses the app. `tt-mirror-start` restarts the ssh tunnel and the
   connection every 2 s until both are up.
+- **Latency.** Phone to Zone is about 250 ms there and back (pings over the tunnel,
+  2026-12-14: 215-350 ms; ICMP alone averages 216 ms), and every key waits for it.
+  Three things keep that from feeling worse than it is:
+  - the snapshot is sent right after the command, not on the next 0.1 s poll;
+  - the terminal replaces only the lines that changed, so redisplay redraws only
+    those rather than the whole window;
+  - **local echo**, as in mosh: a printable key is drawn at the cursor at once,
+    underlined (`tt-mirror-prediction`), and the host's snapshot replaces it. The
+    host says in each snapshot whether such a key would just insert itself
+    (`:self-insert`: the buffer is writable and `a` runs `self-insert-command`) and
+    how many keys it has read (`:acked`, counted when no input is pending). After a
+    key whose effect is not known (`C-x`, `RET`, ...), nothing is echoed until the
+    host has read it. A guess not confirmed in 2 s is dropped. `tt-mirror-predict`
+    nil turns it off.
+  - Both sockets set `TCP_NODELAY`. `M-x tt-mirror-ping` shows round-trip times.
 
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only) and
-`contrib/teletype/test-relay.sh` (23 checks; host-held pty, terminal does all the
+`contrib/teletype/test-relay.sh` (33 checks; host-held pty, terminal does all the
 typing): typing, `M-x` prompts and the cursor in the minibuffer, `upcase-word` run on
 the host, Hyper/Super/`C-<up>`, arrows/capitals/`é`, a prefix key with a 2 s pause,
 resizing, mode lines cut to width, exact frame height, wrapped lines with `\`, side by
 side windows with the divider at the host's column, tab stops, the cursor in the right
 window, `$` on cut lines, reconnecting after the host drops the terminal, and that
-starting the host from `M-:` in a terminal frame leaves that terminal usable. All pass
+starting the host from `M-:` in a terminal frame leaves that terminal usable; also
+that a snapshot comes back at once with the poll slowed to 5 s, that a printable key
+is echoed before the host answers and then replaced, that nothing is echoed after an
+unanswered prefix key or in a read-only buffer, that a keystroke leaves unchanged
+lines alone, the ping, and that a three-line prompt open in a second (desk) terminal
+leaves the mirrored minibuffer at one line and its "Quit" off the mirror. Each of the last kind was checked against a copy with the
+feature broken, and fails there. All pass
 (Emacs 32.0.50 on Zone, 2026-12-14). Checked on phone2 (Emacs 31.1, Android 17) with
 screenshots through `phone-screenshot`'s adb route.
 
@@ -231,4 +265,6 @@ swapped later.
 - Horizontal scrolling (`window-hscroll`) is ignored.
 - Mouse clicks in the mirror are not relayed.
 - One host frame per host Emacs; several terminals can watch it, and all can type.
-- Who may type (consent) once agents can be controllers; local echo if latency hurts.
+- Who may type (consent) once agents can be controllers.
+- Local echo covers only printable keys typed into a writable buffer; `DEL`, cursor
+  motion and completion wait the full round trip.

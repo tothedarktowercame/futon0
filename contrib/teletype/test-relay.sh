@@ -77,6 +77,48 @@ emacsclient -s "$T" -e '(dolist (e (append (make-string 40 ?y) nil)) (tt-mirror-
 check "narrow window: cut line ends in \$"   'yes' "$(case "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (point-min)) (buffer-substring-no-properties (point) (line-end-position))))')" in *'y$"') echo yes;; *) echo no;; esac)"
 send '?\C-x ?1' 0.4
 
+# Latency.  The host sends a snapshot right after each command, not on its
+# poll; slow the poll to 5 s and the key must still come back at once.
+emacsclient -s "$H" -e '(progn (cancel-timer tt-mirror--timer) (setq tt-mirror--timer (run-at-time 5 5 (function tt-mirror--tick))))' >/dev/null
+send '?\C-x ?b ?f ?a ?s ?t (quote return)' 0.5
+send '?z' 0.3
+check "snapshot pushed after a command, not polled" 't' "$(emacsclient -s "$T" -e '(= (plist-get tt-mirror-last-snapshot :acked) tt-mirror--sent)')"
+# Local echo: a printable key shows before the host has answered (one eval,
+# so no host output can arrive in between), marked as a guess ...
+check "printable key echoed before the host answers" '(81 t)' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (list (char-before) (eq (get-text-property (1- (point)) (quote face)) (quote tt-mirror-prediction)))))')"
+sleep 0.4
+# ... and the host's answer replaces the guess.
+check "the guess is replaced by the host's text"  '("zQ" nil)' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (list (save-excursion (goto-char (point-min)) (buffer-substring-no-properties (point) (+ (point) 2))) (text-property-any (point-min) (point-max) (quote face) (quote tt-mirror-prediction))))')"
+# No guess after a key whose effect is unknown until the host answers ...
+check "no echo while a prefix key is unanswered"  'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?\C-x) (tt-mirror-send-event ?Q) (with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote face) (quote tt-mirror-prediction))))')"
+send '?\C-g' 0.4
+# ... or where the key would not insert itself.
+send '?\C-x ?b ?* ?M ?e ?s ?s ?a ?g ?e ?s ?* (quote return)' 0.5
+check "no echo in a read-only buffer"             'nil' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?a) (with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote face) (quote tt-mirror-prediction))))')"
+send '?\C-x ?b ?f ?a ?s ?t (quote return)' 0.5
+# Only changed lines are redrawn: a marker on the bottom line survives a
+# keystroke (erasing the buffer would send it to the start).
+emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (setq ttr-m (copy-marker (save-excursion (goto-char (point-max)) (line-beginning-position)))))' >/dev/null
+send '?w' 0.4
+check "unchanged lines are left alone"            't' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (= ttr-m (save-excursion (goto-char (point-max)) (line-beginning-position))))')"
+emacsclient -s "$T" -e '(tt-mirror-ping 2)' >/dev/null; sleep 2.5
+check "ping measures round trips"                 '2' "$(emacsclient -s "$T" -e '(length tt-mirror--pings)')"
+emacsclient -s "$H" -e '(progn (cancel-timer tt-mirror--timer) (setq tt-mirror--timer (run-at-time 0 tt-mirror-interval (function tt-mirror--tick))))' >/dev/null
+
+# A second terminal on the host (Joe's desk) must not change the mirrored
+# frame.  The desk opens a three-line prompt; snapshots taken meanwhile used
+# to drag it into the mirrored frame, whose minibuffer grew and pushed its
+# mode line up.  And the desk's "Quit" is the desk's, not the phone's.
+D=ttr-desk-$$
+emacsclient -s "$H" -e '(setq resize-mini-windows (quote grow-only))' >/dev/null
+tmux new-session -d -s "$D" -x 80 -y 20 "TERM=xterm-256color emacsclient -s $H -t"; sleep 1.2
+tmux send-keys -t "$D" M-: ; sleep 0.3; tmux send-keys -t "$D" -l '(read-string "one\ntwo\nthree: ")'; tmux send-keys -t "$D" Enter; sleep 0.8
+check "desk prompt is open on the desk"            'yes' "$(case "$(tmux capture-pane -p -t "$D")" in *'three:'*) echo yes;; *) echo no;; esac)"
+check "mirrored minibuffer stays one line"         '1' "$(emacsclient -s "$H" -e '(window-height (minibuffer-window tt-mirror--frame))')"
+tmux send-keys -t "$D" C-g; sleep 0.6
+check "the desk's Quit does not reach the mirror"  'nil' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (and (string-match-p "Quit" (buffer-string)) t))')"
+tmux kill-session -t "$D" 2>/dev/null; sleep 0.3
+
 # Staying connected: a terminal started with `tt-mirror-start' (no tunnel)
 # reconnects after the host drops it, and typing works again.
 emacsclient -s "$T" -e "(progn (tt-mirror-quit) (setq tt-mirror-ssh-host nil) (tt-mirror-start $PORT))" >/dev/null; sleep 1

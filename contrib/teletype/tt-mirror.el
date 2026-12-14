@@ -51,6 +51,10 @@
 (defvar tt-mirror--timer nil)
 (defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
 (defvar tt-mirror--seq 0)
+(defvar tt-mirror--keys-written 0 "Keys written into the host frame's pty.")
+(defvar tt-mirror--acked 0
+  "Keys the host frame has read, as of the last snapshot.")
+(defvar tt-mirror--tick-soon nil "Timer for a snapshot right after a command.")
 
 (defun tt-mirror--faces-only (string)
   "Return a copy of STRING keeping only its `face' property."
@@ -134,8 +138,28 @@ the host wraps them."
                        (tt-mirror--faces-only
                         (format-mode-line mode-line-format nil w))))))
 
+(defmacro tt-mirror--minibuffer-stays (&rest body)
+  "Run BODY without letting a frame switch move an active minibuffer.
+`format-mode-line' on another frame's window selects that frame on the
+way out.  With `minibuffer-follows-selected-frame' t, each such switch
+carried the minibuffer open in another frame (the desk's C-x b) over to
+the mirrored frame and back, and the mirrored frame's minibuffer window
+grew a line and pushed its mode line up (2026-12-14, emacs-graph with
+vertico).  Emacs reads the variable's top-level value, so `let' does
+not reach it."
+  (declare (indent 0))
+  `(let ((old (default-toplevel-value 'minibuffer-follows-selected-frame)))
+     (unwind-protect
+         (progn (set-default-toplevel-value 'minibuffer-follows-selected-frame nil)
+                ,@body)
+       (set-default-toplevel-value 'minibuffer-follows-selected-frame old))))
+
 (defun tt-mirror-snapshot (frame)
   "Return a snapshot of FRAME as a plist."
+  (tt-mirror--minibuffer-stays (tt-mirror--snapshot-1 frame)))
+
+(defun tt-mirror--snapshot-1 (frame)
+  "The body of `tt-mirror-snapshot'."
   (let* ((mini (minibuffer-window frame))
          (selected (frame-selected-window frame))
          (windows (sort (window-list frame 'no-minibuf)
@@ -155,7 +179,17 @@ the host wraps them."
           :minibuffer-selected (eq selected mini)
           :minibuffer-point (with-current-buffer (window-buffer mini)
                               (- (window-point mini) (point-min)))
-          :echo (with-selected-frame frame (or (current-message) "")))))
+          ;; The echo area is one for the whole Emacs.  Show it only when
+          ;; the last input came from this frame, as a terminal of its own
+          ;; would; otherwise the desk's "Quit" turns up on the phone.
+          :echo (if (eq last-event-frame frame) (or (current-message) "") "")
+          ;; Whether a printable key would just insert itself where the
+          ;; cursor is; the terminal echoes such keys before the host
+          ;; answers (see `tt-mirror--predict').
+          :self-insert (with-current-buffer (window-buffer selected)
+                         (and (not buffer-read-only)
+                              (eq (key-binding "a") 'self-insert-command)))
+          :acked tt-mirror--acked)))
 
 (defun tt-mirror--send (proc snapshot)
   "Send SNAPSHOT to PROC as one line."
@@ -170,6 +204,10 @@ the host wraps them."
 (defun tt-mirror--tick ()
   "Send a snapshot to all clients if the frame changed."
   (when (and tt-mirror--clients (frame-live-p tt-mirror--frame))
+    ;; With no input pending, every key written to the pty has been read
+    ;; by the frame's command loop, so the snapshot shows its effect.
+    (unless (input-pending-p)
+      (setq tt-mirror--acked tt-mirror--keys-written))
     (let ((snap (tt-mirror-snapshot tt-mirror--frame)))
       (unless (equal-including-properties snap tt-mirror--last)
         (setq tt-mirror--last snap
@@ -179,11 +217,28 @@ the host wraps them."
               (tt-mirror--send c snap)
             (setq tt-mirror--clients (delq c tt-mirror--clients))))))))
 
+(defun tt-mirror--after-command ()
+  "After a command in the mirrored frame, send a snapshot without waiting.
+The snapshot is taken from a timer so that redisplay, which moves
+`window-start', has run first: `read_char' runs zero-delay timers before
+it redisplays, so the delay is not zero."
+  (when (and tt-mirror--clients
+             (eq (selected-frame) tt-mirror--frame)
+             (not tt-mirror--tick-soon))
+    (setq tt-mirror--tick-soon
+          (run-at-time 0.005 nil
+                       (lambda ()
+                         (setq tt-mirror--tick-soon nil)
+                         (tt-mirror--tick))))))
+
 (defun tt-mirror--accept (proc _msg)
   "Sentinel for the server: track new and closed connections."
   (if (process-live-p proc)
       (progn
+        ;; Keys and snapshots are small; Nagle would hold them back.
+        (ignore-errors (set-network-process-option proc :nodelay t))
         (push proc tt-mirror--clients)
+        (setq tt-mirror--keys-written 0 tt-mirror--acked 0)
         ;; A new terminal gets the current picture straight away.
         (when (frame-live-p tt-mirror--frame)
           (tt-mirror--send proc (tt-mirror-snapshot tt-mirror--frame))))
@@ -204,12 +259,14 @@ the host wraps them."
                               :sentinel #'tt-mirror--accept
                               :filter #'tt-mirror--host-filter)
         tt-mirror--timer (run-at-time 0 tt-mirror-interval #'tt-mirror--tick))
+  (add-hook 'post-command-hook #'tt-mirror--after-command)
   tt-mirror--server)
 
 (defun tt-mirror-stop ()
   "Stop serving (the frame stays; see `tt-mirror-host-stop')."
   (interactive)
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
+  (remove-hook 'post-command-hook #'tt-mirror--after-command)
   (dolist (c tt-mirror--clients) (ignore-errors (delete-process c)))
   (when tt-mirror--server (delete-process tt-mirror--server))
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil))
@@ -318,7 +375,11 @@ the host wraps them."
                (when (frame-live-p tt-mirror--frame)
                  (select-frame tt-mirror--frame 'norecord))
                (process-send-string tt-mirror--pty
-                                    (tt-mirror-encode (plist-get msg :key))))
+                                    (tt-mirror-encode (plist-get msg :key)))
+               (setq tt-mirror--keys-written (1+ tt-mirror--keys-written)))
+              ;; Round-trip measurement: answer at once.
+              (:ping (process-send-string
+                      proc (format "(:pong %S)\n" (plist-get msg :ping))))
               ;; The terminal's window size: the host frame takes it.
               (:size (tt-mirror--resize (plist-get msg :cols)
                                         (plist-get msg :lines))))))))
@@ -435,39 +496,105 @@ divider, as a tty does.  The minibuffer is the last line."
                       out))))
       (list lines cursor-line cursor-col))))
 
+(defface tt-mirror-prediction '((t :underline t))
+  "Face for keys echoed locally before the host has answered.")
+
+(defvar tt-mirror-predict t
+  "Non-nil means echo printable keys at once, before the host answers.
+Like mosh's local echo: the next snapshot from the host replaces the
+guess.  Only keys that the host says would insert themselves are echoed.")
+
+(defvar tt-mirror--sent 0 "Keys sent to the host on this connection.")
+(defvar tt-mirror--predictions nil
+  "Keys echoed but not yet read by the host: list of (INDEX CHAR TIME).")
+(defvar tt-mirror--hold 0
+  "Do not echo until the host has read this many keys.
+Set when a key that cannot be predicted is sent: what it does to the
+buffer is unknown until the host says.")
+(defvar tt-mirror--pings nil "Round-trip times in ms, newest first.")
+
+(defvar-local tt-mirror--shown nil
+  "Vector of the lines last drawn, for redrawing only what changed.")
+(defvar-local tt-mirror--shown-tick nil
+  "`buffer-modified-tick' when `tt-mirror--shown' was last right.")
+
+(defun tt-mirror--lines (snap)
+  "Return (LINES POINT-LINE POINT-COL) for SNAP, minibuffer included.
+POINT-COL is a column on the frame lines and a character offset in the
+minibuffer."
+  (pcase-let ((`(,lines ,cline ,ccol) (tt-mirror--compose snap)))
+    (let* ((mini (plist-get snap :minibuffer))
+           (echo (plist-get snap :echo))
+           (bottom (if (plist-get snap :minibuffer-active) mini
+                     (if (string-empty-p echo) mini echo)))
+           (n (length lines)))
+      (when (plist-get snap :minibuffer-selected)
+        (setq cline n ccol (plist-get snap :minibuffer-point)))
+      (list (vconcat lines (split-string bottom "\n")) cline ccol
+            (and cline (>= cline n))))))
+
+(defun tt-mirror--draw-lines (new)
+  "Make the buffer show the strings in vector NEW, one per line.
+Only lines that differ from the last drawing are replaced, so redisplay
+redraws only those."
+  (let ((old tt-mirror--shown))
+    (if (and old (= (length old) (length new))
+             (eq tt-mirror--shown-tick (buffer-modified-tick)))
+        (save-excursion
+          (goto-char (point-min))
+          (dotimes (i (length new))
+            (unless (equal-including-properties (aref old i) (aref new i))
+              (delete-region (point) (line-end-position))
+              (insert (aref new i))
+              (forward-line 0))
+            (forward-line 1)))
+      (erase-buffer)
+      (insert (mapconcat #'identity new "\n")))
+    (setq tt-mirror--shown new
+          tt-mirror--shown-tick (buffer-modified-tick))))
+
+(defun tt-mirror--show-predictions ()
+  "Insert the pending predictions at point, leaving point after them."
+  (when tt-mirror--predictions
+    (let ((line (count-lines (point-min) (line-beginning-position))))
+      (dolist (p (reverse tt-mirror--predictions))
+        (insert (propertize (string (nth 1 p)) 'face 'tt-mirror-prediction)))
+      ;; That line no longer matches what was drawn: redraw it next time.
+      (when (< line (length tt-mirror--shown))
+        (aset tt-mirror--shown line nil))
+      (setq tt-mirror--shown-tick (buffer-modified-tick)))))
+
+(defun tt-mirror--place-point ()
+  "Show this buffer's point in its windows, anchored at the top."
+  (dolist (w (get-buffer-window-list (current-buffer) nil t))
+    (set-window-point w (point))
+    (set-window-start w (point-min) t)))
+
 (defun tt-mirror-render (snap)
   "Draw SNAP into the buffer *tt-mirror*."
   (with-current-buffer (get-buffer-create "*tt-mirror*")
     (let ((inhibit-read-only t)
-          (point-pos nil))
-      (erase-buffer)
-      (pcase-let ((`(,lines ,cline ,ccol) (tt-mirror--compose snap)))
-        (dolist (line lines) (insert line "\n"))
+          (acked (or (plist-get snap :acked) 0))
+          (now (float-time)))
+      ;; Predictions the host has now read are in the snapshot itself.
+      ;; A guess older than two seconds was wrong; drop it.
+      (setq tt-mirror--predictions
+            (seq-filter (lambda (p) (and (> (nth 0 p) acked)
+                                         (< (- now (nth 2 p)) 2.0)))
+                        tt-mirror--predictions))
+      (pcase-let ((`(,lines ,cline ,ccol ,in-mini) (tt-mirror--lines snap)))
+        (tt-mirror--draw-lines lines)
+        (setq-local mode-line-format nil
+                    truncate-lines t
+                    cursor-in-non-selected-windows nil)
+        (goto-char (point-min))
         (when cline
-          (save-excursion
-            (goto-char (point-min))
-            (forward-line cline)
-            (move-to-column ccol)
-            (setq point-pos (point)))))
-      (let ((mini (plist-get snap :minibuffer))
-            (echo (plist-get snap :echo))
-            (mini-start (point)))
-        (insert (if (plist-get snap :minibuffer-active) mini
-                  (if (string-empty-p echo) mini echo)))
-        ;; In the minibuffer, the host's cursor is there.
-        (when (plist-get snap :minibuffer-selected)
-          (setq point-pos (min (point-max)
-                               (+ mini-start (plist-get snap :minibuffer-point))))))
-      ;; Show the host's cursor with this Emacs's own cursor, and keep the
-      ;; view anchored at the top so it is the host frame, not a scroll of it.
-      (setq-local mode-line-format nil
-                  truncate-lines t
-                  cursor-in-non-selected-windows nil)
-      (goto-char (if (and point-pos (<= (point-min) point-pos (point-max)))
-                     point-pos (point-min)))
-      (dolist (w (get-buffer-window-list (current-buffer) nil t))
-        (set-window-point w (point))
-        (set-window-start w (point-min) t))
+          (forward-line cline)
+          (if in-mini
+              (forward-char (min ccol (- (point-max) (point))))
+            (move-to-column ccol))))
+      (tt-mirror--show-predictions)
+      (tt-mirror--place-point)
       (setq buffer-read-only t))))
 
 (defun tt-mirror--filter (_proc string)
@@ -475,19 +602,42 @@ divider, as a tty does.  The minibuffer is the last line."
   (setq tt-mirror--partial (concat tt-mirror--partial string))
   (let (latest)
     (while (string-match "\n" tt-mirror--partial)
-      (let ((line (substring tt-mirror--partial 0 (match-beginning 0))))
-        (setq tt-mirror--partial (substring tt-mirror--partial (match-end 0)))
-        (setq latest (car (read-from-string line)))))
+      (let* ((line (substring tt-mirror--partial 0 (match-beginning 0)))
+             (msg (progn
+                    (setq tt-mirror--partial
+                          (substring tt-mirror--partial (match-end 0)))
+                    (car (read-from-string line)))))
+        (if (eq (car-safe msg) :pong)
+            (push (round (* 1000 (- (float-time) (nth 1 msg))))
+                  tt-mirror--pings)
+          (setq latest msg))))
     (when latest
       (setq tt-mirror-last-snapshot latest)
       (tt-mirror-render latest))))
+
+(defun tt-mirror-ping (&optional n)
+  "Measure the round trip to the host N times (default 5); show the times."
+  (interactive)
+  (setq tt-mirror--pings nil)
+  (dotimes (i (or n 5))
+    (run-at-time (* i 0.5) nil
+                 (lambda ()
+                   (when (process-live-p tt-mirror--connection)
+                     (process-send-string
+                      tt-mirror--connection
+                      (format "(:ping %S)\n" (float-time)))))))
+  (run-at-time (+ 1.0 (* (or n 5) 0.5)) nil
+               (lambda () (message "tt-mirror round trips (ms): %S"
+                                   (reverse tt-mirror--pings)))))
 
 (defun tt-mirror-connect (host port)
   "Connect to a mirroring host at HOST PORT and show *tt-mirror*."
   (interactive (list (read-string "Host: " "localhost")
                      (read-number "Port: " 7099)))
-  (setq tt-mirror--partial "")
+  (setq tt-mirror--partial ""
+        tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil)
   (let ((proc (open-network-stream "tt-mirror-client" nil host port)))
+    (ignore-errors (set-network-process-option proc :nodelay t))
     (set-process-coding-system proc 'utf-8 'utf-8)
     (set-process-filter proc #'tt-mirror--filter)
     (set-process-query-on-exit-flag proc nil)
@@ -505,7 +655,28 @@ divider, as a tty does.  The minibuffer is the last line."
   (when (process-live-p tt-mirror--connection)
     (let ((print-escape-newlines t) (print-escape-control-characters t))
       (process-send-string tt-mirror--connection
-                           (concat (prin1-to-string (list :key event)) "\n")))))
+                           (concat (prin1-to-string (list :key event)) "\n"))
+      (setq tt-mirror--sent (1+ tt-mirror--sent))
+      (tt-mirror--predict event))))
+
+(defun tt-mirror--predict (event)
+  "Echo EVENT locally if the host would just insert it.
+EVENT is the key just sent, number `tt-mirror--sent'."
+  (let* ((snap tt-mirror-last-snapshot)
+         (acked (or (plist-get snap :acked) 0)))
+    (if (and tt-mirror-predict
+             (characterp event) (>= event 32) (/= event 127)
+             (plist-get snap :self-insert)
+             (>= acked tt-mirror--hold))
+        (with-current-buffer (get-buffer-create "*tt-mirror*")
+          (push (list tt-mirror--sent event (float-time))
+                tt-mirror--predictions)
+          (let ((inhibit-read-only t))
+            (let ((tt-mirror--predictions (list (car tt-mirror--predictions))))
+              (tt-mirror--show-predictions))
+            (tt-mirror--place-point)))
+      ;; Anything else may change what a printable key does.
+      (setq tt-mirror--hold tt-mirror--sent))))
 
 (defun tt-mirror-type ()
   "Send the key just typed to the host."
