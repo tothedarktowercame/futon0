@@ -1217,7 +1217,7 @@ EVENT is the key just sent, number `tt-mirror--sent'."
              (equal (plist-get region :text)
                     (plist-get tt-mirror--line-edit :text)))
         (tt-mirror--cancel-line-edit))
-       ((and (not commit)
+       ((and (not commit) region
              (not (equal (plist-get region :revision)
                          (plist-get tt-mirror--line-edit :revision))))
         ;; The host changed the line underneath an uncommitted local edit.

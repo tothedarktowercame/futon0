@@ -368,6 +368,21 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-transient-missing-region-keeps-draft ()
+  "An incomparable streaming snapshot cannot erase local input."
+  (let ((tt-mirror--line-edit
+         '(:kind agent-chat :revision "r0" :base "" :text "long draft"
+           :point 10 :commit-n nil)))
+    (cl-letf (((symbol-function 'tt-mirror--snapshot-input-region)
+               (lambda (&optional _snapshot) nil)))
+      (tt-mirror--line-edit-reconcile '(:seq 2))
+      (should (equal (plist-get tt-mirror--line-edit :text) "long draft")))
+    (cl-letf (((symbol-function 'tt-mirror--snapshot-input-region)
+               (lambda (&optional _snapshot)
+                 '(:kind agent-chat :revision "r1" :text "elsewhere"))))
+      (tt-mirror--line-edit-reconcile '(:seq 3))
+      (should-not tt-mirror--line-edit))))
+
 (ert-deftest tt-native-relay-return-queues-atomically-while-disconnected ()
   (let ((tt-mirror--line-edit
          '(:base "" :text "offline" :point 7 :commit-n nil))

@@ -270,3 +270,23 @@ uses three explicit PNGs so observation cannot dominate the event loop:
 The serving REPL buffer independently contains the same queued turn.  This is
 the first witness in this excursion that covers local insertion, destructive
 editing, RET transport, and application-level receipt in the actual REPL.
+
+## Post-closure repair: incomparable snapshots preserve long drafts
+
+Joe's human long-form typing still lost the whole local draft intermittently.
+A 322-character real-prompt run survived 39 ordinary snapshots, ruling out
+length and wrapping alone.  The destructive branch was in
+`tt-mirror--line-edit-reconcile`: a transient streaming or reconnect snapshot
+with no input-region compared nil against the draft revision and canceled the
+draft.  Absence now means “not comparable yet”; only a present region carrying
+a different revision may invalidate local text.  The retained regression
+covers both branches.  In phone2's serving process, a 193-character draft
+survived an explicit no-region reconciliation byte-for-byte; the witness
+`/tmp/tt-native-qa/tt-missing-region-preserved.png` includes both its
+`PRESERVE-` prefix and `-END` suffix.
+
+The earlier proof submission also has a complete delivery disposition in the
+Zone REPL: it entered as `joe: DRAMATURGE PROOF: ...`, then the later operator
+turn superseded it and Zone recorded `system: [interrupted]`.  Thus the queued
+turn started but did not complete; the missing operator-facing interruption
+receipt is an Agency/UI defect rather than a tt-mirror delivery loss.
