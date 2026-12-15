@@ -14,6 +14,13 @@ check() {
     echo "FAIL $1"; echo "     want: $2"; echo "     got:  $3"; fail=1
   fi
 }
+wait_frame() {
+  for _ in $(seq 1 100); do
+    [ "$(emacsclient -s "$1" -e '(frame-live-p tt-mirror--frame)' 2>/dev/null)" = t ] && return 0
+    sleep 0.1
+  done
+  return 1
+}
 cleanup() {
   if [ -n "$H" ] && ! timeout 3 emacsclient -s "$H" -e '(kill-emacs)' >/dev/null 2>&1; then
     [ -z "$H_PID" ] || kill -KILL "$H_PID" >/dev/null 2>&1
@@ -25,6 +32,7 @@ trap cleanup EXIT
 emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" --eval '(setq tt-mirror-hello-timeout 0.5)' >/dev/null 2>&1
 H_PID=$(emacsclient -s "$H" -e '(emacs-pid)' | tr -dc '0-9')
 emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 80 24)" >/dev/null
+wait_frame "$H" || true
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer "*scratch*") (erase-buffer))' >/dev/null
 TOKEN=$(emacsclient -s "$H" -e 'tt-mirror--token' | tr -d '"')
 ID=11111111111111111111111111111111
@@ -192,6 +200,7 @@ check "acks are private and helper stop removes input state" '(600 1111111111111
 # remove every artifact without any Lisp cleanup running.
 PPORT=$(python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')
 emacsclient -s "$H" -e "(tt-mirror-host-start $PPORT 50 12)" >/dev/null
+wait_frame "$H" || true
 PHELPER=$(emacsclient -s "$H" -e '(process-id tt-mirror--phoneclient)' | tr -dc '0-9')
 PCTL="$CACHE/$PPORT.ctl"; PINPUT="$CACHE/$PPORT.input.sock"
 PACKS="$CACHE/$PPORT.acks"; PTOKEN="$CACHE/$PPORT.token"

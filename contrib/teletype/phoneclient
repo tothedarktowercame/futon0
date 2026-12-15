@@ -14,6 +14,7 @@ import signal
 import socket
 import stat
 import struct
+import subprocess
 import termios
 import time
 
@@ -81,6 +82,8 @@ def main():
     parser.add_argument("--lines", required=True, type=int)
     parser.add_argument("--emacs-pid", required=True, type=int)
     parser.add_argument("--hello-timeout", type=float, default=5.0)
+    parser.add_argument("--emacsclient", required=True)
+    parser.add_argument("--server-name", required=True)
     args = parser.parse_args()
 
     directory = os.path.dirname(args.socket)
@@ -94,9 +97,23 @@ def main():
         pass
 
     master, slave = pty.openpty()
+    slave_name = os.ttyname(slave)
     fcntl.ioctl(master, termios.TIOCSWINSZ,
                 struct.pack("HHHH", args.lines, args.cols, 0, 0))
     os.set_blocking(master, False)
+
+    def become_tty_session():
+        os.setsid()
+        fcntl.ioctl(0, termios.TIOCSCTTY, 0)
+
+    environment = os.environ.copy()
+    environment["TERM"] = "xterm-256color"
+    emacsclient = subprocess.Popen(
+        [args.emacsclient, "-s", args.server_name, "-t"],
+        stdin=slave, stdout=slave, stderr=slave,
+        close_fds=True, preexec_fn=become_tty_session, env=environment)
+    os.close(slave)
+    slave = -1
 
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     input_listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -126,7 +143,7 @@ def main():
         selector.register(master, selectors.EVENT_READ, "master")
         selector.register(listener, selectors.EVENT_READ, "control-listener")
         selector.register(input_listener, selectors.EVENT_READ, "input-listener")
-        print(os.ttyname(slave), flush=True)
+        print(slave_name, flush=True)
 
         running = True
         while running:
@@ -137,6 +154,8 @@ def main():
             try:
                 os.kill(args.emacs_pid, 0)
             except ProcessLookupError:
+                break
+            if emacsclient.poll() is not None:
                 break
             now = time.monotonic()
             for client, state in list(clients.items()):
@@ -164,8 +183,6 @@ def main():
                             if not re.fullmatch(r"[0-9a-f]{32}", candidate):
                                 raise RuntimeError("invalid mirror token file")
                             token = candidate
-                            os.close(slave)
-                            slave = -1
                             ready = True
                             print("READY", flush=True)
                 elif key.data in ("control-listener", "input-listener"):
@@ -333,6 +350,13 @@ def main():
         input_listener.close()
         if slave >= 0:
             os.close(slave)
+        if emacsclient.poll() is None:
+            emacsclient.terminate()
+            try:
+                emacsclient.wait(timeout=1)
+            except subprocess.TimeoutExpired:
+                emacsclient.kill()
+                emacsclient.wait(timeout=1)
         os.close(master)
         selector.close()
         try:

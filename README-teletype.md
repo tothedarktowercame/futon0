@@ -151,6 +151,11 @@ On the host (any Emacs with a server running):
 ;; M-x tt-mirror-host-stop removes the frame and stops serving
 ```
 
+Host startup is asynchronous: the command returns after scheduling the
+transaction, then reports any failed startup stage in `*Messages*`.  This lets
+the helper's nested `emacsclient -t` finish connecting even when the command
+itself was submitted through `emacsclient --eval`.
+
 Starting the host writes a fresh authentication token to
 `~/.cache/tt-mirror/7097.token` with mode 600; stopping it removes the file.
 `tt-mirror-cache-directory` changes the host-side directory (the test suites
@@ -186,9 +191,11 @@ local, so `extra-keys.el`
 
 - **Host frame on a `phoneclient` pty.** `tt-mirror-host-start` starts the packaged
   Python helper `phoneclient`, which owns the pty master and continuously drains
-  the frame's terminal output without logging it. Emacs makes the frame directly
-  on the published slave tty, so it appears without being selected and needs no
-  server. `phoneclient` handles resize plus SIGWINCH. Stopping the mirror closes
+  the frame's terminal output without logging it. The helper starts
+  `emacsclient -t` on the published slave, giving the daemon an ordinary client
+  frame with native C-x C-c lifetime; creating it does not select it under a
+  waiting desk eval. `phoneclient` handles resize plus SIGWINCH. Stopping the
+  mirror closes
   the helper's stdin and waits for that exact child, leaving no control socket or
   pty owner behind. If Emacs is killed, pipe EOF (backed by a parent-PID
   watchdog) makes the helper remove its sockets, ack state, and token before it

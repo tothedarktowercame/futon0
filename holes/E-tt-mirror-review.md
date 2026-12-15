@@ -14,10 +14,10 @@ All packets that fit the current phone2/futon0 authority are complete through
 Q13. Three remaining edges deliberately need Joe rather than an inferred scope
 expansion:
 
-- **Q10a, recommended:** implement the successful Q10 `emacsclient -t`
-  discovery in phoneclient, then remove P3's emulated client-frame advice after
-  all lifecycle gates pass. This adds a subprocess/startup state and was not in
-  the approved implementation queue; recommendation is recorded below.
+- **Q10a, completed:** Joe's continuation mandate approved the recommended
+  implementation. `phoneclient` now owns an `emacsclient -t` child, P3's
+  kill-terminal advice is gone, and the lifecycle gates pass; see its handoff
+  record and progress entry below.
 - **Q14:** explicitly waits for phone1's screen. Joe authorized debugging on
   phone2, not swapping or writing phone1, and claude-29's handoff says “Joe to
   say when to swap.”
@@ -30,6 +30,17 @@ The autorunner must remain active at this gate. Completion and its requested
 explicitly defers them from this Excursion.
 
 ## INSTANTIATE: recorded handoffs
+
+Handoff: Q10a-emacsclient-tty-adoption
+Spec: Have phoneclient start `emacsclient -t` on its owned pty slave, track the
+ordinary client frame without selecting it, and remove P3's host-wide
+kill-terminal interception while preserving lifecycle cleanup.
+Acceptance: The frame has a real client owner; C-x C-c detaches terminals but
+leaves the daemon alive; start/stop, rollback, busy C-g, parent death and all
+prior gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q10a
+Bell-back: pending implementation commit and review verdict.
 
 Handoff: Q11-split-host-terminal-packages
 Spec: Give host and phone independent packages, keep the old name as a
@@ -214,6 +225,15 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
   inside a concurrent waiting eval. Recommendation: adopt it in a separate
   lifecycle packet, then remove P3's kill-terminal interception after the
   existing C-x C-c/busy-C-g/parent-death gates pass unchanged.
+- Q10a done (implementation pending commit): `phoneclient` starts and owns an
+  `emacsclient -t` child on its pty slave. Host startup is a timer transaction
+  so nested startup also works from `emacsclient --eval`; it restores the
+  previously selected frame after discovering the client-owned tty frame.
+  Natural client-frame deletion stops serving early enough to send `:bye`, and
+  P3's `save-buffers-kill-terminal` advice is removed. Before the change the
+  ordinary-client and no-advice checks failed. After: relay 196/196, mirror
+  7/7, phoneclient 9/9; check-parens, warning-free byte compilation and Python
+  compilation clean.
 - Q9 done: c21ff083. Mouse buttons 1--3, vertical wheel events and touchscreen
   taps become xterm SGR bytes at the mirror window's cell and use the same
   authenticated numbered phoneclient input path as keys. `xt-mouse` decoding

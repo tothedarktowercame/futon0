@@ -84,6 +84,8 @@
 (defvar tt-mirror--token-file nil "File holding the current host token.")
 (defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
 (defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
+(defvar tt-mirror--phoneclient-stopping nil
+  "Non-nil while deliberately tearing down the owned helper and frame.")
 (defvar tt-mirror--keyboard-owner nil "Client id holding the input lease.")
 (defvar tt-mirror--keyboard-requests nil "Viewer client ids awaiting a grant.")
 
@@ -987,12 +989,6 @@ it redisplays, so the delay is not zero."
       (message "tt-mirror: keyboard owner disconnected; grant a viewer explicitly"))
     (setq tt-mirror--clients (delq proc tt-mirror--clients))))
 
-(defun tt-mirror--kill-terminal (original &rest args)
-  "Stop mirroring from the mirrored frame; otherwise call ORIGINAL with ARGS."
-  (if (eq (selected-frame) tt-mirror--frame)
-      (tt-mirror-stop)
-    (apply original args)))
-
 (defun tt-mirror--suspend (original &rest args)
   "Refuse to suspend the mirror frame; otherwise call ORIGINAL with ARGS."
   (if (eq (selected-frame) tt-mirror--frame)
@@ -1041,11 +1037,11 @@ ARGS are the ordinary optional arguments to `browse-url'."
                               :sentinel #'tt-mirror--accept
                               :filter #'tt-mirror--host-filter)
         tt-mirror--timer (run-at-time 0 tt-mirror-interval #'tt-mirror--tick))
-  (advice-add 'save-buffers-kill-terminal :around #'tt-mirror--kill-terminal)
   (advice-add 'suspend-frame :around #'tt-mirror--suspend)
   (advice-add 'browse-url :around #'tt-mirror--browse-url)
   (when (fboundp 'suspend-tty)
     (advice-add 'suspend-tty :around #'tt-mirror--suspend))
+  (add-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (add-hook 'post-command-hook #'tt-mirror--after-command)
   (setq tt-mirror-host-mode t)
   tt-mirror--server)
@@ -1057,15 +1053,26 @@ advice, detaches viewers, deletes the frame, and stops phoneclient."
   :global t :lighter nil
   (unless tt-mirror-host-mode (tt-mirror-stop)))
 
+(defun tt-mirror--mirror-frame-deleted (frame)
+  "Stop mirroring when the ordinary client FRAME closes itself.
+
+Run before `emacsclient -t' and phoneclient finish tearing down, so snapshot
+clients receive `:bye' and detach instead of entering their reconnect loop."
+  (when (and (eq frame tt-mirror--frame)
+             (not tt-mirror--phoneclient-stopping))
+    ;; FRAME is already being deleted; keep cleanup from deleting it again.
+    (setq tt-mirror--frame nil)
+    (tt-mirror-stop)))
+
 (defun tt-mirror--stop-serving ()
   "Stop the snapshot service and detach all terminals."
   (tt-mirror-record-stop)
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
-  (advice-remove 'save-buffers-kill-terminal #'tt-mirror--kill-terminal)
   (advice-remove 'suspend-frame #'tt-mirror--suspend)
   (advice-remove 'browse-url #'tt-mirror--browse-url)
   (when (fboundp 'suspend-tty)
     (advice-remove 'suspend-tty #'tt-mirror--suspend))
+  (remove-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
   ;; Tell each terminal this is deliberate, so it detaches instead of
   ;; reconnecting to nothing (2026-12-14: run from the phone itself, the
@@ -1112,7 +1119,6 @@ advice, detaches viewers, deletes the frame, and stops phoneclient."
 (defvar tt-mirror--phoneclient-slave nil "Slave tty published at startup.")
 (defvar tt-mirror--phoneclient-ready nil "Non-nil after it loads the host token.")
 (defvar tt-mirror--phoneclient-starting nil)
-(defvar tt-mirror--phoneclient-stopping nil)
 (defvar tt-mirror--pty nil
   "Compatibility alias for `tt-mirror--phoneclient'.")
 (defvar tt-mirror--mouse-terminal nil
@@ -1398,26 +1404,31 @@ phoneclient closes it when its bounded key queue overflows."
              (message "tt-mirror: host input failed: %s"
                       (error-message-string err)))))))))
 
-(defun tt-mirror-host-start (port &optional cols lines)
+(defun tt-mirror--host-start-now (port &optional cols lines)
   "Make a frame on a pseudo-terminal owned by `phoneclient' and mirror it.
 The frame is COLS by LINES (default 80 by 30) and is not selected.
 
 The helper continuously drains frame output so a busy redisplay cannot
-fill the pty.  The frame is made with `make-frame' on the helper's slave
-tty rather than with `emacsclient -t', which would select it on arrival."
-  (interactive (list (read-number "Port: " tt-mirror-default-port)))
+fill the pty.  Its child `emacsclient -t' owns an ordinary client frame on the
+slave tty, so C-x C-c closes that frame without host-wide advice."
   (tt-mirror-host-stop)
   (let* ((cols (or cols 80)) (lines (or lines 30))
          (socket (tt-mirror-phoneclient-socket port))
          (input-socket (tt-mirror-phoneclient-input-socket port))
          (acks-file (tt-mirror-phoneclient-acks-file port))
          (token-file (expand-file-name (tt-mirror-token-file port)))
+         (emacsclient (expand-file-name "emacsclient" invocation-directory))
+         (server (if (boundp 'server-name) server-name "server"))
+         (previous-frame (selected-frame))
          (proc nil) (frame nil) (stage "phoneclient executable")
          (tt-mirror--phoneclient-starting t))
     (condition-case err
         (progn
           (unless (file-executable-p tt-mirror--phoneclient-program)
             (error "not executable: %s" tt-mirror--phoneclient-program))
+          (setq stage "emacsclient executable")
+          (unless (file-executable-p emacsclient)
+            (error "emacsclient not executable: %s" emacsclient))
           (setq stage "phoneclient launch")
           (setq tt-mirror--phoneclient-slave nil
                 tt-mirror--phoneclient-ready nil
@@ -1435,7 +1446,9 @@ tty rather than with `emacsclient -t', which would select it on arrival."
                                      "--lines" (number-to-string lines)
                                      "--emacs-pid" (number-to-string (emacs-pid))
                                      "--hello-timeout"
-                                     (number-to-string tt-mirror-hello-timeout))
+                                     (number-to-string tt-mirror-hello-timeout)
+                                     "--emacsclient" emacsclient
+                                     "--server-name" server)
                       :connection-type 'pipe :coding 'binary :noquery t
                       :filter #'tt-mirror--phoneclient-filter
                       :sentinel #'tt-mirror--phoneclient-sentinel)
@@ -1448,12 +1461,25 @@ tty rather than with `emacsclient -t', which would select it on arrival."
               (accept-process-output proc 0.05)))
           (unless (and (process-live-p proc) tt-mirror--phoneclient-slave)
             (error "phoneclient did not publish a slave tty"))
-          (let ((default-minibuffer-frame nil))
-            (setq stage "tty frame creation")
-            (setq frame (make-frame `((window-system . nil)
-                                      (tty . ,tt-mirror--phoneclient-slave)
-                                      (tty-type . "xterm-256color")
-                                      (name . "tt-mirror")))))
+          (setq stage "emacsclient tty frame publication")
+          (let ((until (+ (float-time) 5.0)))
+            (while (and (process-live-p proc) (not frame)
+                        (< (float-time) until))
+              (setq frame
+                    (seq-find
+                     (lambda (candidate)
+                       (and (frame-live-p candidate)
+                            (equal (terminal-name candidate)
+                                   tt-mirror--phoneclient-slave)
+                            (processp (frame-parameter candidate 'client))))
+                     (frame-list)))
+              ;; The frame arrives through the Emacs server connection, not
+              ;; phoneclient's stdout pipe, so service all process filters.
+              (unless frame (accept-process-output nil 0.05))))
+          (unless frame
+            (error "emacsclient did not publish its tty frame"))
+          (when (frame-live-p previous-frame)
+            (select-frame previous-frame))
           (setq stage "tty mouse decoding")
           (require 'xt-mouse)
           ;; Install the decoder only on the private mirror terminal.  The
@@ -1493,6 +1519,17 @@ tty rather than with `emacsclient -t', which would select it on arrival."
        (tt-mirror-host-stop)
        (error "tt-mirror host start failed at %s: %s"
               stage (error-message-string err))))))
+
+(defun tt-mirror-host-start (port &optional cols lines)
+  "Start mirroring on PORT with an optional COLS by LINES tty frame.
+
+Startup is deferred to the next timer turn.  The new `emacsclient -t' which
+owns the mirror frame cannot finish connecting while an `emacsclient --eval'
+request is still active, and using one path keeps interactive and Lisp callers
+consistent."
+  (interactive (list (read-number "Port: " tt-mirror-default-port)))
+  (run-at-time 0 nil #'tt-mirror--host-start-now port cols lines)
+  'scheduled)
 
 (defun tt-mirror--resize (cols lines)
   "Make the host frame COLS by LINES.
