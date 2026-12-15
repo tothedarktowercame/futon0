@@ -457,6 +457,17 @@ local draft after reconnect.  Promotion from greenfield requires demonstrations
 of insertion, deletion, cursor motion and correction without reconciliation
 dither, followed by an explicit revision/conflict protocol.
 
+**Demoted after live trial (2026-12-15).**  The first indirect-buffer trial is
+not usable: Joe observed each typed character duplicated, and RET after the
+idle line handover signalled "host cursor is not in an editable input region".
+The likely seams are (1) a host snapshot containing the committed text arriving
+before its acknowledgement, after which the pending local text is reapplied at
+the new cursor, and (2) the relay treating a temporarily committed line as an
+error instead of using the ordinary direct-event fallback.  Do not enable this
+prototype again until a Dramaturge capture pins both transitions.  Its promotion
+gate now requires a recorded insertion/backspace/idle/RET sequence with no
+duplicate glyph at any frame and exact final host text.
+
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only),
