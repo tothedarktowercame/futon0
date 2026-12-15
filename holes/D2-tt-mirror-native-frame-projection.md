@@ -24,6 +24,13 @@ Zone remains authoritative.  Android projection buffers are render replicas,
 not migrated Zone buffers.  This packet does not move processes, Lisp state,
 or buffer objects between Emacsen.
 
+The protocol and the Android embodiment are separate layers.  The transport
+describes versioned frame/window observations, input events, acknowledgements,
+resynchrony and backpressure without mentioning Android frames or buffers.  The
+initial embodiment consumes that protocol into a dedicated Android projection
+frame.  A future subtree, web view, recorder or noninteractive observer may
+consume the same transport without changing its event meanings.
+
 ## 1. Correspondence contract
 
 ### Unit crossing the boundary
@@ -110,11 +117,18 @@ in exchange for independent viewport, display properties, cursor and draft
 state.  Sharing one local backing buffer can be considered later only if three
 real cases demonstrate that it is needed and safe.
 
-The phone frame may also contain Android-local windows such as `eww`.  Such
-windows are outside the projection root and are never mentioned in a Zone
-snapshot.  A dedicated projection frame would make ownership simplest; a
-projection subtree inside a mixed phone frame is possible, but requires an
-explicit root-window boundary and is a later choice.
+### Embodiment decision: a dedicated projection frame
+
+Joe's initial model is **jacking in** to the remote Emacs.  D2 therefore uses a
+dedicated Android projection frame: while jacked in, that frame's complete
+ordinary window tree embodies the selected Zone frame, and its minibuffer
+embodies the Zone frame's minibuffer/echo area.  This makes ownership explicit
+and gives topology changes no Android-local sibling windows to damage.
+
+Android-local buffers and processes such as `eww` remain available in another
+Android frame, but are not mixed into the projection frame.  A projection
+subtree beside local windows is a later embodiment, to be considered alongside
+the Emacs-OS extensions rather than smuggled into the first native renderer.
 
 ## 3. Commands and authority
 
@@ -273,9 +287,9 @@ remove the monolithic frame-buffer renderer.
 - Android graphical and Zone tty window metrics differ.  The protocol must
   decide whether Zone geometry follows the phone projection or the phone fits
   the authoritative Zone dimensions, and avoid resize feedback loops.
-- A dedicated projection frame is structurally clean but may fit Android task
-  behavior poorly; a subtree permits mixed local/remote windows but needs a
-  stable ownership boundary.
+- The dedicated projection frame is the accepted initial embodiment.  Android
+  task/frame behavior still needs a live gate; failure there is evidence for a
+  later embodiment, not permission to blur the ownership boundary ad hoc.
 - Projection buffers must be read-only outside controlled local draft regions.
 - Buffer text larger than the visible viewport should remain out of scope
   until a concrete local operation needs it; otherwise D2 quietly becomes a
@@ -304,7 +318,7 @@ D2 design is ready for implementation review when Joe has accepted:
 1. frame observation as the crossing unit;
 2. real Android windows plus one projection buffer per remote leaf;
 3. Zone authority and the declared reductions;
-4. a dedicated projection frame versus an owned subtree; and
+4. the dedicated projection-frame embodiment; and
 5. the D2a--D2g packet sequence.
 
 Acceptance of this note is not acceptance of an implementation.
