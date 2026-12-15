@@ -371,4 +371,4 @@ sequence missed its prompt and caused seven dependent failures; the required
 rerun passed 208/208.  Mirror passed 7/7, phoneclient 10/10, check-parens and
 warning-fatal byte compilation passed for all three Lisp files.
 
-DONE: D2a commit to be recorded in the commit carrying this entry.
+DONE: D2a `54aa3ee767d87b421f0b3c5c3c6e410a97e78681`.
