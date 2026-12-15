@@ -174,7 +174,9 @@ check "the selected prompt descriptor travels in the snapshot" '(agent-chat "hel
 # host is untouched until the idle handover, then ordinary numbered tty keys
 # replace its input.  A host-side revision change wins over an uncommitted edit.
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "q7-line-mode")) (erase-buffer) (insert "prompt> abc") (setq-local agent-chat--input-start (copy-marker 9)) (use-local-map (let ((map (make-sparse-keymap))) (define-key map (kbd "C-a") (lambda () (interactive) (goto-char agent-chat--input-start))) (define-key map (kbd "C-k") (quote kill-line)) (define-key map (kbd "RET") (quote newline)) map)) (kill-new "host-kill") (goto-char (point-max)))' >/dev/null; sleep 0.5
-emacsclient -s "$T" -e '(progn (setq tt-mirror-line-mode-idle-delay 5) (tt-mirror--line-edit-event ?X))' >/dev/null
+check "experimental line replacement is disabled by default" '(nil nil)' \
+  "$(emacsclient -s "$T" -e '(list tt-mirror-line-mode-enabled (tt-mirror--line-edit-event ?X))')"
+emacsclient -s "$T" -e '(progn (setq tt-mirror-line-mode-enabled t tt-mirror-line-mode-idle-delay 5) (tt-mirror--line-edit-event ?X))' >/dev/null
 check "line mode edits locally without touching the host or showing a late underline" '("abc" "abcX" t nil)' \
   "($(emacsclient -s "$H" -e '(with-current-buffer "q7-line-mode" (buffer-substring-no-properties agent-chat--input-start (point-max)))') $(emacsclient -s "$T" -e '(plist-get tt-mirror--line-edit :text)') $(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (and (string-match-p "prompt> abcX" (buffer-string)) t))') $(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote face) (quote tt-mirror-prediction)))'))"
 emacsclient -s "$T" -e '(progn (tt-mirror--line-edit-event (quote left)) (tt-mirror--line-edit-event 127) (tt-mirror--line-edit-event 31))' >/dev/null

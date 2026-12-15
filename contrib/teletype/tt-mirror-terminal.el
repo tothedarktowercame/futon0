@@ -398,6 +398,12 @@ buffer is unknown until the host says.")
 (defvar tt-mirror--pings nil "Round-trip times in ms, newest first.")
 (defvar tt-mirror-line-mode-idle-delay 0.6
   "Seconds of local prompt inactivity before line mode updates the host.")
+(defcustom tt-mirror-line-mode-enabled nil
+  "Non-nil enables experimental terminal-local prompt replacement.
+Keep this disabled until the handover protocol is proven not to corrupt text;
+ordinary exact numbered key delivery and single-key prediction remain active."
+  :type 'boolean
+  :group 'tt-mirror)
 (defvar tt-mirror--line-edit nil
   "Terminal-local prompt edit state, or nil.")
 (defvar tt-mirror--line-edit-timer nil
@@ -1272,7 +1278,7 @@ EVENT is the key just sent, number `tt-mirror--sent'."
 (defun tt-mirror--line-edit-event (event)
   "Handle EVENT locally in an advertised prompt; return non-nil if owned."
   (let ((operation (tt-mirror--line-edit-operation event)))
-    (when (and operation
+    (when (and tt-mirror-line-mode-enabled operation
                ;; Do not replace a committed edit with a new one built from
                ;; the still-stale snapshot.  Let the ordinary numbered key
                ;; path handle input until this commit is acknowledged.

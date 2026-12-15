@@ -379,6 +379,14 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
   while a handover is pending, keys take the ordinary exact numbered path until
   its ack arrives. Tests pin both properties. Relay: 199/199; terminal byte
   compilation, check-parens and diff checks pass.
+- Q7 containment, same live session. The first repair was insufficient: Joe's
+  next input arrived as `not baa noto al.` and he reported the whole line was
+  corrupted. Expected was ordinary unmultipled prose; observed was reordered
+  and duplicated characters. Line replacement is therefore experimental and
+  disabled by default behind `tt-mirror-line-mode-enabled`; exact numbered
+  per-key delivery remains available. Its focused tests opt in explicitly.
+  Re-enable only after a deterministic delayed-ack reproducer proves insertion,
+  deletion, idle handover and continued typing preserve the exact source text.
 - Q2 done: e76cd2df. The minibuffer snapshot compositor now inserts
   string-valued overlay `before-string`/`after-string` affixes at their buffer
   boundaries, retains their faces and embedded candidate-row newlines, honors
