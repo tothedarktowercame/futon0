@@ -290,3 +290,19 @@ Zone REPL: it entered as `joe: DRAMATURGE PROOF: ...`, then the later operator
 turn superseded it and Zone recorded `system: [interrupted]`.  Thus the queued
 turn started but did not complete; the missing operator-facing interruption
 receipt is an Agency/UI defect rather than a tt-mirror delivery loss.
+
+## Operator acceptance: usable under the real tunnel
+
+After deploying the incomparable-snapshot repair and restoring Dramaturge's
+phone-local `<home>`/`<end>` authority, Joe's 2026-12-15 live verdict was:
+“it is now actually usable” and “a major breakthrough.”  The accepted phone2
+capture is Android bundle `20261215T112508`: 50 PNG frames, 150 native command
+starts paired with 150 command completions, and no recorded errors.  Its final
+flow-control sample has `sent=752`, `acked=752`, `queued=0`, and
+`predictions=0`.  An SSH observation attempt reset immediately before the
+successful readback, so this witness includes the unstable transport rather
+than relying on a laboratory-only connection.
+
+This closes the native-equivalent typing acceptance gate for the excursion.
+The separately observed Agency interruption-receipt defect remains outside
+that gate and is not represented as a tt-mirror failure.
