@@ -372,3 +372,25 @@ rerun passed 208/208.  Mirror passed 7/7, phoneclient 10/10, check-parens and
 warning-fatal byte compilation passed for all three Lisp files.
 
 DONE: D2a `54aa3ee767d87b421f0b3c5c3c6e410a97e78681`.
+
+### D2b -- native leaf renderer in a private frame
+
+Status: **DONE**, 2026-12-15.
+
+`tt-mirror-native-frame.el` now applies a validated full frame snapshot to a
+dedicated local frame using ordinary Emacs windows.  Every remote leaf receives
+a distinct private projection buffer even when two leaves share one remote
+`buffer-id`; row contents, point, header, tab and mode-line state are installed
+per leaf.  Recursive horizontal/vertical splits use the host tree's edges for
+relative sizing, and the host-selected remote window becomes the real selected
+local window.  Attach saves the local window state; detach restores it and
+removes the owned projection buffers.
+
+The renderer is opt-in and does not yet replace the production monolithic
+renderer.  Its private-frame gate proves two real side-by-side local windows,
+distinct projection buffers over one shared remote buffer identity, correct
+remote selection and reversible restoration to the original single local
+window.  Relay passed 209/209, mirror 7/7, phoneclient 10/10, check-parens and
+warning-fatal byte compilation passed for all four Lisp files.
+
+DONE: D2b commit to be recorded in the commit carrying this entry.

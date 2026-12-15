@@ -112,9 +112,10 @@
 (defun tt-mirror--window-tree-node (node)
   "Encode a node from `window-tree' as a surface-independent protocol tree."
   (if (windowp node)
-      (list :type 'leaf :window-id
+      (list :type 'leaf :edges (window-edges node) :window-id
             (tt-mirror--protocol-id node 'tt-mirror--window-ids "w"))
     (list :type 'split
+          :edges (cadr node)
           ;; A nil combination is left-to-right; t is top-to-bottom.
           :axis (if (car node) 'vertical 'horizontal)
           :children (mapcar #'tt-mirror--window-tree-node (cddr node)))))

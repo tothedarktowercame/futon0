@@ -5,6 +5,7 @@
 (require 'face-remap)
 (require 'seq)
 (require 'tt-mirror-model)
+(require 'tt-mirror-native-frame)
 
 (defgroup tt-mirror nil
   "Show one Emacs frame inside another Emacs."

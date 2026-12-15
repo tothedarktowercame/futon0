@@ -7,6 +7,7 @@
 
 (let ((directory (file-name-directory (or load-file-name buffer-file-name))))
   (load (expand-file-name "tt-mirror-model.el" directory) nil nil)
+  (load (expand-file-name "tt-mirror-native-frame.el" directory) nil nil)
   (load (expand-file-name "tt-mirror-host.el" directory) nil nil)
   (load (expand-file-name "tt-mirror-terminal.el" directory) nil nil))
 
