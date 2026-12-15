@@ -306,3 +306,22 @@ than relying on a laboratory-only connection.
 This closes the native-equivalent typing acceptance gate for the excursion.
 The separately observed Agency interruption-receipt defect remains outside
 that gate and is not represented as a tt-mirror failure.
+
+## Retained-input repair: shifted space split the draft
+
+Joe's next authoritative capture, Android bundle `20261215T113228`, contains
+50 frames and exposes a deterministic post-acceptance failure.  Frame 17 has
+the intact multiline draft.  Immediately afterward Android emits integer
+event `33554464`, which the serving Emacs identifies as `S-SPC`; native relay
+sent it as a host key, raised the handover barrier, and snapshot sequence 745
+replaced the draft with the host's one-character state in frame 18.  This is
+why the capture could show successful ordinary insertion and then catastrophic
+loss without any recorded command error.
+
+For text entry, phone2 now normalizes only `S-SPC` to ordinary space before
+the local editor.  The retained regression uses the exact integer event and
+fails if it reaches transport or if `"I"` does not become `"I "` locally.
+The focused suite passes 32/32, and phone2's serving process resolves the
+captured event to character 32 after hot-load.  The first deployment attempt
+was reset by the real tunnel; the idempotent retry completed and was verified
+in the serving process.

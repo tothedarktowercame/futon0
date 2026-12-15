@@ -361,6 +361,19 @@ when that barrier is acknowledged."
   (let ((event last-command-event))
     (dotimes (_ count) (tt-native-relay--edit-event event))))
 
+(defun tt-native-relay--local-text-event (event)
+  "Return the local text character represented by EVENT, or EVENT itself.
+
+Android physical keyboards can report the space following a shifted capital
+as `S-SPC' when Shift has not yet been released.  In an editable draft that
+is text, not a host key command; letting it escape the local editor creates a
+handover barrier in the middle of a word and permits a stale host snapshot to
+replace the draft."
+  (if (and (equal (event-basic-type event) ?\s)
+           (equal (event-modifiers event) '(shift)))
+      ?\s
+    event))
+
 (defun tt-native-relay-type (count)
   "Handle COUNT events caught by tt-mirror's inherited catch-all locally.
 
@@ -368,7 +381,8 @@ The parent map binds ordinary characters directly to `tt-mirror-type', so a
 remap of `self-insert-command' alone never reaches the real command loop."
   (interactive "p")
   (dotimes (_ count)
-    (tt-native-relay--edit-event last-command-event)))
+    (tt-native-relay--edit-event
+     (tt-native-relay--local-text-event last-command-event))))
 
 (defun tt-native-relay-delete-backward (count)
   "Delete COUNT local characters backward and relay DEL for each one."

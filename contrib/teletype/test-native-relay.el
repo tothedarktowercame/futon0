@@ -88,6 +88,29 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-shift-space-stays-in-the-local-draft ()
+  "Replay the S-SPC event that destroyed capture 20261215T113228."
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-mirror-last-snapshot
+         '(:input-region
+           (:kind agent-chat :text "I" :point 1 :revision "r"))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)) (erase-buffer) (insert "I"))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-max))
+          (cl-letf (((symbol-function 'tt-mirror-send-event)
+                     (lambda (&rest _) (error "S-SPC left local path")))
+                    ((symbol-function 'tt-native-relay--sync-point) #'ignore))
+            (let ((last-command-event 33554464)) ; S-SPC on phone2.
+              (tt-native-relay-type 1))
+            (should (equal (buffer-string) "I "))
+            (should (equal (plist-get tt-mirror--line-edit :text) "I "))))
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-long-local-line-keeps-the-window-unscrolled ()
   "Native wrapping overrides terminal truncation after every render."
   (let ((buffer (get-buffer-create "*tt-mirror*"))
