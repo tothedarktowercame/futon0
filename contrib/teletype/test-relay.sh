@@ -81,6 +81,20 @@ check "terminal keys use the authenticated input channel" '(t "d" 0)' \
 check "first snapshot reports connected" 't' \
   "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connected" (buffer-string)) t))')"
 
+# A browse request caused by mirror-frame input opens on the terminal.  The
+# advice is frame-scoped, malformed control messages are ignored, and no real
+# browser is launched in this test.
+emacsclient -s "$T" -e '(setq ttr-browsed nil tt-mirror-browse-url-function (lambda (url &rest _) (setq ttr-browsed url)))' >/dev/null
+check "browse-url handoff advice is active only while serving" 't' \
+  "$(emacsclient -s "$H" -e '(and (advice-member-p (function tt-mirror--browse-url) (quote browse-url)) t)')"
+emacsclient -s "$H" -e '(let ((last-event-frame tt-mirror--frame)) (browse-url "https://example.test/from-host"))' >/dev/null; sleep 0.4
+check "a mirror-frame URL opens through the terminal function" '"https://example.test/from-host"' \
+  "$(emacsclient -s "$T" -e 'ttr-browsed')"
+check "a desk-frame browse-url call keeps its original behavior" '("https://example.test/desk" (new-window))' \
+  "$(emacsclient -s "$H" -e '(let ((last-event-frame (quote desk)) called) (tt-mirror--browse-url (lambda (url &rest args) (setq called (list url args))) "https://example.test/desk" (quote new-window)) called)')"
+emacsclient -s "$T" -e '(progn (setq ttr-browsed nil) (tt-mirror--filter nil "(:browse 3)\n") (accept-process-output nil 0.1))' >/dev/null
+check "a malformed browse control line is ignored" 'nil' "$(emacsclient -s "$T" -e 'ttr-browsed')"
+
 # The public mode command always targets *tt-mirror*, even when evaluated
 # elsewhere.  Its inactive header is local UI, so advertised host size stays
 # unchanged while the picture is visibly dimmed.
@@ -569,6 +583,7 @@ check "C-x C-c leaves the host daemon alive"      'alive' "$(timeout 3 emacsclie
 check "host stopped serving"                       'nil' "$(timeout 3 emacsclient -s "$H" -e 'tt-mirror--server' || echo dead)"
 check "kill-terminal advice is removed on stop"   'nil' "$(emacsclient -s "$H" -e '(advice-member-p (function tt-mirror--kill-terminal) (quote save-buffers-kill-terminal))')"
 check "suspend advice is removed on stop"         '(nil nil)' "$(emacsclient -s "$H" -e '(list (advice-member-p (function tt-mirror--suspend) (quote suspend-frame)) (and (fboundp (quote suspend-tty)) (advice-member-p (function tt-mirror--suspend) (quote suspend-tty))))')"
+check "browse-url handoff advice is removed on stop" 'nil' "$(emacsclient -s "$H" -e '(advice-member-p (function tt-mirror--browse-url) (quote browse-url))')"
 check "terminal detached: no retry, no connection" '(nil nil nil)' "$(emacsclient -s "$T" -e '(list tt-mirror--want (timerp tt-mirror--retry-timer) (process-live-p tt-mirror--connection))')"
 check "and the share is off the screen"           '(nil nil "before")' "$(emacsclient -s "$T" -e '(list (get-buffer "*tt-mirror*") (get-buffer " *tt-mirror-mini*") (buffer-name (window-buffer (selected-window))))')"
 check "and says why"                               't' "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "stopped mirroring" (buffer-substring (max (point-min) (- (point-max) 300)) (point-max))) t))')"

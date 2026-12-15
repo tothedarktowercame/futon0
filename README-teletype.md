@@ -326,6 +326,12 @@ local, so `extra-keys.el`
   an active minibuffer. With input mode explicitly off, a header says that keys
   stay on the phone and the picture is dimmed; the status header is local UI and
   does not change the size advertised to the host.
+- **Opening links locally.** `browse-url` invoked by a command from the mirrored
+  frame sends the URL over the authenticated snapshot connection and opens it on
+  the phone instead of Zone. Desk-frame calls are unchanged. The terminal uses
+  `tt-mirror-browse-url-function`, which defaults to the phone's ordinary
+  `browse-url`; set it to `eww-browse-url` to keep links inside phone Emacs. C-]
+  then moves between EWW and the mirror as it does for any other local buffer.
 - **Latency.** Phone to Zone is about 250 ms there and back (pings over the tunnel,
   2026-12-14: 215-350 ms; ICMP alone averages 216 ms), and every key waits for it.
   Three things keep that from feeling worse than it is:

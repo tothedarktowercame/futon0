@@ -705,6 +705,29 @@ it redisplays, so the delay is not zero."
       (message "C-z: the mirror frame cannot be suspended")
     (apply original args)))
 
+(defvar tt-mirror-browse-url-max-length 8192
+  "Largest URL the host will hand to a mirror terminal.")
+
+(defun tt-mirror--browse-url (original url &rest args)
+  "Hand URL from the mirror frame to terminals; otherwise call ORIGINAL.
+ARGS are the ordinary optional arguments to `browse-url'."
+  (if (not (eq last-event-frame tt-mirror--frame))
+      (apply original url args)
+    (unless (and (stringp url)
+                 (<= (length url) tt-mirror-browse-url-max-length))
+      (user-error "tt-mirror: URL is not a bounded string"))
+    (let ((wire (concat (prin1-to-string (list :browse url)) "\n")) sent)
+      (dolist (client tt-mirror--clients)
+        (when (and (process-live-p client)
+                   (process-get client 'tt-mirror-authenticated))
+          (condition-case nil
+              (progn (process-send-string client wire) (setq sent t))
+            (error nil))))
+      (if sent
+          (progn (message "tt-mirror: opening URL on the phone") url)
+        (message "tt-mirror: no authenticated terminal to open URL")
+        nil))))
+
 (defun tt-mirror-serve (frame port)
   "Mirror FRAME to terminals connecting on localhost PORT."
   (tt-mirror--stop-serving)
@@ -726,6 +749,7 @@ it redisplays, so the delay is not zero."
         tt-mirror--timer (run-at-time 0 tt-mirror-interval #'tt-mirror--tick))
   (advice-add 'save-buffers-kill-terminal :around #'tt-mirror--kill-terminal)
   (advice-add 'suspend-frame :around #'tt-mirror--suspend)
+  (advice-add 'browse-url :around #'tt-mirror--browse-url)
   (when (fboundp 'suspend-tty)
     (advice-add 'suspend-tty :around #'tt-mirror--suspend))
   (add-hook 'post-command-hook #'tt-mirror--after-command)
@@ -736,6 +760,7 @@ it redisplays, so the delay is not zero."
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
   (advice-remove 'save-buffers-kill-terminal #'tt-mirror--kill-terminal)
   (advice-remove 'suspend-frame #'tt-mirror--suspend)
+  (advice-remove 'browse-url #'tt-mirror--browse-url)
   (when (fboundp 'suspend-tty)
     (advice-remove 'suspend-tty #'tt-mirror--suspend))
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
@@ -1552,6 +1577,18 @@ The host's bottom line goes to the local minibuffer window instead when
             (tt-mirror--draw-mini mw (aref lines last)
                                   (and in-own-mini cc))))))))
 
+(defvar tt-mirror-browse-url-function #'browse-url
+  "Function a terminal uses for a URL handed over by the mirror host.
+Set this to `eww-browse-url' to keep links inside the phone Emacs, or leave
+it as `browse-url' to follow the phone's normal browser configuration.")
+
+(defun tt-mirror--open-browse-url (url)
+  "Open a validated host URL through `tt-mirror-browse-url-function'."
+  (condition-case err
+      (funcall tt-mirror-browse-url-function url)
+    (error (message "tt-mirror: could not open host URL: %s"
+                    (error-message-string err)))))
+
 (defun tt-mirror--filter (proc string)
   "Read complete lines from STRING and safely draw the latest snapshot."
   (let ((buf (concat tt-mirror--partial string)) lines latest)
@@ -1570,6 +1607,14 @@ The host's bottom line goes to the local minibuffer window instead when
             (pcase (car-safe msg)
               (:pong (push (round (* 1000 (- (float-time) (nth 1 msg))))
                            tt-mirror--pings))
+              (:browse
+               (when (and (equal (length msg) 2)
+                          (stringp (cadr msg))
+                          (<= (length (cadr msg))
+                              tt-mirror-browse-url-max-length))
+                 ;; Opening EWW or an Android browser may select windows and
+                 ;; run hooks; leave the network process filter first.
+                 (run-at-time 0 nil #'tt-mirror--open-browse-url (cadr msg))))
               (:heartbeat
                (process-send-string proc (format "(:got %S)\n" (cadr msg))))
               (:bye (setq latest nil)
