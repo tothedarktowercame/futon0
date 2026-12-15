@@ -110,8 +110,11 @@ One word is treated as five characters."
 
 (defun tt-native-relay--edit-event (event)
   "Apply EVENT through tt-mirror's authoritative local line editor."
+  ;; During an idle handover the line editor intentionally refuses to start
+  ;; from its still-stale snapshot.  Ordinary tt-mirror falls back to the exact
+  ;; event path here; the indirect view must do the same, especially for RET.
   (unless (tt-mirror--line-edit-event event)
-    (user-error "tt-native-relay: host cursor is not in an editable input region"))
+    (tt-mirror-send-event event))
   (tt-native-relay--sync-point))
 
 (defun tt-native-relay-self-insert (count)

@@ -16,6 +16,28 @@
         (tt-native-relay-return)
         (should (equal (nreverse edited) '(97 97 127 return)))))))
 
+(ert-deftest tt-native-relay-falls-back-during-handover ()
+  (let (sent)
+    (cl-letf (((symbol-function 'tt-mirror--line-edit-event) (lambda (_event) nil))
+              ((symbol-function 'tt-mirror-send-event)
+               (lambda (event) (push event sent)))
+              ((symbol-function 'tt-native-relay--sync-point) #'ignore))
+      (tt-native-relay--edit-event 'return)
+      (should (equal sent '(return))))))
+
+(ert-deftest tt-native-relay-matching-host-text-ends-handover-before-ack ()
+  (let ((tt-mirror--line-edit
+         '(:text "complete" :revision "old" :commit-n 12))
+        cancelled)
+    (cl-letf (((symbol-function 'tt-mirror--snapshot-input-region)
+               (lambda (&optional _snap)
+                 '(:text "complete" :revision "new")))
+              ((symbol-function 'tt-mirror--cancel-line-edit)
+               (lambda () (setq cancelled t tt-mirror--line-edit nil))))
+      (tt-mirror--line-edit-reconcile '(:acked 11))
+      (should cancelled)
+      (should-not tt-mirror--line-edit))))
+
 (ert-deftest tt-native-relay-script-events ()
   (let (edited)
     (cl-letf (((symbol-function 'tt-native-relay--edit-event)

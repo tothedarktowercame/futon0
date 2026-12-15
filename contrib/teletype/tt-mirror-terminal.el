@@ -1136,6 +1136,13 @@ EVENT is the key just sent, number `tt-mirror--sent'."
            (commit (plist-get tt-mirror--line-edit :commit-n)))
       (cond
        ((and commit (>= acked commit)) (tt-mirror--cancel-line-edit))
+       ;; The host can publish the committed text before phoneclient's ack file
+       ;; advances.  Once that authoritative text matches, retaining and
+       ;; reapplying the local copy at the host's new cursor duplicates it.
+       ((and commit region
+             (equal (plist-get region :text)
+                    (plist-get tt-mirror--line-edit :text)))
+        (tt-mirror--cancel-line-edit))
        ((and (not commit)
              (not (equal (plist-get region :revision)
                          (plist-get tt-mirror--line-edit :revision))))
