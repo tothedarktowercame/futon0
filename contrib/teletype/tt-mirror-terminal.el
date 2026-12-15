@@ -1476,6 +1476,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror-type ()
   "Send the key just typed to the host."
   (interactive)
+  (tt-mirror-native--ensure-remote-selection)
   (let ((ev last-command-event))
     (cond
      ((or (mouse-event-p ev)
@@ -1542,6 +1543,85 @@ host frame, so send `C-x 1' there instead."
   "Split the selected phone-local window right without sending a host key."
   (interactive)
   (split-window-right))
+
+(defun tt-mirror-native-local-frame ()
+  "Create and select an ordinary Android-local frame."
+  (interactive)
+  (select-frame-set-input-focus (make-frame)))
+
+(defvar tt-mirror-native-local-prefix-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "f") #'tt-mirror-native-local-frame)
+    (define-key map (kbd "o") #'other-frame)
+    map)
+  "Explicit Android-local commands available from an attached frame.")
+
+(defun tt-mirror-native-type-sequence ()
+  "Send the complete local prefix sequence to the attached Zone frame."
+  (interactive)
+  (tt-mirror-native--ensure-remote-selection)
+  (mapc #'tt-mirror-send-event (append (this-command-keys-vector) nil)))
+
+(defvar tt-mirror-native-input-mode-map
+  (let ((map (make-sparse-keymap))
+        (remote-prefix (make-sparse-keymap))
+        (c-c-prefix (make-sparse-keymap)))
+    (define-key map [t] #'tt-mirror-type)
+    ;; A sparse keymap's [t] binding does not beat explicit global bindings.
+    ;; Name character/control events and ordinary terminal function events so
+    ;; an attached projection leaf cannot accidentally edit or navigate the
+    ;; private projection buffer locally.
+    (dotimes (event 128)
+      (define-key map (vector event) #'tt-mirror-type))
+    (dolist (event '(left right up down home end prior next insert delete
+                     backspace return tab backtab escape
+                     wheel-up wheel-down wheel-left wheel-right))
+      (define-key map (vector event) #'tt-mirror-type))
+    (define-key remote-prefix [t] #'tt-mirror-native-type-sequence)
+    (define-key c-c-prefix [t] #'tt-mirror-native-type-sequence)
+    (dotimes (event 128)
+      (define-key remote-prefix (vector event)
+                  #'tt-mirror-native-type-sequence)
+      (define-key c-c-prefix (vector event)
+                  #'tt-mirror-native-type-sequence))
+    (define-key c-c-prefix (kbd "l") tt-mirror-native-local-prefix-map)
+    ;; Prefixes known to the local Emacs must not resolve through its global
+    ;; map.  Consume the shortest complete prefix pair and send both events;
+    ;; longer host sequences continue naturally in the next command.
+    (define-key map (kbd "C-x") remote-prefix)
+    (define-key map (kbd "C-c") c-c-prefix)
+    (define-key map (kbd "C-h") remote-prefix)
+    (define-key map (kbd "ESC") remote-prefix)
+    map)
+  "Remote command map for native projection leaf buffers.")
+
+(define-minor-mode tt-mirror-native-input-mode
+  "Send ordinary commands from this projection leaf to its Zone frame."
+  :lighter " ⌨→host"
+  :keymap tt-mirror-native-input-mode-map)
+
+(defvar tt-mirror--requested-window-id nil
+  "Remote leaf most recently requested by the native frame embodiment.")
+
+(defun tt-mirror-native--ensure-remote-selection (&optional frame)
+  "Tell Zone which projected leaf is selected in attached FRAME."
+  (let* ((frame (or frame (selected-frame)))
+         (window (and (frame-live-p frame) (frame-selected-window frame)))
+         (id (and window
+                  (window-parameter window 'tt-mirror-remote-window-id))))
+    (when (and id (frame-parameter frame 'tt-mirror-projection-key)
+               (process-live-p tt-mirror--connection)
+               (not (equal id tt-mirror--requested-window-id)))
+      (process-send-string tt-mirror--connection
+                           (format "(:select-window %S)\n" id))
+      (setq tt-mirror--requested-window-id id))))
+
+(defun tt-mirror-native--selection-change (frame)
+  "Propagate selection changes from an attached local FRAME."
+  (tt-mirror-native--ensure-remote-selection frame))
+
+(add-hook 'window-selection-change-functions
+          #'tt-mirror-native--selection-change)
 
 (defvar tt-mirror-input-mode-map
   (let ((map (make-sparse-keymap)))

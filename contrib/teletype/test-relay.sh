@@ -75,6 +75,15 @@ check "native frame rolls back a failed topology update exactly" '(error 2 ("alp
 check "native minibuffer grows and shrinks without touching a leaf" '("alpha" "Prompt: candidate" bold 2 "alpha" "message" 1 t)' \
   "$(emacs --batch -Q -L "$HERE" -l tt-mirror-native-frame.el --eval '(let* ((frame (selected-frame)) (original-mini (window-buffer (minibuffer-window frame))) (prompt (concat "Prompt: " (propertize "candidate" (quote face) (quote bold)))) (snapshot (list :host-id "h" :frame-id "f" :selected-window-id "w" :tree (list :type (quote leaf) :edges (list 0 0 80 23) :window-id "w") :windows (list (list :id "w" :buffer-id "b" :rows (list "alpha") :mode-line-present nil)) :minibuffer-active t :minibuffer-selected t :minibuffer prompt :minibuffer-point (length prompt) :mini-rows 2)) first second) (tt-mirror-native-apply-frame frame snapshot) (setq first (list (with-current-buffer (window-buffer (frame-root-window frame)) (buffer-string)) (with-current-buffer (window-buffer (minibuffer-window frame)) (buffer-substring-no-properties (point-min) (point-max))) (with-current-buffer (window-buffer (minibuffer-window frame)) (get-text-property 9 (quote face))) (window-total-height (minibuffer-window frame)))) (setq snapshot (plist-put snapshot :minibuffer-active nil) snapshot (plist-put snapshot :minibuffer-selected nil) snapshot (plist-put snapshot :echo "message") snapshot (plist-put snapshot :mini-rows 1)) (tt-mirror-native-apply-frame frame snapshot) (setq second (list (with-current-buffer (window-buffer (frame-root-window frame)) (buffer-string)) (with-current-buffer (window-buffer (minibuffer-window frame)) (buffer-string)) (window-total-height (minibuffer-window frame)))) (tt-mirror-native-detach-frame frame) (prin1 (append first second (list (eq (window-buffer (minibuffer-window frame)) original-mini)))))' 2>/dev/null || echo missing)"
 
+check "native leaves keep ordinary commands remote behind an explicit local prefix" '(tt-mirror-type tt-mirror-native-local-frame other-frame)' \
+  "$(emacs --batch -Q -L "$HERE" -l tt-mirror-terminal.el --eval '(with-temp-buffer (tt-mirror-native-input-mode 1) (prin1 (list (key-binding (kbd "a")) (key-binding (kbd "C-c l f")) (key-binding (kbd "C-c l o")))))' 2>/dev/null || echo missing)"
+
+check "native C-x commands are sent as complete remote prefix pairs" '(tt-mirror-native-type-sequence tt-mirror-native-type-sequence tt-mirror-native-type-sequence)' \
+  "$(emacs --batch -Q -L "$HERE" -l tt-mirror-terminal.el --eval '(with-temp-buffer (tt-mirror-native-input-mode 1) (prin1 (list (key-binding (kbd "C-x 1")) (key-binding (kbd "C-x b")) (key-binding (kbd "M-x")))))' 2>/dev/null || echo missing)"
+
+check "native leaf selection is sent by stable remote window id" '"(:select-window \"w2\")"' \
+  "$(emacs --batch -Q -L "$HERE" -l tt-mirror-terminal.el --eval '(let* ((frame (selected-frame)) (window (selected-window)) (tt-mirror--connection (quote fake)) sent) (set-frame-parameter frame (quote tt-mirror-projection-key) (cons "h" "f")) (set-window-parameter window (quote tt-mirror-remote-window-id) "w2") (cl-letf (((symbol-function (quote process-live-p)) (lambda (_) t)) ((symbol-function (quote process-send-string)) (lambda (_ text) (setq sent (string-trim-right text))))) (tt-mirror-native--ensure-remote-selection frame)) (prin1 sent))' 2>/dev/null || echo missing)"
+
 # A connection must authenticate before it can type or receive a snapshot.
 curl -sS --max-time 1 -X POST --data-binary $'(:key 112)\n(:key 119)\n(:key 110)\n' \
   "http://127.0.0.1:$PORT/" >/dev/null 2>&1
@@ -100,7 +109,7 @@ check "host transport processes do not query on exit" '(nil nil nil)' \
 check "phoneclient control is private and no-query" '(t 384 nil)' \
   "$(emacsclient -s "$H" -e '(and (boundp (quote tt-mirror--phoneclient-control)) (process-live-p tt-mirror--phoneclient-control) (list (eq (process-type tt-mirror--phoneclient-control) (quote network)) (file-modes tt-mirror--phoneclient-socket) (process-query-on-exit-flag tt-mirror--phoneclient-control))))' 2>/dev/null || echo nil)"
 check "host filter has no frame selection or key write" '(nil nil nil)' \
-  "$(emacsclient -s "$H" -e '(let ((body (prin1-to-string (symbol-function (quote tt-mirror--host-line))))) (list (and (string-match-p "select-frame" body) t) (and (string-match-p "select-window" body) t) (and (string-match-p "KEY %" body) t)))')"
+  "$(emacsclient -s "$H" -e '(let ((body (prin1-to-string (symbol-function (quote tt-mirror--host-line))))) (list (and (string-match-p "(select-frame\\_>" body) t) (and (string-match-p "(select-window\\_>" body) t) (and (string-match-p "KEY %" body) t)))')"
 check "serving does not merge terminal keyboards" 'nil' \
   "$(emacsclient -s "$H" -e 'multiple-terminals-merge-keyboards')"
 

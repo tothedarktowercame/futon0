@@ -62,6 +62,8 @@
         (set-window-point window (point))
         (set-window-start window (point-min) t)))
     (set-window-parameter window 'tt-mirror-remote-window-id id)
+    (when (fboundp 'tt-mirror-native-input-mode)
+      (with-current-buffer buffer (tt-mirror-native-input-mode 1)))
     window))
 
 (defun tt-mirror-native--remote-span (tree axis)

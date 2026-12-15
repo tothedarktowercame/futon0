@@ -441,3 +441,34 @@ Relay passed 211/211, mirror 7/7, phoneclient 10/10, check-parens and
 warning-fatal byte compilation passed.
 
 DONE: D2d `c63dd10cd79454ef3e28d77fb3bc2458e04b5676`.
+
+### D2e -- explicit local/remote command targets
+
+Status: **DONE**, 2026-12-15.
+
+Native projection leaves now carry a dedicated input mode whose effective
+bindings, rather than a sparse `[t]` assumption, explicitly route character,
+control, Meta-prefix and common terminal function events to Zone.  Ordinary
+`C-x` commands, `M-x`, `C-c C-c`, navigation and editing are therefore remote.
+The shortest complete prefix pair is sent together and longer Zone key
+sequences continue normally.  Android-local authority is explicit under
+`C-c l`: `C-c l f` creates a separate ordinary local frame and `C-c l o`
+moves among local frames.  The old hard-coded local `C-x 0/1/2/3` carve-out is
+not installed in native leaves.
+
+Selecting a real native leaf sends its stable remote window id on the
+authenticated snapshot channel.  Only the keyboard owner may request the
+change.  Zone resolves the id within the dedicated mirrored frame and uses
+`set-frame-selected-window`, so neither the network filter nor the handler
+calls `select-frame` or `select-window`, and a desk frame's global selection is
+not changed.
+
+The focused gates inspect effective bindings with the minor mode active (the
+check which exposed and then prevented accidental local `self-insert`), verify
+complete remote prefix dispatch, and observe the exact stable-id selection
+message.  The existing two-leaf native-frame gate supplies the side-by-side
+remote-window witness; the explicit local-frame target is outside that frame's
+projection contract.  Relay passed 214/214, mirror 7/7, phoneclient 10/10,
+check-parens and warning-fatal byte compilation passed.
+
+DONE: D2e commit to be recorded in the commit carrying this entry.

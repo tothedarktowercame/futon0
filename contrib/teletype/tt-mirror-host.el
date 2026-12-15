@@ -1495,11 +1495,30 @@ phoneclient closes it when its bounded key queue overflows."
                (cl-pushnew id tt-mirror--keyboard-requests :test #'equal)
                (message "tt-mirror: viewer %s requests the keyboard; run M-x tt-mirror-grant-keyboard"
                         id))))
+          (:select-window
+           (when (and (= (length msg) 2) (stringp (cadr msg))
+                      (equal (process-get proc 'tt-mirror-client-id)
+                             tt-mirror--keyboard-owner))
+             (tt-mirror--select-projection-window (cadr msg))))
           (:size
            (let ((cols (plist-get msg :cols)) (lines (plist-get msg :lines)))
              (when (and (= (length msg) 6) (integerp cols) (integerp lines)
                         (<= 1 cols 1000) (<= 1 lines 1000))
                (tt-mirror--resize cols lines)))))))))
+
+(defun tt-mirror--select-projection-window (window-id)
+  "Select WINDOW-ID inside the mirrored frame without selecting that frame."
+  (let ((window (car (rassoc window-id tt-mirror--window-ids))))
+    (when (and (window-live-p window)
+               (eq (window-frame window) tt-mirror--frame))
+      (set-frame-selected-window tt-mirror--frame window 'norecord)
+      (unless tt-mirror--tick-soon
+        (setq tt-mirror--tick-soon
+              (run-at-time 0 nil
+                           (lambda ()
+                             (setq tt-mirror--tick-soon nil)
+                             (tt-mirror--tick)))))
+      t)))
 
 (defun tt-mirror--host-filter (proc string)
   "Commit complete lines from STRING, then safely dispatch each one."
