@@ -317,10 +317,15 @@ local, so `extra-keys.el`
   further events are rejected with an "input queue full; key dropped" message.
   Quitting discards the queue.
 - **Where keys go.** `tt-mirror-input-mode` always targets `*tt-mirror*`, even when
-  invoked from another buffer. With input mode off, a header says that keys stay
-  on the phone and the picture is dimmed; C-] turns host input back on and removes
-  both cues. The status header is local UI and does not change the size advertised
-  to the host.
+  invoked from another buffer. Its catch-all keymap is buffer-local, so it can
+  send keys only while a window showing `*tt-mirror*` is selected. While mirroring,
+  C-] moves from that window to the most recently used phone-local window (or the
+  buffer that `tt-mirror-start` replaced), and from a local window back to the
+  existing mirror window. This makes local EWW and other phone apps usable beside
+  the host without toggling or reconnecting; C-] retains its normal abort role in
+  an active minibuffer. With input mode explicitly off, a header says that keys
+  stay on the phone and the picture is dimmed; the status header is local UI and
+  does not change the size advertised to the host.
 - **Latency.** Phone to Zone is about 250 ms there and back (pings over the tunnel,
   2026-12-14: 215-350 ms; ICMP alone averages 216 ms), and every key waits for it.
   Three things keep that from feeling worse than it is:

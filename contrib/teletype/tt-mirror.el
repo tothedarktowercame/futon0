@@ -1139,6 +1139,12 @@ The pty owner applies TIOCSWINSZ and sends SIGWINCH back to Emacs."
 
 (defvar tt-mirror--connection nil "The connection to the host.")
 (defvar tt-mirror--want nil "Non-nil while `tt-mirror-start' should keep things up.")
+(defvar tt-mirror--local-window nil
+  "Most recently used phone-local window while mirroring.")
+(defvar tt-mirror--local-c-bracket-binding nil
+  "Binding C-] had before mirror view navigation was enabled.")
+(defvar tt-mirror--saved-buffer nil
+  "Phone-local buffer replaced by the mirror, restored on quitting.")
 (defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
 (defvar tt-mirror--queued-events nil "Events typed while reconnecting, oldest first.")
 (defvar tt-mirror-input-queue-limit 256
@@ -1741,8 +1747,12 @@ different local file.")
     (tt-mirror--start-input token client-id port)
     (run-at-time 0.5 nil #'tt-mirror-send-size)
     (when (called-interactively-p 'any)
-      (pop-to-buffer "*tt-mirror*")
-      (tt-mirror-input-mode 1))
+      (setq tt-mirror--saved-buffer (window-buffer (selected-window))
+            tt-mirror--local-window (selected-window)
+            tt-mirror--local-c-bracket-binding (key-binding (kbd "C-]")))
+      (switch-to-buffer "*tt-mirror*")
+      (tt-mirror-input-mode 1)
+      (tt-mirror-navigation-mode 1))
     proc))
 
 ;;;; Terminal side: input
@@ -1880,7 +1890,7 @@ window (see `tt-mirror-own-minibuffer')."
     (dolist (area '(tab-bar tool-bar menu-bar mode-line header-line
                     vertical-scroll-bar horizontal-scroll-bar))
       (define-key map (vector area) nil))
-    (define-key map (kbd "C-]") #'tt-mirror-input-mode)
+    (define-key map (kbd "C-]") #'tt-mirror-switch-view)
     map)
   "Every key goes to the host, except C-] and clicks on the bars.")
 
@@ -1896,7 +1906,7 @@ window (see `tt-mirror-own-minibuffer')."
           (face-remap-remove-relative tt-mirror--inactive-face-remap)
           (setq tt-mirror--inactive-face-remap nil)))
     (setq-local header-line-format
-                (propertize " keys stay on the phone — C-] sends them to the host "
+                (propertize " keys stay on the phone — C-] opens the local buffer "
                             'face 'header-line))
     (unless tt-mirror--inactive-face-remap
       (setq tt-mirror--inactive-face-remap
@@ -1921,6 +1931,62 @@ window (see `tt-mirror-own-minibuffer')."
     (tt-mirror--buffer-input-mode
      (if (null arg) 'toggle arg))))
 
+(defvar tt-mirror-navigation-mode-map
+  (let ((map (make-sparse-keymap)))
+    (define-key map (kbd "C-]") #'tt-mirror-switch-view)
+    map)
+  "Keys that move between the mirror and phone-local windows.")
+
+(define-minor-mode tt-mirror-navigation-mode
+  "Globally expose the mirror/local view switch while mirroring."
+  :global t
+  :lighter nil
+  :keymap tt-mirror-navigation-mode-map)
+
+(defun tt-mirror--local-window ()
+  "Return the most recently used live non-mirror window on this frame."
+  (let (candidates)
+    (dolist (w (window-list (selected-frame) 'no-minibuffer))
+      (unless (equal (buffer-name (window-buffer w)) "*tt-mirror*")
+        (push w candidates)))
+    (car (sort candidates
+               (lambda (a b) (> (window-use-time a) (window-use-time b)))))))
+
+(defun tt-mirror-switch-view ()
+  "Move between `*tt-mirror*' and a phone-local window.
+The host input map is buffer-local, so selecting the local side is also the
+authority boundary: ordinary keys there never enter the mirror transport."
+  (interactive)
+  (cond
+   ((minibufferp (window-buffer (selected-window)))
+    (if (commandp tt-mirror--local-c-bracket-binding)
+        (call-interactively tt-mirror--local-c-bracket-binding)
+      (abort-recursive-edit)))
+   ((equal (buffer-name (window-buffer (selected-window))) "*tt-mirror*")
+    (let ((local (or (and (window-live-p tt-mirror--local-window)
+                          (not (equal (buffer-name
+                                       (window-buffer tt-mirror--local-window))
+                                      "*tt-mirror*"))
+                          tt-mirror--local-window)
+                     (tt-mirror--local-window))))
+      (if local
+          (select-window local)
+        (switch-to-buffer
+         (if (buffer-live-p tt-mirror--saved-buffer)
+             tt-mirror--saved-buffer
+           (other-buffer (current-buffer) t))))
+      (setq tt-mirror--local-window (selected-window))
+      (message "tt-mirror: keys stay on the phone; C-] returns to the host")))
+   (t
+    (setq tt-mirror--saved-buffer (window-buffer (selected-window))
+          tt-mirror--local-window (selected-window))
+    (let ((mirror-window (get-buffer-window "*tt-mirror*" (selected-frame))))
+      (if mirror-window
+          (select-window mirror-window)
+        (switch-to-buffer (get-buffer-create "*tt-mirror*"))))
+    (tt-mirror-input-mode 1)
+    (message "tt-mirror: keys go to the host; C-] returns to the phone"))))
+
 ;;;; Terminal side: staying connected
 ;;;
 ;;; A phone drops connections whenever the network changes or Android
@@ -1935,9 +2001,6 @@ window (see `tt-mirror-own-minibuffer')."
 (defvar tt-mirror-hide-menu-bar t
   "Non-nil means hide this frame's menu bar while `tt-mirror-start' runs.
 The host frame has its own; the line is better given to the mirror.")
-
-(defvar tt-mirror--saved-buffer nil
-  "The buffer `tt-mirror-start' replaced, shown again on quitting.")
 
 (defvar tt-mirror--saved-menu-bar nil
   "(FRAME . MENU-BAR-LINES) to restore on `tt-mirror-quit'.")
@@ -2018,6 +2081,8 @@ The host frame has its own; the line is better given to the mirror.")
 Opens an ssh tunnel to `tt-mirror-ssh-host', shows *tt-mirror* with
 input on, and reconnects whenever the tunnel or connection drops."
   (interactive (list (read-number "Port: " tt-mirror-default-port)))
+  (unless tt-mirror-navigation-mode
+    (setq tt-mirror--local-c-bracket-binding (key-binding (kbd "C-]"))))
   (setq tt-mirror--want t
         tt-mirror--port (or port tt-mirror-default-port)
         tt-mirror--tunnel-failure-reported nil
@@ -2029,12 +2094,14 @@ input on, and reconnects whenever the tunnel or connection drops."
           (cons (selected-frame) (frame-parameter nil 'menu-bar-lines)))
     (set-frame-parameter nil 'menu-bar-lines 0))
   (tt-mirror--ensure)
-  (unless (equal (buffer-name) "*tt-mirror*")
-    (setq tt-mirror--saved-buffer (current-buffer)))
+  (unless (equal (buffer-name (window-buffer (selected-window))) "*tt-mirror*")
+    (setq tt-mirror--saved-buffer (window-buffer (selected-window))
+          tt-mirror--local-window (selected-window)))
   ;; This is a terminal application, not an auxiliary buffer.  In
   ;; particular, `pop-to-buffer' may split the phone's only window.
   (switch-to-buffer (get-buffer-create "*tt-mirror*"))
-  (tt-mirror-input-mode 1))
+  (tt-mirror-input-mode 1)
+  (tt-mirror-navigation-mode 1))
 
 (defun tt-mirror--detach (&optional why)
   "Stop mirroring and give this Emacs its keys back; show WHY."
@@ -2055,6 +2122,9 @@ screen read as still being attached (2026-12-14)."
              (other-buffer mirror t (window-frame w)))))
       (kill-buffer mirror)))
   (setq tt-mirror--saved-buffer nil)
+  (tt-mirror-navigation-mode -1)
+  (setq tt-mirror--local-window nil
+        tt-mirror--local-c-bracket-binding nil)
   (setq tt-mirror--want nil tt-mirror--connected nil
         tt-mirror--queued-events nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))

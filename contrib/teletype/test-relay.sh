@@ -8,7 +8,8 @@ set -u
 HERE=${TT_MIRROR_TEST_HERE:-$(cd "$(dirname "$0")" && pwd)}
 CACHE=$(mktemp -d /tmp/tt-relay-cache.XXXXXX)
 export TT_MIRROR_CACHE_DIRECTORY=$CACHE
-H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(( 20000 + $$ % 20000 )); SLOW_PID= ; K= ; U= ; R= ; M= ; Q= ; V= ; DESK=
+free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'; }
+H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(free_port); SLOW_PID= ; K= ; U= ; R= ; M= ; Q= ; V= ; DESK=
 fail=0
 check() {  # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: $2"; echo "     got:  $3"; fail=1; fi
@@ -34,7 +35,6 @@ send() { emacsclient -s "$H" -e '(select-frame tt-mirror--frame)' >/dev/null; em
 hostbuf() { emacsclient -s "$H" -e "(with-current-buffer \"$1\" (buffer-substring-no-properties (point-min) (point-max)))"; }
 mirror() { emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (buffer-substring-no-properties (point-min) (point-max)))'; }
 mirrorline() { emacsclient -s "$T" -e "(with-current-buffer \"*tt-mirror*\" (save-excursion (goto-char (point-min)) (forward-line $(($1 - 1))) (buffer-substring-no-properties (line-beginning-position) (line-end-position))))"; }
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'; }
 
 emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" \
   --eval '(setq tt-mirror-hello-timeout 0.5)' \
@@ -580,7 +580,20 @@ check "host stop removes phoneclient and private files" '(t nil) gone gone' \
 # after the first authenticated snapshot marks both channels connected.
 Q=ttr-delay-host-$$; V=ttr-delay-term-$$; QPORT=$(free_port)
 emacs -Q --daemon="$V" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
-emacsclient -s "$V" -e "(progn (setq tt-mirror-ssh-host nil) (tt-mirror-start $QPORT))" >/dev/null
+emacsclient -s "$V" -e "(progn (setq tt-mirror-ssh-host nil) (set-window-buffer (selected-window) (get-buffer-create \"phone-home\")) (with-selected-window (selected-window) (erase-buffer) (tt-mirror-start $QPORT)))" >/dev/null
+check "mirror navigation is scoped and starts on the host side" '(t "*tt-mirror*" t tt-mirror-type)' \
+  "$(emacsclient -s "$V" -e '(with-selected-window (selected-window) (list tt-mirror-navigation-mode (buffer-name) tt-mirror--buffer-input-mode (lookup-key tt-mirror-input-mode-map [t])))')"
+emacsclient -s "$V" -e '(tt-mirror-switch-view)' >/dev/null
+check "C-] view switch gives ordinary keys to a phone-local buffer" '("phone-home" nil self-insert-command tt-mirror-switch-view)' \
+  "$(emacsclient -s "$V" -e '(with-selected-window (selected-window) (list (buffer-name) tt-mirror--buffer-input-mode (key-binding "a") (key-binding (kbd "C-]"))))')"
+emacsclient -s "$V" -e '(with-selected-window (selected-window) (insert "local-only"))' >/dev/null
+emacsclient -s "$V" -e '(tt-mirror-switch-view)' >/dev/null
+check "the phone-local switch returns to the existing mirror" '("*tt-mirror*" "local-only")' \
+  "$(emacsclient -s "$V" -e '(list (buffer-name (window-buffer (selected-window))) (with-current-buffer "phone-home" (buffer-string)))')"
+check "C-] keeps its prior minibuffer command" 't' \
+  "$(emacsclient -s "$V" -e '(let ((tt-mirror--local-c-bracket-binding (quote ttr-old-c-bracket)) called) (cl-letf (((symbol-function (quote minibufferp)) (lambda (&optional _) t)) ((symbol-function (quote ttr-old-c-bracket)) (lambda () (interactive) (setq called t)))) (tt-mirror-switch-view) called))')"
+check "side-by-side switching selects windows without replacing either" '("phone-local" "*tt-mirror*" "phone-local" "*tt-mirror*")' \
+  "$(emacsclient -s "$V" -e '(let* ((mirror (selected-window)) (local (split-window-right))) (set-window-buffer local (get-buffer-create "phone-local")) (setq tt-mirror--local-window local) (tt-mirror-switch-view) (let ((first (buffer-name (window-buffer (selected-window)))) (mirror-buffer (buffer-name (window-buffer mirror))) (local-buffer (buffer-name (window-buffer local)))) (tt-mirror-switch-view) (prog1 (list first (buffer-name (window-buffer (selected-window))) local-buffer mirror-buffer) (delete-other-windows)))))')"
 emacsclient -s "$V" -e '(let ((tt-mirror-input-queue-limit 3)) (dolist (e (string-to-list "abcd")) (tt-mirror-send-event e)))' >/dev/null
 check "keys wait bounded and without local echo while connecting" '("abc" nil t t)' \
   "$(emacsclient -s "$V" -e '(list (concat tt-mirror--queued-events) tt-mirror--predictions (with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connecting…" (buffer-string)) t)) (with-current-buffer "*Messages*" (and (string-match-p "input queue full; key dropped" (buffer-string)) t)))')"
@@ -594,13 +607,13 @@ sleep 3
 check "queued connecting keys arrive in order after the first snapshot" '("abc" 0 t)' \
   "($(emacsclient -s "$Q" -e '(with-current-buffer "*scratch*" (buffer-substring-no-properties (point-min) (point-max)))') $(emacsclient -s "$V" -e '(length tt-mirror--queued-events)') $(emacsclient -s "$V" -e '(with-current-buffer "*Messages*" (let ((text (buffer-string))) (and (string-match "tt-mirror: connecting…" text) (string-match "tt-mirror: connected" text (match-end 0)) t)))'))"
 emacsclient -s "$V" -e '(tt-mirror-quit)' >/dev/null
-check "quit drops any queued input" 'nil' "$(emacsclient -s "$V" -e 'tt-mirror--queued-events')"
+check "quit drops queued input and removes navigation" '(nil nil)' "$(emacsclient -s "$V" -e '(list tt-mirror--queued-events tt-mirror-navigation-mode)')"
 emacsclient -s "$Q" -e '(kill-emacs)' >/dev/null 2>&1; Q=
 emacsclient -s "$V" -e '(kill-emacs)' >/dev/null 2>&1; V=
 
 # Kill a helper in its own mirror so this destructive lifecycle check cannot
 # perturb the longstanding relay/P3 sequence above.
-K=ttr-helper-host-$$; U=ttr-helper-term-$$; KPORT=$((PORT + 2))
+K=ttr-helper-host-$$; U=ttr-helper-term-$$; KPORT=$(free_port)
 emacs -Q --daemon="$K" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacs -Q --daemon="$U" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$K" -e "(tt-mirror-host-start $KPORT 50 12)" >/dev/null
@@ -616,7 +629,7 @@ emacsclient -s "$U" -e '(kill-emacs)' >/dev/null 2>&1; U=
 
 # Every startup stage rolls back resources.  Five missing-helper failures and
 # a late port-conflict failure exercise both ends of the transaction.
-R=ttr-rollback-$$; RPORT=$((PORT + 4))
+R=ttr-rollback-$$; RPORT=$(free_port)
 emacs -Q --daemon="$R" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 ROLLBACK=$(emacsclient -s "$R" -e "(let (errors) (dotimes (_ 5) (push (condition-case e (let ((tt-mirror--phoneclient-program \"/no/such/phoneclient\")) (tt-mirror-host-start $RPORT) \"no-error\") (error (error-message-string e))) errors)) (list (length (seq-filter (lambda (s) (string-match-p \"phoneclient executable\" s)) errors)) (seq-count (lambda (p) (string-prefix-p \"tt-mirror-phoneclient\" (process-name p))) (process-list)) (frame-live-p tt-mirror--frame)))")
 check "repeated early startup failures roll back and name the step" '(5 0 nil) no-files' \
@@ -640,7 +653,7 @@ tmux kill-session -t "$L" 2>/dev/null; L=
 
 # Forced redisplay gets its own daemon, so a slow tmux startup cannot consume
 # any of its bound or make the two checks fail together.
-M=ttr-m1-$$; MPORT=$((PORT + 5))
+M=ttr-m1-$$; MPORT=$(free_port)
 emacs -Q --daemon="$M" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$M" -e "(tt-mirror-host-start $MPORT 250 80)" >/dev/null
 M_PID=$(emacsclient -s "$M" -e '(emacs-pid)' | tr -dc '0-9')
