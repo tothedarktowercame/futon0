@@ -247,21 +247,45 @@ whole draft for an ordinary insertion, deletion, or motion."
               (tt-mirror--line-edit-schedule))
             t))))))
 
+(defun tt-native-relay--continue-after-commit ()
+  "Keep editing locally while the preceding draft revision is in flight.
+
+The numbered commit becomes a redraw barrier.  The new speculative revision
+starts from exactly what Android displayed, then rebases onto the host prompt
+when that barrier is acknowledged."
+  (when-let* ((commit (and tt-mirror--line-edit
+                           (plist-get tt-mirror--line-edit :commit-n))))
+    (let ((old tt-mirror--line-edit))
+      (setq tt-native-relay--render-barrier commit
+            tt-mirror--line-edit
+            (list :kind (plist-get old :kind)
+                  :revision :speculative
+                  :base (plist-get old :text)
+                  :text (plist-get old :text)
+                  :painted (plist-get old :painted)
+                  :host-point (plist-get old :point)
+                  :buffer-start (plist-get old :buffer-start)
+                  :point (plist-get old :point)
+                  :undo (plist-get old :undo)
+                  :speculative t)))))
+
 (defun tt-native-relay--edit-event (event)
   "Apply EVENT through tt-mirror's authoritative local line editor."
   ;; During an idle handover the line editor intentionally refuses to start
   ;; from its still-stale snapshot.  Ordinary tt-mirror falls back to the exact
   ;; event path here; the indirect view must do the same, especially for RET.
-  (let* ((operation (tt-mirror--line-edit-operation event))
-         (owned (if (eq operation :return)
-                    (tt-mirror--line-edit-event event)
-                  (tt-native-relay--native-operation operation))))
-    (unless owned (tt-mirror-send-event event))
-    (when (and owned (not tt-native-relay-idle-handover)
-               (not (memq event (list ?\C-m 'return))))
-      (when (timerp tt-mirror--line-edit-timer)
-        (cancel-timer tt-mirror--line-edit-timer))
-      (setq tt-mirror--line-edit-timer nil)))
+  (let* ((operation (tt-mirror--line-edit-operation event)))
+    (when (and operation (not (eq operation :return)))
+      (tt-native-relay--continue-after-commit))
+    (let ((owned (if (eq operation :return)
+                     (tt-mirror--line-edit-event event)
+                   (tt-native-relay--native-operation operation))))
+      (unless owned (tt-mirror-send-event event))
+      (when (and owned (not tt-native-relay-idle-handover)
+                 (not (memq event (list ?\C-m 'return))))
+        (when (timerp tt-mirror--line-edit-timer)
+          (cancel-timer tt-mirror--line-edit-timer))
+        (setq tt-mirror--line-edit-timer nil))))
   (tt-native-relay--sync-point))
 
 (defun tt-native-relay-self-insert (count)

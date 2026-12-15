@@ -264,6 +264,47 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-deletion-during-handover-does-not-reappear ()
+  "A correction after idle flush remains locally authoritative."
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-native-relay--render-barrier nil)
+        (tt-mirror--line-edit
+         '(:kind agent-chat :revision "r0" :base "" :text "alpha beta"
+           :painted "alpha beta" :host-point 0 :buffer-start 1 :point 10
+           :commit-n 7))
+        rendered)
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (insert "alpha beta"))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-max))
+          (cl-letf (((symbol-function 'tt-native-relay--sync-point) #'ignore))
+            (tt-native-relay-delete-backward-word 1))
+          (should (= tt-native-relay--render-barrier 7))
+          (should (plist-get tt-mirror--line-edit :speculative))
+          (should (equal (buffer-string) "alpha "))
+          ;; The snapshot that caused the observed reappearance is suppressed.
+          (tt-native-relay--render
+           (lambda (_snapshot) (setq rendered t))
+           '(:acked 6 :input-region
+             (:kind agent-chat :text "alpha beta" :point 10 :revision "r0")))
+          (should-not rendered)
+          (should (equal (buffer-string) "alpha "))
+          ;; Once the old revision lands, the correction is rebased, not lost.
+          (tt-native-relay--render
+           (lambda (_snapshot) (setq rendered t))
+           '(:acked 7 :input-region
+             (:kind agent-chat :text "alpha beta" :point 10 :revision "r1")))
+          (should rendered)
+          (should (equal (plist-get tt-mirror--line-edit :text) "alpha ")))
+      (setq tt-native-relay--render-barrier nil)
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-return-queues-atomically-while-disconnected ()
   (let ((tt-mirror--line-edit
          '(:base "" :text "offline" :point 7 :commit-n nil))

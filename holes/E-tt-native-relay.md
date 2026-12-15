@@ -198,3 +198,15 @@ same local operation engine as Backspace and word deletion.  A retained test
 performs `C-a`, forward deletion, `C-k`, and subsequent insertion with every
 transport call made fatal, and the idempotent binding table pins all three
 physical bindings.
+
+## Post-closure repair: corrections remain local across idle handover
+
+Joe's deletion trace exposed a deeper boundary than key routing.  Once the
+idle timer had assigned the current draft a commit number, a correction typed
+before its acknowledgement fell back to remote input; an older snapshot could
+therefore restore the deleted text.  Any edit arriving during that interval
+now promotes the in-flight commit to a redraw barrier and immediately opens a
+new speculative local revision over the displayed text.  When the old revision
+is acknowledged, the correction rebases onto it instead of disappearing.  The
+retained test deletes a word after commit 7, proves snapshot ack 6 cannot draw,
+then proves ack 7 preserves the deletion.
