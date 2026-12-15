@@ -416,4 +416,4 @@ two-leaf registry exactly restored.  The full relay suite passed 210/210;
 mirror passed 7/7; phoneclient passed 10/10; check-parens and warning-fatal
 byte compilation passed.
 
-DONE: D2c commit to be recorded in the commit carrying this entry.
+DONE: D2c `f6b205c2519157dd82505c9f03e98a4ec3fae23a`.
