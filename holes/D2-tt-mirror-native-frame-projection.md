@@ -33,7 +33,19 @@ consume the same transport without changing its event meanings.
 
 ## 1. Correspondence contract
 
-### Unit crossing the boundary
+### Object hierarchy and unit crossing the boundary
+
+D2 adds one level above Emacs's existing display hierarchy:
+
+```text
+Host -> Frame -> Window tree -> displayed Buffer
+```
+
+A host identifies one Emacs instance and publishes its available frames.  A
+projection maps one frame on that host to one local Android frame.  Below that
+boundary, ordinary Emacs structure applies: the host frame owns its window
+tree, and each leaf window displays whichever host buffer that frame assigns.
+Frames are never routed through buffers.
 
 The transmitted unit is a versioned observation of one Zone frame:
 
@@ -46,7 +58,8 @@ RemoteFrame {
 
 The observation is complete enough to reproduce the frame's visible structure
 and route input, but it is not the frame object and does not claim Lisp object
-identity across processes.
+identity across processes.  Its identity is `(host-id, remote-frame-id)`; a
+bare frame id is not globally meaningful.
 
 ### What must be preserved
 
@@ -117,18 +130,25 @@ in exchange for independent viewport, display properties, cursor and draft
 state.  Sharing one local backing buffer can be considered later only if three
 real cases demonstrate that it is needed and safe.
 
-### Embodiment decision: a dedicated projection frame
+### Embodiment decision: frame-to-frame projection
 
 Joe's initial model is **jacking in** to the remote Emacs.  D2 therefore uses a
-dedicated Android projection frame: while jacked in, that frame's complete
-ordinary window tree embodies the selected Zone frame, and its minibuffer
-embodies the Zone frame's minibuffer/echo area.  This makes ownership explicit
-and gives topology changes no Android-local sibling windows to damage.
+dedicated Android projection frame for each attached host frame: while jacked
+in, that local frame's complete ordinary window tree embodies one selected
+Zone frame, and its minibuffer embodies that Zone frame's minibuffer/echo area.
+This makes ownership explicit and gives topology changes no Android-local
+sibling windows to damage.
 
-Android-local buffers and processes such as `eww` remain available in another
-Android frame, but are not mixed into the projection frame.  A projection
-subtree beside local windows is a later embodiment, to be considered alongside
-the Emacs-OS extensions rather than smuggled into the first native renderer.
+Jacking in is frame-scoped, not global to Android Emacs.  Other Android frames
+remain ordinary local frames, so `find-file-other-frame`, local `eww`, and
+other local work coexist with one or more remote projection frames.  Attaching
+and detaching a local frame is explicit and reversible.  A newly created Zone
+frame does not silently seize a local frame; the operator explicitly attaches
+a new or existing Android frame to `(host-id, remote-frame-id)`.
+
+A projection subtree beside local windows is a later embodiment, to be
+considered alongside the Emacs-OS extensions rather than smuggled into the
+first native renderer.
 
 ## 3. Commands and authority
 
@@ -157,7 +177,7 @@ but `:edges` alone is not the authority for topology.  D2 should introduce a
 stable tree schema, for example:
 
 ```elisp
-(:frame-id "..." :seq 42 :size (80 . 30)
+(:host-id "zone" :frame-id "..." :seq 42 :size (80 . 30)
  :tree (:split vertical :ratio 0.5
         :children ((:leaf "w17") (:leaf "w23")))
  :windows ((:id "w17" :buffer-id "b9" ...)
@@ -166,8 +186,8 @@ stable tree schema, for example:
  :minibuffer (...))
 ```
 
-Window and buffer ids are connection-stable opaque values.  Deltas refer to
-those ids, not list indices.  A topology delta is applied atomically; an
+Frame, window and buffer ids are host-scoped, connection-stable opaque values.
+Deltas refer to those ids, not list indices.  A topology delta is applied atomically; an
 unknown id or base sequence requests a full snapshot.  Row deltas stay local
 to one `window-id`.
 
@@ -230,6 +250,11 @@ window functions:
     appear in the intended remote leaf/tree;
 13. Android-local `eww` window -> absent from remote state and unaffected by a
     remote topology update.
+14. two Android frames, one local and one attached -> remote changes affect
+    only the attached frame;
+15. two attached Android frames -> each follows its own host frame id; and
+16. detach -> the Android frame returns to its saved local configuration
+    without deleting the host frame.
 
 Then run the same cases against real private Android/Zone Emacsen with
 Dramaturge screenshots and structured observations.  The two-window and
