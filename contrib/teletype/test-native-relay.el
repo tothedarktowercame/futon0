@@ -539,7 +539,12 @@
       (should
        (eq (car (tt-native-relay--route-command-args
                  (list #'tt-mirror-local-delete-other-windows)))
-           #'tt-mirror-local-delete-other-windows)))))
+           #'tt-mirror-local-delete-other-windows)))
+    (dolist (command '(dramaturge-capture-start dramaturge-capture-stop))
+      (let ((last-command-event 'home))
+        (should
+         (eq (car (tt-native-relay--route-command-args (list command)))
+             command))))))
 
 (ert-deftest tt-native-relay-executed-global-command-is-relayed ()
   (let ((buffer (generate-new-buffer "*tt-native-command-test*"))

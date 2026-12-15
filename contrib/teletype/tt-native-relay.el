@@ -451,7 +451,8 @@ COMMAND is retained in the call shape for compatibility with the prototype."
     tt-native-relay-end-of-line tt-native-relay-yank tt-native-relay-undo
     tt-native-relay-send-key-sequence tt-mirror-local-delete-window
     tt-mirror-local-delete-other-windows tt-mirror-local-split-window-below
-    tt-mirror-local-split-window-right tt-mirror-switch-view)
+    tt-mirror-local-split-window-right tt-mirror-switch-view
+    dramaturge-capture-start dramaturge-capture-stop)
   "Commands intentionally executed by Android while native relay is active.")
 
 (defun tt-native-relay--gui-event-p (event)
