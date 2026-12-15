@@ -259,7 +259,13 @@ whole draft for an ordinary insertion, deletion, or motion."
              (not (and tt-mirror--line-edit
                        (plist-get tt-mirror--line-edit :commit-n)))
              (or tt-mirror--line-edit (tt-mirror--start-line-edit)))
-    (let* ((start (plist-get tt-mirror--line-edit :buffer-start))
+    (if (eq (plist-get tt-mirror--line-edit :kind) 'minibuffer)
+        ;; The phone's minibuffer embodiment is a separate displayed buffer.
+        ;; Its generic editor already mutates that buffer and places its
+        ;; cursor correctly; using the *tt-mirror* fast path below would miss
+        ;; it and fall back to mosh-like per-key host input.
+        (progn (tt-mirror--line-edit-apply operation) t)
+      (let* ((start (plist-get tt-mirror--line-edit :buffer-start))
            (old-text (plist-get tt-mirror--line-edit :text))
            (old-point (plist-get tt-mirror--line-edit :point))
            (end (and start (+ start (length old-text)))))
@@ -312,7 +318,7 @@ whole draft for an ordinary insertion, deletion, or motion."
             (tt-mirror--cursor-at (point))
             (when tt-native-relay-idle-handover
               (tt-mirror--line-edit-schedule))
-            t))))))
+            t)))))))
 
 (defun tt-native-relay--continue-after-commit ()
   "Keep editing locally while the preceding draft revision is in flight.

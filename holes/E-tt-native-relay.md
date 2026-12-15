@@ -325,3 +325,23 @@ The focused suite passes 32/32, and phone2's serving process resolves the
 captured event to character 32 after hot-load.  The first deployment attempt
 was reset by the real tunnel; the idempotent retry completed and was verified
 in the serving process.
+
+## Native host-minibuffer editing
+
+The host already publishes safe, non-password minibuffer input as the same
+`:input-region` contract used by Comint and agent-chat prompts.  Two terminal
+assumptions kept it on the old per-key path: line-edit startup searched only
+`*tt-mirror*` for the drawn cursor, and native relay's direct mutation fast
+path likewise targeted only that buffer.  The Android minibuffer embodiment
+actually lives in ` *tt-mirror-mini*`.
+
+Startup now selects the cursor buffer from the region kind.  Native relay
+uses the existing generic line editor for minibuffer regions, retaining its
+local insertion, deletion, motion, undo, and atomic replacement protocol while
+leaving the optimized REPL-buffer path unchanged.  The regression starts from
+`"Prompt: "`, performs local `a`, `b`, and `DEL`, proves that transport is not
+touched, and obtains `"Prompt: a"` without changing the mirror body.  The
+focused suite passes 33/33; both changed modules are hot-loaded in phone2's
+serving process.  History, completion UI, recursive minibuffers, and password
+prompts remain host-authoritative; password text is still deliberately
+ineligible for input-region publication.

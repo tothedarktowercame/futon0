@@ -1308,7 +1308,11 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror--start-line-edit ()
   "Start local editing from the current snapshot prompt, if safe."
   (let* ((region (tt-mirror--snapshot-input-region))
-         (cursor (with-current-buffer (get-buffer-create "*tt-mirror*")
+         (buffer-name (if (and (eq (plist-get region :kind) 'minibuffer)
+                               tt-mirror--cursor-in-mini)
+                          " *tt-mirror-mini*"
+                        "*tt-mirror*"))
+         (cursor (with-current-buffer (get-buffer-create buffer-name)
                    (tt-mirror--cursor-pos))))
     (when (and region (stringp (plist-get region :text))
                (not (string-match-p "\n" (plist-get region :text))))

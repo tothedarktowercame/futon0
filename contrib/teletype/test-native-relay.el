@@ -111,6 +111,40 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-minibuffer-insertion-and-deletion-stay-local ()
+  "Host minibuffer text uses the same native draft editor as REPL input."
+  (let ((mirror (get-buffer-create "*tt-mirror*"))
+        (mini (get-buffer-create " *tt-mirror-mini*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-mirror--cursor-in-mini t)
+        (tt-mirror-last-snapshot
+         '(:input-region
+           (:kind minibuffer :text "" :point 0 :revision "r"))))
+    (unwind-protect
+        (progn
+          (with-current-buffer mirror
+            (let ((inhibit-read-only t)) (erase-buffer) (insert "BODY")))
+          (with-current-buffer mini
+            (let ((inhibit-read-only t)) (erase-buffer) (insert "Prompt: "))
+            (setq-local tt-mirror--cursor-ov nil)
+            (tt-mirror--cursor-at (point-max)))
+          (with-current-buffer mirror
+            (cl-letf (((symbol-function 'tt-mirror-send-event)
+                       (lambda (&rest _)
+                         (error "minibuffer edit left local path")))
+                      ((symbol-function 'tt-native-relay--sync-point) #'ignore))
+              (tt-native-relay--edit-event ?a)
+              (tt-native-relay--edit-event ?b)
+              (tt-native-relay--edit-event (aref (kbd "DEL") 0))))
+          (should (equal (with-current-buffer mini (buffer-string))
+                         "Prompt: a"))
+          (should (equal (with-current-buffer mirror (buffer-string)) "BODY"))
+          (should (equal (plist-get tt-mirror--line-edit :text) "a")))
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p mini) (kill-buffer mini))
+      (when (buffer-live-p mirror) (kill-buffer mirror)))))
+
 (ert-deftest tt-native-relay-long-local-line-keeps-the-window-unscrolled ()
   "Native wrapping overrides terminal truncation after every render."
   (let ((buffer (get-buffer-create "*tt-mirror*"))
