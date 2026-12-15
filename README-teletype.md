@@ -232,6 +232,12 @@ local, so `extra-keys.el`
   unambiguous after a prefix such as `C-x`. Super, Hyper, and Alt use Emacs's
   `C-x @` prefixes, which `function-key-map` turns back into modifiers. Unmodified Home/End are sent
   as SS3 (`ESC O H/F`), which is what `xterm.el` decodes.
+- **Touch and mouse.** A tap in the phone's mirror window is encoded as an
+  xterm SGR press/release pair at the corresponding one-based frame cell and
+  follows the same authenticated, numbered phoneclient input path as keys.
+  Buttons 1--3 and vertical wheel events use their standard SGR button codes.
+  Mouse decoding is installed only on the private mirror tty and removed when
+  that frame stops; desk terminals are not put into mouse-tracking mode.
 - **Authentication.** Each connection must present the host's per-run secret as
   its first line. Until it does, the host sends no snapshots and accepts no input;
   a missing or wrong secret closes the connection, and a connection that sends

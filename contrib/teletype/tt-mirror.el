@@ -30,16 +30,20 @@
 ;; relay there needs server work.  The snapshot format does not depend on the
 ;; transport.
 ;;
-;; Known limits of the spike: buffer overlay faces such as the region and
-;; hl-line do not travel.  Minibuffer overlay strings used by completion UIs
-;; do; faces travel by name, so a face the terminal does not define shows as
-;; default text.
+;; Faces travel by name, so a face the terminal does not define shows as
+;; default text.  Margins, image display values and multiline local line-mode
+;; editing remain outside the protocol.
 
 ;;; Code:
 
 (require 'cl-lib)
 (require 'face-remap)
 (require 'seq)
+
+(declare-function turn-on-xterm-mouse-tracking-on-terminal "xt-mouse"
+                  (&optional terminal))
+(declare-function turn-off-xterm-mouse-tracking-on-terminal "xt-mouse"
+                  (terminal))
 
 (defgroup tt-mirror nil
   "Show one Emacs frame inside another Emacs."
@@ -1015,6 +1019,8 @@ ARGS are the ordinary optional arguments to `browse-url'."
 (defvar tt-mirror--phoneclient-stopping nil)
 (defvar tt-mirror--pty nil
   "Compatibility alias for `tt-mirror--phoneclient'.")
+(defvar tt-mirror--mouse-terminal nil
+  "Mirror tty terminal on which xterm mouse decoding was installed.")
 
 (defun tt-mirror-phoneclient-socket (port)
   "Return the private `phoneclient' control socket for PORT."
@@ -1072,6 +1078,11 @@ phoneclient closes it when its bounded key queue overflows."
         (input-socket tt-mirror--phoneclient-input-socket)
         (acks-file tt-mirror--phoneclient-acks-file)
         (tt-mirror--phoneclient-stopping t))
+    (when tt-mirror--mouse-terminal
+      (ignore-errors
+        (require 'xt-mouse)
+        (turn-off-xterm-mouse-tracking-on-terminal tt-mirror--mouse-terminal))
+      (setq tt-mirror--mouse-terminal nil))
     (when (frame-live-p tt-mirror--frame)
       (ignore-errors (delete-frame tt-mirror--frame t)))
     (when (process-live-p control)
@@ -1335,6 +1346,13 @@ tty rather than with `emacsclient -t', which would select it on arrival."
                                       (tty . ,tt-mirror--phoneclient-slave)
                                       (tty-type . "xterm-256color")
                                       (name . "tt-mirror")))))
+          (setq stage "tty mouse decoding")
+          (require 'xt-mouse)
+          ;; Install the decoder only on the private mirror terminal.  The
+          ;; global minor mode would also change Joe's desk terminals.
+          (let ((xterm-mouse-mode t))
+            (turn-on-xterm-mouse-tracking-on-terminal (frame-terminal frame)))
+          (setq tt-mirror--mouse-terminal (frame-terminal frame))
           (setq stage "control socket connection")
           (setq tt-mirror--phoneclient-control
                 (make-network-process
@@ -2110,6 +2128,14 @@ different local file.")
           t)
       nil)))
 
+(defun tt-mirror--send-bytes-now (bytes)
+  "Send raw unibyte terminal BYTES as one numbered input item."
+  (setq tt-mirror--sent (1+ tt-mirror--sent))
+  (if (tt-mirror--send-input-line
+       (format "KEY %d %s\n" tt-mirror--sent (tt-mirror--hex-bytes bytes)))
+      (progn (setq tt-mirror--hold tt-mirror--sent) t)
+    nil))
+
 (defun tt-mirror--flush-queued-events ()
   "Send queued events in order once both authenticated channels are ready."
   (while (and tt-mirror--queued-events tt-mirror--connected
@@ -2349,15 +2375,49 @@ EVENT is the key just sent, number `tt-mirror--sent'."
         (tt-mirror--line-edit-apply operation))
       t)))
 
+(defun tt-mirror--mouse-sequence (column row event)
+  "Return xterm SGR bytes for EVENT at zero-based COLUMN and ROW."
+  (let* ((basic (event-basic-type event))
+         (button (pcase basic
+                   ((or 'mouse-1 'down-mouse-1 'touchscreen-end) 0)
+                   ((or 'mouse-2 'down-mouse-2) 1)
+                   ((or 'mouse-3 'down-mouse-3) 2)
+                   ('wheel-up 64) ('wheel-down 65)
+                   (_ nil)))
+         (x (1+ column)) (y (1+ row)))
+    (when button
+      (encode-coding-string
+       (if (>= button 64)
+           (format "\e[<%d;%d;%dM" button x y)
+         ;; A tap is a press and release at the same cell.  Sending the pair
+         ;; makes Emacs construct an ordinary `mouse-N' click event.
+         (format "\e[<%d;%d;%dM\e[<%d;%d;%dm"
+                 button x y button x y))
+       'binary))))
+
+(defun tt-mirror--mouse-event (event)
+  "Send mouse or touch EVENT at its mirror-window cell."
+  (let* ((start (event-start event))
+         (window (posn-window start))
+         (col-row (posn-col-row start))
+         (mirror (get-buffer-window "*tt-mirror*" t)))
+    (when (and (windowp window) (eq window mirror)
+               (consp col-row) (integerp (car col-row)) (integerp (cdr col-row)))
+      (let ((bytes (tt-mirror--mouse-sequence (car col-row) (cdr col-row) event)))
+        (when bytes (tt-mirror--send-bytes-now bytes))))))
+
 (defun tt-mirror-type ()
   "Send the key just typed to the host."
   (interactive)
   (let ((ev last-command-event))
-    (unless (or (mouse-event-p ev)
-                (memq (car-safe ev) '(touchscreen-begin touchscreen-update
-                                      touchscreen-end mouse-movement)))
-      (unless (tt-mirror--line-edit-event ev)
-        (tt-mirror-send-event ev)))))
+    (cond
+     ((or (mouse-event-p ev)
+          (memq (car-safe ev) '(touchscreen-end)))
+      (tt-mirror--mouse-event ev))
+     ((memq (car-safe ev) '(touchscreen-begin touchscreen-update mouse-movement))
+      nil)
+     ((tt-mirror--line-edit-event ev) t)
+     (t (tt-mirror-send-event ev)))))
 
 (defun tt-mirror-send-size (&optional _frame)
   "Tell the host the size of the window showing *tt-mirror*.
