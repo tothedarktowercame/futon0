@@ -72,5 +72,28 @@
       (should (= delay 0))
       (should (= repeat 0.1)))))
 
+(ert-deftest tt-native-relay-global-mode-owns-only-relay-buffer ()
+  (let ((tt-native-relay-buffer-name "*tt-native-relay-test-global*"))
+    (unwind-protect
+        (cl-letf (((symbol-function 'tt-native-relay--connected-p)
+                   (lambda () t)))
+          (tt-native-relay-global-mode 1)
+          (should tt-native-relay-global-mode)
+          (should (buffer-local-value 'tt-native-relay-mode
+                                      (get-buffer tt-native-relay-buffer-name)))
+          (with-temp-buffer (should-not tt-native-relay-mode))
+          (tt-native-relay-global-mode -1)
+          (should-not
+           (buffer-local-value 'tt-native-relay-mode
+                               (get-buffer tt-native-relay-buffer-name))))
+      (tt-native-relay-global-mode -1)
+      (when-let* ((buffer (get-buffer tt-native-relay-buffer-name)))
+        (kill-buffer buffer)))))
+
+(ert-deftest tt-native-relay-global-mode-rolls-back-without-connection ()
+  (cl-letf (((symbol-function 'tt-native-relay--connected-p) (lambda () nil)))
+    (should-error (tt-native-relay-global-mode 1) :type 'user-error)
+    (should-not tt-native-relay-global-mode)))
+
 (provide 'test-native-relay)
 ;;; test-native-relay.el ends here

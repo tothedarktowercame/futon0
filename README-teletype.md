@@ -432,7 +432,13 @@ local, so `extra-keys.el`
 
 `contrib/teletype/tt-native-relay.el` is a greenfield phone-side experiment in
 making Android Emacs, rather than a prediction overlay, own the editable text.
-`M-x tt-native-relay-open` opens a normal local buffer.  Printable characters,
+`M-x tt-native-relay-global-mode` is its lifecycle controller: it opens one
+normal local buffer and limits the relay keymap to that buffer.  Turning it off
+stops an automated run, drops its unsent local queue and returns the buffer to
+ordinary phone-local Emacs editing.  `M-x tt-native-relay-open` only reopens the
+managed buffer.  This is not an input method: input methods translate character
+events, whereas the relay must also own editing commands, transport lifecycle
+and eventually revision reconciliation.  Printable characters,
 DEL, RET, character motion and beginning/end-of-line run locally first and emit
 the corresponding ordinary tt-mirror key event through its authenticated,
 numbered phoneclient input channel.  There is no second transport or event

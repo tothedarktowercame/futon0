@@ -37,6 +37,10 @@ One word is treated as five characters."
 (defvar tt-native-relay--typing-buffer nil)
 (defvar tt-native-relay--event-log nil)
 
+(defun tt-native-relay--buffer ()
+  "Return the native relay buffer, creating it when necessary."
+  (get-buffer-create tt-native-relay-buffer-name))
+
 (defun tt-native-relay--connected-p ()
   "Return non-nil when tt-mirror's direct input channel can take events."
   (and (bound-and-true-p tt-mirror--connected)
@@ -124,13 +128,40 @@ One word is treated as five characters."
               (and tt-native-relay-mode
                    " NATIVE EDIT RELAY → ZONE (experimental) ")))
 
+(defun tt-native-relay--disable-buffer-mode ()
+  "Disable the buffer-local relay embodiment if its buffer exists."
+  (when-let* ((buffer (get-buffer tt-native-relay-buffer-name)))
+    (with-current-buffer buffer
+      (tt-native-relay-mode -1))))
+
+;;;###autoload
+(define-minor-mode tt-native-relay-global-mode
+  "Manage one phone-local editing embodiment for the tt-mirror connection.
+
+This is the lifecycle controller.  It deliberately does not install relay
+bindings in every buffer: `tt-native-relay-mode' owns commands only in
+`tt-native-relay-buffer-name'.  Disabling the controller stops automated
+typing and returns that buffer to ordinary local Emacs editing."
+  :global t
+  :group 'tt-native-relay
+  (if tt-native-relay-global-mode
+      (condition-case err
+          (tt-native-relay-open)
+        (error
+         (setq tt-native-relay-global-mode nil)
+         (signal (car err) (cdr err))))
+    (tt-native-relay-stop-typing)
+    (setq tt-native-relay--typing-queue nil
+          tt-native-relay--typing-buffer nil)
+    (tt-native-relay--disable-buffer-mode)))
+
 ;;;###autoload
 (defun tt-native-relay-open ()
   "Open and enable the native edit relay buffer."
   (interactive)
   (unless (tt-native-relay--connected-p)
     (user-error "Start tt-mirror before opening the native relay"))
-  (pop-to-buffer (get-buffer-create tt-native-relay-buffer-name))
+  (pop-to-buffer (tt-native-relay--buffer))
   (text-mode)
   (tt-native-relay-mode 1))
 
