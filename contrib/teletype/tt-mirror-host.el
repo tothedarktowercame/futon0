@@ -80,6 +80,8 @@
 (defvar tt-mirror--host-filter-error-reported nil)
 (defvar tt-mirror--terminal-filter-error-reported nil)
 (defvar tt-mirror--tick-soon nil "Timer for a snapshot right after a command.")
+(defvar tt-mirror--ack-refresh-pending nil
+  "Non-nil when a completed mirror command still needs an idle ack refresh.")
 (defvar tt-mirror--token nil "Current host authentication token.")
 (defvar tt-mirror--token-file nil "File holding the current host token.")
 (defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
@@ -892,11 +894,7 @@ for the heartbeat's answer before its snapshot could go."
     ;; phoneclient publishes only after write(2) completes; a very fast Emacs
     ;; command can reach post-command-hook just before the atomic rename.  The
     ;; delayed tick closes that race, under the same complete-input guard.
-    (when (and (or (eq (selected-frame) tt-mirror--frame)
-                   (eq last-event-frame tt-mirror--frame))
-               (not (input-pending-p))
-               (= (length (this-command-keys-vector)) 0))
-      (tt-mirror--refresh-client-acks))
+    (tt-mirror--refresh-pending-acks)
     (let ((snap (tt-mirror-snapshot tt-mirror--frame))
           (now (float-time)))
       (unless (equal-including-properties snap tt-mirror--last)
@@ -961,7 +959,9 @@ it redisplays, so the delay is not zero."
     ;; waiting for the rest of a prefix key sequence.
     ;; If several messages were written before the command loop caught up,
     ;; do not acknowledge their highest number after only the first command.
-    (unless (input-pending-p)
+    (if (input-pending-p)
+        (setq tt-mirror--ack-refresh-pending t)
+      (setq tt-mirror--ack-refresh-pending nil)
       (tt-mirror--refresh-client-acks))
     (when (and (timerp tt-mirror--timer) (not tt-mirror--tick-soon))
       (setq tt-mirror--tick-soon
@@ -969,6 +969,18 @@ it redisplays, so the delay is not zero."
                          (lambda ()
                            (setq tt-mirror--tick-soon nil)
                            (tt-mirror--tick)))))))
+
+(defun tt-mirror--refresh-pending-acks ()
+  "Refresh delayed mirror acknowledgements once command input is drained.
+`post-command-hook' does not run for an incomplete prefix.  Therefore this
+flag records a completed command that observed more queued input, instead of
+trying to infer prefix state later from `this-command-keys-vector', which
+continues to describe the last completed command in a timer."
+  (when (and tt-mirror--ack-refresh-pending
+             (not (input-pending-p)))
+    (setq tt-mirror--ack-refresh-pending nil)
+    (tt-mirror--refresh-client-acks)
+    t))
 
 (defun tt-mirror--accept (proc _msg)
   "Sentinel for the server: track new and closed connections."
@@ -1033,6 +1045,7 @@ ARGS are the ordinary optional arguments to `browse-url'."
   (set-frame-parameter frame 'menu-bar-lines 0)
   (setq tt-mirror--frame frame
         tt-mirror--last nil
+        tt-mirror--ack-refresh-pending nil
         tt-mirror--tick-errors 0
         tt-mirror--tick-error-reported nil
         tt-mirror--host-filter-error-reported nil
@@ -1091,6 +1104,7 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
     (ignore-errors (delete-file tt-mirror--token-file)))
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
         tt-mirror--token nil tt-mirror--token-file nil
+        tt-mirror--ack-refresh-pending nil
         tt-mirror--keyboard-owner nil tt-mirror--keyboard-requests nil))
 
 (defun tt-mirror-stop ()

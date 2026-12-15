@@ -534,6 +534,16 @@ check "a written burst is not acked while Emacs is busy" "$BURST_BASE" \
 sleep 1.2
 check "the burst is acked after all commands run" "$(emacsclient -s "$T" -e 'tt-mirror--sent')" \
   "$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :acked)')"
+# One phoneclient item may contain a complete minibuffer command.  The last
+# post-command hook can still observe queued bytes; the idle tick must advance
+# that item's ack even though this-command-keys still names the completed RET.
+emacsclient -s "$T" -e '(let ((events (append (kbd "C-x b") (string-to-list "*tt-ack-idle*") (list (quote return))))) (tt-mirror--submit-bytes (apply (function concat) (mapcar (function tt-mirror-encode) events)) nil))' >/dev/null
+sleep 0.5
+check "an atomic minibuffer command switches buffers" '"*tt-ack-idle*"' \
+  "$(emacsclient -s "$H" -e '(buffer-name (window-buffer (frame-selected-window tt-mirror--frame)))')"
+check "an idle tick acknowledges the completed atomic command" "$(emacsclient -s "$T" -e 'tt-mirror--sent')" \
+  "$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :acked)')"
+send '?\C-x ?b ?f ?a ?s ?t (quote return)' 0.4
 send '(quote backspace) (quote backspace) (quote backspace)' 0.4
 # Local echo: a printable key shows before the host has answered (one eval,
 # so no host output can arrive in between), marked as a guess ...

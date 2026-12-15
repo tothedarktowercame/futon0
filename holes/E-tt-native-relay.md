@@ -138,3 +138,18 @@ may reopen the excursion.
 
 DONE: Android-local prompt editing is native-latency, async, retained across
 disconnect, exact-once on Zone, and observed in the real serving processes.
+
+## Post-closure repair: atomic minibuffer acknowledgement
+
+Joe's first interactive buffer switch exposed one remaining redraw stall:
+Zone successfully switched from `*codex-repl:codex-23*` to
+`*codex-repl:codex-24*`, but phone2 kept displaying 23 behind barrier 48.
+phoneclient had published 48 while the host client remained at 47.  The idle
+tick incorrectly used `this-command-keys-vector` as a prefix-in-progress test;
+in a timer it still names the last completed RET.  The host now records only a
+completed command whose post-command hook saw more queued input, then refreshes
+that pending acknowledgement once input drains.  An incomplete prefix runs no
+post-command hook and therefore cannot be acknowledged early.  The retained
+regression sends `C-x b`, a complete buffer name, and RET as one numbered item;
+both the buffer switch and idle acknowledgement pass.  Relay, mirror, and
+phoneclient suites pass in full, as do parens and warning-free compilation.
