@@ -294,6 +294,15 @@ when that barrier is acknowledged."
   (let ((event last-command-event))
     (dotimes (_ count) (tt-native-relay--edit-event event))))
 
+(defun tt-native-relay-type (count)
+  "Handle COUNT events caught by tt-mirror's inherited catch-all locally.
+
+The parent map binds ordinary characters directly to `tt-mirror-type', so a
+remap of `self-insert-command' alone never reaches the real command loop."
+  (interactive "p")
+  (dotimes (_ count)
+    (tt-native-relay--edit-event last-command-event)))
+
 (defun tt-native-relay-delete-backward (count)
   "Delete COUNT local characters backward and relay DEL for each one."
   (interactive "p")
@@ -365,7 +374,8 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   (mapc #'tt-mirror-send-event (append (this-command-keys-vector) nil)))
 
 (defconst tt-native-relay--local-commands
-  '(tt-native-relay-self-insert tt-native-relay-delete-backward
+  '(tt-native-relay-self-insert tt-native-relay-type
+    tt-native-relay-delete-backward
     tt-native-relay-delete-forward tt-native-relay-kill-line
     tt-native-relay-return tt-native-relay-backward-char
     tt-native-relay-forward-char tt-native-relay-backward-word
@@ -409,6 +419,7 @@ COMMAND is retained in the call shape for compatibility with the prototype."
 
 (defconst tt-native-relay--bindings
   '(("<remap> <self-insert-command>" . tt-native-relay-self-insert)
+    ("<remap> <tt-mirror-type>" . tt-native-relay-type)
     ("DEL" . tt-native-relay-delete-backward)
     ("<backspace>" . tt-native-relay-delete-backward)
     ("<delete>" . tt-native-relay-delete-forward)

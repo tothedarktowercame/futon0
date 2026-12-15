@@ -210,3 +210,21 @@ new speculative local revision over the displayed text.  When the old revision
 is acknowledged, the correction rebases onto it instead of disappearing.  The
 retained test deletes a word after commit 7, proves snapshot ack 6 cannot draw,
 then proves ack 7 preserves the deletion.
+
+## Post-closure repair: physical command-loop authority
+
+Dramaturge bundle `20261215T104010` disproved the synthetic key-binding
+checks: the real Android command loop sent printable characters through the
+parent map's `tt-mirror-type` catch-all, even though `key-binding` reported the
+native self-insert remap.  Its PNGs show local deletion reaching `alpha` and
+then `al`, followed by the remote path restoring `alpha betaXY`; Zone ended
+with that same wrong text.  Native relay now remaps the actual `tt-mirror-type`
+command to its local editor, and the retained test uses `execute-kbd-macro`
+rather than direct function calls.
+
+Dramaturge bundle `20261215T104244` is the physical acceptance witness on
+phone2.  Frames 0, 4, 6, and 8 show `alpha beta`, `alpha`, `al`, and `xy` in
+order; frame 12 shows the submitted `xy`.  The event log names every printable
+command `tt-native-relay-type`, all deletion/navigation commands use their
+native relay functions, and Zone's dedicated Comint target contains only
+`xy\nxy\n` (typed input plus `cat` echo), with no deleted text restored.

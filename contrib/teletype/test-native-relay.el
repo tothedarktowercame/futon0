@@ -61,6 +61,33 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-real-command-loop-keeps-printing-local ()
+  "The inherited tt-mirror catch-all cannot bypass native editing."
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-mirror-last-snapshot
+         '(:input-region (:kind agent-chat :text "" :point 0 :revision "r"))))
+    (unwind-protect
+        (save-window-excursion
+          (switch-to-buffer buffer)
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (setq-local tt-mirror-last-snapshot
+                      '(:input-region
+                        (:kind agent-chat :text "" :point 0 :revision "r")))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-min))
+          (tt-native-relay-mode 1)
+          (cl-letf (((symbol-function 'tt-mirror-send-event)
+                     (lambda (&rest _) (error "printable key left local path")))
+                    ((symbol-function 'tt-native-relay--sync-point) #'ignore))
+            (execute-kbd-macro (kbd "a l p h a SPC b e t a"))
+            (execute-kbd-macro (kbd "M-DEL DEL DEL DEL C-a C-k x y"))
+            (should (equal (buffer-string) "xy"))
+            (should (equal (plist-get tt-mirror--line-edit :text) "xy"))))
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-punctuation-and-word-deletion-stay-local ()
   (let ((buffer (get-buffer-create "*tt-mirror*"))
         (tt-native-relay-idle-handover nil)
