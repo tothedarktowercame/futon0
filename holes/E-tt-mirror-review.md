@@ -1,6 +1,6 @@
 # E-tt-mirror-review: findings from the 2026-12-14 review, as packets
 
-Status: open. Review of `contrib/teletype/tt-mirror.el` at 21b88e7c by a Fable
+Status: complete with Q14 recorded as a residual. Review of `contrib/teletype/tt-mirror.el` at 21b88e7c by a Fable
 subagent (findings reproduced in private `emacs -Q` daemons; scripts were in
 `/tmp/tt-review/`). Spot-checked by claude-29 against the code: port defaults,
 no authentication, no error handling in tick/filter, no `BatchMode`,
@@ -27,9 +27,9 @@ expansion:
   Emacs host/terminal adoption so the prior “server work, unsized” item has
   bounded gates.
 
-The autorunner must remain active at this gate. Completion and its requested
-`stop-codex-autorunner` call happen only after these choices are resolved or Joe
-explicitly defers them from this Excursion.
+Joe explicitly deferred Q14, and Q15 passed its implementation gates below.
+The Excursion therefore closes with Q14 as a named residual rather than an
+unqualified claim about the unavailable two-phone display arrangement.
 
 ## INSTANTIATE: recorded handoffs
 
@@ -42,7 +42,12 @@ rejected; joined peers exchange bounded snapshot/control/input frames; close
 removes the room; existing WS tests pass.
 Worker: codex-24
 Job: codex-24-takeover-2026-12-15/Q15a
-Bell-back: pending implementation commit and review verdict.
+Bell-back: futon3c commits 55a970ba and ac95d3f32 implement the relay and peer
+lifecycle. Verdict: accepted at the Q15 gate: protocol + relay ran 48 tests / 150
+assertions with no failures or errors; clj-kondo reported no errors (one existing
+unused-require warning). The broader WS baseline still has two pre-existing
+durable-evidence-store setup errors, so agreement is claimed for the isolated
+mirror/protocol contract, not for that unrelated fixture configuration.
 
 Handoff: Q15b-agency-mirror-client
 Spec: Add replaceable Agency websocket transports to the split tt-mirror host
@@ -53,7 +58,13 @@ relay; reconnect, exact acks, roles, C-g and cleanup hold; existing tt-mirror
 and Agency gates pass.
 Worker: codex-24
 Job: codex-24-takeover-2026-12-15/Q15b
-Bell-back: pending Q15a and client implementation.
+Bell-back: futon0 commit 7b9f0a07 implements the two bridges and adoption.
+Verdict: accepted at the Q15 gate: the private Agency end-to-end test passed 6/6,
+relay 196/196, mirror 7/7 and phoneclient 9/9; check-parens, byte compilation,
+Python compilation and diff checks passed. The transport reductions are declared
+in README-teletype.md: bytes and per-WebSocket order are preserved, chunk and
+cross-channel order are not, and confidentiality requires a trusted Agency over
+loopback ws or authenticated wss.
 
 Handoff: Q10a-emacsclient-tty-adoption
 Spec: Have phoneclient start `emacsclient -t` on its owned pty slave, track the
