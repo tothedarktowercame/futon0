@@ -82,6 +82,49 @@
 (defvar tt-mirror--token nil "Current host authentication token.")
 (defvar tt-mirror--token-file nil "File holding the current host token.")
 (defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
+(defvar tt-mirror-record-directory "~/storage/tt-mirror-recordings"
+  "Directory in which explicit host snapshot recordings are created.")
+(defvar tt-mirror--record-file nil "Active snapshot recording file, or nil.")
+(defvar tt-mirror--record-last-time nil "Time of the previous recorded snapshot.")
+
+(defun tt-mirror-record-start (&optional file)
+  "Begin recording changed full snapshots to FILE.
+Recording is explicit and stores the already display-sanitized snapshot, never
+transport tokens or raw buffer text hidden by display/invisibility handling."
+  (interactive)
+  (let* ((directory (file-name-as-directory
+                     (expand-file-name tt-mirror-record-directory)))
+         (file (or file
+                   (expand-file-name
+                    (format-time-string "tt-mirror-%Y%m%dT%H%M%S.record")
+                    directory))))
+    (make-directory (file-name-directory (expand-file-name file)) t)
+    (set-file-modes (file-name-directory (expand-file-name file)) #o700)
+    (write-region ";; tt-mirror recording v1\n" nil file nil 'silent)
+    (set-file-modes file #o600)
+    (setq tt-mirror--record-file file tt-mirror--record-last-time nil)
+    file))
+
+(defun tt-mirror-record-stop ()
+  "Stop recording snapshots and return the file that was active."
+  (interactive)
+  (prog1 tt-mirror--record-file
+    (setq tt-mirror--record-file nil tt-mirror--record-last-time nil)))
+
+(defun tt-mirror--record-snapshot (snapshot)
+  "Append display-sanitized full SNAPSHOT to the active recording."
+  (when tt-mirror--record-file
+    (let ((print-length nil) (print-level nil)
+          (print-escape-newlines t) (print-escape-control-characters t)
+          (now (float-time)))
+      (write-region
+       (concat (prin1-to-string
+                (list :after (if tt-mirror--record-last-time
+                                 (- now tt-mirror--record-last-time) 0.0)
+                      :snapshot snapshot))
+               "\n")
+       nil tt-mirror--record-file t 'silent)
+      (setq tt-mirror--record-last-time now))))
 
 (defun tt-mirror-token-file (port)
   "Return the token file name for PORT."
@@ -813,7 +856,8 @@ for the heartbeat's answer before its snapshot could go."
           (now (float-time)))
       (unless (equal-including-properties snap tt-mirror--last)
         (setq tt-mirror--last snap
-              tt-mirror--seq (1+ tt-mirror--seq)))
+              tt-mirror--seq (1+ tt-mirror--seq))
+        (tt-mirror--record-snapshot snap))
       (dolist (c (copy-sequence tt-mirror--clients))
         (cond
          ((not (process-live-p c))
@@ -966,6 +1010,7 @@ ARGS are the ordinary optional arguments to `browse-url'."
 
 (defun tt-mirror--stop-serving ()
   "Stop the snapshot service and detach all terminals."
+  (tt-mirror-record-stop)
   (when tt-mirror--timer (cancel-timer tt-mirror--timer))
   (advice-remove 'save-buffers-kill-terminal #'tt-mirror--kill-terminal)
   (advice-remove 'suspend-frame #'tt-mirror--suspend)
@@ -1870,6 +1915,34 @@ The host's bottom line goes to the local minibuffer window instead when
             (tt-mirror--draw-mini mw (aref lines last)
                                   (and in-own-mini cc)))
           (tt-mirror--line-edit-refresh))))))
+
+(defun tt-mirror-replay (file &optional timed)
+  "Replay snapshots from recording FILE through `tt-mirror-render'.
+With TIMED non-nil, preserve recorded intervals; otherwise render them as fast
+as possible, which is useful for deterministic layout regression tests."
+  (interactive "fRecording: \nP")
+  (let (records)
+    (with-temp-buffer
+      (insert-file-contents file)
+      (goto-char (point-min))
+      (while (< (point) (point-max))
+        (skip-chars-forward " \t\r\n")
+        (cond
+         ((eobp))
+         ((eq (char-after) ?\;) (forward-line 1))
+         (t
+          (let* ((read-result (read-from-string
+                               (buffer-substring (point) (point-max))))
+                 (record (car read-result)))
+            (push record records)
+            (forward-char (cdr read-result)))))))
+    (dolist (record (nreverse records))
+      (when (and timed (> (or (plist-get record :after) 0) 0))
+        (sit-for (plist-get record :after)))
+      (let ((snapshot (plist-get record :snapshot)))
+        (tt-mirror-render snapshot)
+        (setq tt-mirror-last-snapshot snapshot)))
+    tt-mirror-last-snapshot))
 
 (defvar tt-mirror-browse-url-function #'browse-url
   "Function a terminal uses for a URL handed over by the mirror host.

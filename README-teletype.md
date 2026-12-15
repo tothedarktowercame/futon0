@@ -274,6 +274,11 @@ local, so `extra-keys.el`
   keeps its local picture until the final key is acknowledged. If the host
   changes an uncommitted input revision, the host wins and the local edit is
   discarded. Multiline inputs retain ordinary per-key mirroring.
+  `tt-mirror-record-start` can explicitly append these already sanitized full
+  snapshots to a mode-600 recording under `~/storage/tt-mirror-recordings`;
+  tokens and hidden/raw password text are not part of that format.
+  `tt-mirror-replay` feeds such a file back through the normal renderer, either
+  immediately for layout regression tests or with its recorded intervals.
   Numbered heartbeats use the same one-outstanding
   rule when the frame is idle, and a terminal that does not acknowledge either a
   snapshot or heartbeat within five seconds is disconnected.

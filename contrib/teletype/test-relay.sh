@@ -140,6 +140,13 @@ emacsclient -s "$T" -e '(progn (kill-new "YY") (tt-mirror--line-edit-event 25) (
 check "line-mode yank and RET submit through the numbered tty path" '("HOSTYY\n" nil)' \
   "($(emacsclient -s "$H" -e '(with-current-buffer "q7-line-mode" (buffer-substring-no-properties agent-chat--input-start (point-max)))') $(emacsclient -s "$T" -e 'tt-mirror--line-edit'))"
 
+# Recordings contain the same display-sanitized full snapshots as the wire,
+# never raw password text, and replay through the ordinary terminal renderer.
+RECORDING="$CACHE/q12.record"
+emacsclient -s "$H" -e "(progn (tt-mirror-record-start \"$RECORDING\") (with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create \"q12-record\")) (erase-buffer) (insert \"hunter2\") (put-text-property (point-min) (point-max) (quote display) \"*******\") (goto-char (point-max))) (tt-mirror--tick) (with-current-buffer \"q12-record\" (let ((inhibit-read-only t)) (erase-buffer) (insert \"final replay\"))) (tt-mirror--tick) (tt-mirror-record-stop))" >/dev/null 2>&1 || true
+check "recordings are private, replayable, and contain no masked plaintext" '600 no-secret masked final' \
+  "$([ -f "$RECORDING" ] && stat -c %a "$RECORDING" || echo missing) $([ -f "$RECORDING" ] && ! grep -q hunter2 "$RECORDING" && echo no-secret || echo leaked) $([ -f "$RECORDING" ] && grep -q '\*\*\*\*\*\*\*' "$RECORDING" && echo masked || echo no-mask) $(emacsclient -s "$T" -e "(progn (tt-mirror-replay \"$RECORDING\") (and (string-match-p \"final replay\" (with-current-buffer \"*tt-mirror*\" (buffer-string))) (quote final)))" 2>/dev/null || echo missing)"
+
 # A browse request caused by mirror-frame input opens on the terminal.  The
 # advice is frame-scoped, malformed control messages are ignored, and no real
 # browser is launched in this test.
