@@ -10,6 +10,21 @@ similar.
 
 ## INSTANTIATE: recorded handoffs
 
+Handoff: Q5-acknowledged-row-deltas
+Spec: Send row-level deltas only against the last snapshot that terminal
+explicitly acknowledged; reconstruct a full picture before rendering and
+request a full resync when the base is absent or stale.
+Acceptance: A one-row edit is smaller than its full snapshot and reconstructs
+exactly, a wrong base requests a full snapshot, and all prior gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q5
+Bell-back: 3fd26add implemented Q5. Verdict: accepted after the pre-fix relay
+failed both new checks and the post-fix gates passed relay 173/173, mirror 7/7,
+phoneclient 9/9, check-parens and warning-free byte compilation. Reviewer
+continuity exception: Joe transferred the Excursion after claude-29 exhausted
+usage, so codex-24 inspected the final diff and re-ran every gate. The commit
+carries `Mission: E-tt-mirror-review`.
+
 Handoff: P12-terminal-connection-UX
 Spec: Queue keys while the terminal is connecting; make connection and input
 ownership visible; make the public input-mode command target `*tt-mirror*`.
@@ -49,6 +64,13 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q5 done: 3fd26add. A client gets a compact delta only from the full snapshot
+  it explicitly acknowledged; same-height row lists carry tagged indexed
+  changes, while structural row changes carry the complete list. The terminal
+  validates the base sequence, rebuilds a full snapshot before rendering and
+  requests a full resync rather than acknowledging a stale delta.
+  The pre-fix relay failed both reconstruction/resync checks. After: relay
+  173/173, mirror 7/7, phoneclient 9/9; parens and compilation clean.
 - Q8 done (advanced after Q4 per Q1): 7d3dbf61. Each snapshot advertises
   DEL, C-b/C-f plus arrows, C-a/C-e and M-b/M-f only when the current host
   binding resolves to its known editing primitive (and deletion is writable).
