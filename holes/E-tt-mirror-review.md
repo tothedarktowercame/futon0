@@ -8,6 +8,27 @@ no authentication, no error handling in tick/filter, no `BatchMode`,
 packet list. Joe (2026-12-14): work through it later, as packets for Kimi or
 similar.
 
+## Decision gate after Q13 (2026-12-15)
+
+All packets that fit the current phone2/futon0 authority are complete through
+Q13. Three remaining edges deliberately need Joe rather than an inferred scope
+expansion:
+
+- **Q10a, recommended:** implement the successful Q10 `emacsclient -t`
+  discovery in phoneclient, then remove P3's emulated client-frame advice after
+  all lifecycle gates pass. This adds a subprocess/startup state and was not in
+  the approved implementation queue; recommendation is recorded below.
+- **Q14:** explicitly waits for phone1's screen. Joe authorized debugging on
+  phone2, not swapping or writing phone1, and claude-29's handoff says “Joe to
+  say when to swap.”
+- **Q15:** the queue itself says “Agency websocket transport — server work,
+  unsized; ask Joe before starting.” It expands beyond futon0 into server
+  routing and logged-channel policy.
+
+The autorunner must remain active at this gate. Completion and its requested
+`stop-codex-autorunner` call happen only after these choices are resolved or Joe
+explicitly defers them from this Excursion.
+
 ## INSTANTIATE: recorded handoffs
 
 Handoff: Q11-split-host-terminal-packages
