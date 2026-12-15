@@ -10,6 +10,19 @@ similar.
 
 ## INSTANTIATE: recorded handoffs
 
+Handoff: Q9-touch-to-tty-mouse
+Spec: Translate phone taps at mirror-window cells into xterm SGR mouse bytes
+on phoneclient's authenticated input path, without changing desk terminals.
+Acceptance: Encoding is exact, a tap moves point in the private mirror frame,
+tracking is terminal-local and cleaned up, and all prior gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q9
+Bell-back: c21ff083 implemented Q9. Verdict: accepted after all three pre-fix
+checks failed and the post-fix gates passed relay 187/187, mirror 7/7,
+phoneclient 9/9, check-parens and warning-free byte compilation. Reviewer
+continuity exception: codex-24 is completing Joe's transferred Excursion after
+claude-29 exhausted usage. The commit carries `Mission: E-tt-mirror-review`.
+
 Handoff: Q7-terminal-line-mode
 Spec: Edit an advertised single-line prompt locally on the terminal; hand the
 whole line to the host after idle or on RET, retain it until exact ack, and let
@@ -96,6 +109,13 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q9 done: c21ff083. Mouse buttons 1--3, vertical wheel events and touchscreen
+  taps become xterm SGR bytes at the mirror window's cell and use the same
+  authenticated numbered phoneclient input path as keys. `xt-mouse` decoding
+  is installed only in the private mirror tty's terminal-local input map and
+  removed before that frame dies; desk ttys are untouched. All three initial
+  checks failed on 1ad3063d. After: relay 187/187, mirror 7/7, phoneclient 9/9;
+  parens and compilation clean.
 - Q7 done: 1095a8b5. On an advertised single-line prompt the terminal edits a
   local copy with insert, DEL, character/word/line motion, yank and undo. After
   0.6 seconds idle, or immediately on RET, it sends C-e, one DEL per old input
