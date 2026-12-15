@@ -1486,9 +1486,14 @@ window (see `tt-mirror-own-minibuffer')."
   (delete-window))
 
 (defun tt-mirror-local-delete-other-windows ()
-  "Make the mirror fill its phone frame without changing the host layout."
+  "Make the visible mirror occupy one window.
+Delete real phone-local companion windows locally.  When the mirror already
+owns the phone frame's sole window, any visible split belongs to the mirrored
+host frame, so send `C-x 1' there instead."
   (interactive)
-  (delete-other-windows))
+  (if (cdr (window-list (selected-frame) 'no-minibuffer))
+      (delete-other-windows)
+    (mapc #'tt-mirror-send-event (append (kbd "C-x 1") nil))))
 
 (defun tt-mirror-local-split-window-below ()
   "Split the selected phone-local window below without sending a host key."

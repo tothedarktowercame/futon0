@@ -165,3 +165,14 @@ punctuation, character deletion, insertion, and motion.  A retained regression
 performs the observed punctuation/backspace sequence and a word deletion while
 making any transport call an error.  Focused native tests pass 24/24; relay and
 mirror suites, parens, and warning-free compilation pass.
+
+## Post-closure repair: C-x 1 follows the visible window owner
+
+The physical trace showed `C-x 1` resolving to its phone-local carve-out, but
+phone2 already had one real window: the visible panes were Zone windows painted
+inside that mirror buffer.  `delete-other-windows` therefore succeeded as a
+local no-op.  The command now deletes companion phone-local windows when they
+exist; when the mirror already owns the sole phone window, it sends `C-x 1` to
+Zone, whose window layout is the visible owner.  Both branches have retained
+tests.  Focused native tests pass 25/25, and the full relay suite, parens, and
+warning-free compilation pass.

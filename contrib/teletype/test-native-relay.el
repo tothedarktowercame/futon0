@@ -350,6 +350,14 @@
       (tt-native-relay-send-key-sequence)
       (should (equal (nreverse sent) (append (kbd "C-c C-c") nil))))))
 
+(ert-deftest tt-mirror-c-x-1-collapses-a-host-split-from-a-sole-phone-window ()
+  (let (sent)
+    (cl-letf (((symbol-function 'window-list) (lambda (&rest _) '(only)))
+              ((symbol-function 'tt-mirror-send-event)
+               (lambda (event) (push event sent))))
+      (tt-mirror-local-delete-other-windows)
+      (should (equal (nreverse sent) (append (kbd "C-x 1") nil))))))
+
 (ert-deftest tt-native-relay-command-router-catches-global-bindings ()
   (with-temp-buffer
     (tt-native-relay-mode 1)
