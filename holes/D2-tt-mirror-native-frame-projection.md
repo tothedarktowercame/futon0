@@ -417,3 +417,27 @@ mirror passed 7/7; phoneclient passed 10/10; check-parens and warning-fatal
 byte compilation passed.
 
 DONE: D2c `f6b205c2519157dd82505c9f03e98a4ec3fae23a`.
+
+### D2d -- real minibuffer projection
+
+Status: **DONE**, 2026-12-15.
+
+The native embodiment now projects the host frame's distinct minibuffer/echo
+object into the attached local frame's actual minibuffer window.  Active
+prompts use `:minibuffer`; inactive bottom areas prefer `:echo`; snapshot text
+properties preserve completion-affix faces; the remote minibuffer point drives
+the projected window point; and the window grows or shrinks to `:mini-rows`.
+No prompt or echo text is appended to a leaf projection buffer.  Detach gives
+the local frame's original minibuffer buffer back.
+
+Minibuffer state participates in the same frame transaction as the window
+tree: its prior buffer, rendered content and height are checkpointed, a newly
+created projection buffer is removed on failure, and the previous complete
+bottom area is restored.  The focused gate observes a faced two-row prompt,
+then a one-row message, while the sole leaf remains exactly `alpha`, and
+finally verifies restoration of the original local minibuffer buffer.
+
+Relay passed 211/211, mirror 7/7, phoneclient 10/10, check-parens and
+warning-fatal byte compilation passed.
+
+DONE: D2d commit to be recorded in the commit carrying this entry.

@@ -125,6 +125,56 @@ PREVIOUS-LEAVES is the registry from before the successful update."
       (unless (assoc (car entry) current)
         (when (buffer-live-p (cdr entry)) (kill-buffer (cdr entry)))))))
 
+(defun tt-mirror-native--minibuffer-text (snapshot)
+  "Return the visible host bottom-area text from SNAPSHOT."
+  (let ((mini (or (plist-get snapshot :minibuffer) ""))
+        (echo (or (plist-get snapshot :echo) "")))
+    (if (plist-get snapshot :minibuffer-active)
+        mini
+      (if (string-empty-p echo) mini echo))))
+
+(defun tt-mirror-native--minibuffer-buffer (frame snapshot)
+  "Return FRAME's private minibuffer projection buffer for SNAPSHOT."
+  (or (frame-parameter frame 'tt-mirror-projection-minibuffer-buffer)
+      (let ((buffer
+             (generate-new-buffer
+              (format " *tt:%s/%s/minibuffer*"
+                      (plist-get snapshot :host-id)
+                      (plist-get snapshot :frame-id)))))
+        (set-frame-parameter frame 'tt-mirror-projection-minibuffer-buffer
+                             buffer)
+        buffer)))
+
+(defun tt-mirror-native--draw-minibuffer (frame snapshot)
+  "Draw SNAPSHOT's bottom-area object in FRAME's real minibuffer window."
+  (let* ((window (minibuffer-window frame))
+         (buffer (tt-mirror-native--minibuffer-buffer frame snapshot))
+         (text (tt-mirror-native--minibuffer-text snapshot))
+         (rows (max 1 (or (plist-get snapshot :mini-rows) 1)))
+         (point (and (plist-get snapshot :minibuffer-selected)
+                     (plist-get snapshot :minibuffer-point))))
+    (with-current-buffer buffer
+      (let ((inhibit-read-only t))
+        (erase-buffer)
+        ;; Snapshot strings already contain safe display substitutions and
+        ;; completion affix faces.  Never recover concealed source text here.
+        (insert text)
+        (setq-local truncate-lines t cursor-type (and point 'box))
+        (setq buffer-read-only t)))
+    (set-window-buffer window buffer)
+    (with-current-buffer buffer
+      (set-window-point window (min (point-max) (1+ (or point 0)))))
+    (condition-case nil
+        (fit-window-to-buffer window rows rows)
+      (error nil))
+    ;; In batch Emacs and some Android builds an inactive minibuffer ignores
+    ;; `fit-window-to-buffer'; resizing its dedicated window is supported.
+    (let ((difference (- rows (window-total-height window))))
+      (unless (zerop difference)
+        (condition-case nil
+            (window-resize window difference nil t)
+          (error nil))))))
+
 (defun tt-mirror-native-apply-frame (frame snapshot)
   "Apply validated full SNAPSHOT to dedicated local FRAME.
 The previous local window state is saved on first attachment.  Window and
@@ -139,6 +189,17 @@ projection-buffer changes are rolled back together if embodiment fails."
          (previous-selected-buffer (window-buffer (frame-selected-window frame)))
          (previous-saved (frame-parameter frame 'tt-mirror-saved-window-state))
          (previous-key (frame-parameter frame 'tt-mirror-projection-key))
+         (minibuffer-window (minibuffer-window frame))
+         (previous-minibuffer-buffer (window-buffer minibuffer-window))
+         (previous-minibuffer-height (window-total-height minibuffer-window))
+         (previous-projection-minibuffer
+          (frame-parameter frame 'tt-mirror-projection-minibuffer-buffer))
+         (minibuffer-checkpoint
+          (and (buffer-live-p previous-projection-minibuffer)
+               (tt-mirror-native--buffer-checkpoint
+                previous-projection-minibuffer)))
+         (previous-saved-minibuffer
+          (frame-parameter frame 'tt-mirror-saved-minibuffer-buffer))
          (previous-leaves
           (copy-sequence (frame-parameter frame 'tt-mirror-projection-leaves)))
          (buffer-checkpoints
@@ -161,9 +222,13 @@ projection-buffer changes are rolled back together if embodiment fails."
                                selected))
                       (window-list frame 'no-minibuf))
                      (error "tt-mirror: selected projection leaf is absent"))))))
+          (tt-mirror-native--draw-minibuffer frame snapshot)
           (unless previous-saved
             (set-frame-parameter frame 'tt-mirror-saved-window-state
                                  window-checkpoint))
+          (unless previous-saved-minibuffer
+            (set-frame-parameter frame 'tt-mirror-saved-minibuffer-buffer
+                                 previous-minibuffer-buffer))
           (set-frame-parameter frame 'tt-mirror-projection-key
                                (cons (plist-get snapshot :host-id)
                                      (plist-get snapshot :frame-id)))
@@ -182,6 +247,25 @@ projection-buffer changes are rolled back together if embodiment fails."
          (set-frame-parameter frame 'tt-mirror-projection-key previous-key)
          (set-frame-parameter frame 'tt-mirror-saved-window-state
                               previous-saved)
+         (let ((current-minibuffer
+                (frame-parameter frame
+                                 'tt-mirror-projection-minibuffer-buffer)))
+           (when (and (buffer-live-p current-minibuffer)
+                      (not (eq current-minibuffer
+                               previous-projection-minibuffer)))
+             (kill-buffer current-minibuffer)))
+         (when minibuffer-checkpoint
+           (tt-mirror-native--restore-buffer minibuffer-checkpoint))
+         (set-frame-parameter frame 'tt-mirror-projection-minibuffer-buffer
+                              previous-projection-minibuffer)
+         (set-frame-parameter frame 'tt-mirror-saved-minibuffer-buffer
+                              previous-saved-minibuffer)
+         (set-window-buffer minibuffer-window previous-minibuffer-buffer)
+         (condition-case nil
+             (fit-window-to-buffer minibuffer-window
+                                   previous-minibuffer-height
+                                   previous-minibuffer-height)
+           (error nil))
          (with-selected-frame frame
            (delete-other-windows root)
            (window-state-put window-checkpoint root 'safe)
@@ -210,15 +294,24 @@ projection-buffer changes are rolled back together if embodiment fails."
   (interactive)
   (let* ((frame (or frame (selected-frame)))
          (saved (frame-parameter frame 'tt-mirror-saved-window-state))
-         (leaves (frame-parameter frame 'tt-mirror-projection-leaves)))
+         (leaves (frame-parameter frame 'tt-mirror-projection-leaves))
+         (saved-mini
+          (frame-parameter frame 'tt-mirror-saved-minibuffer-buffer))
+         (projection-mini
+          (frame-parameter frame 'tt-mirror-projection-minibuffer-buffer)))
     (when saved
       (with-selected-frame frame
         (window-state-put saved (frame-root-window frame) 'safe)))
     (dolist (entry leaves)
       (when (buffer-live-p (cdr entry)) (kill-buffer (cdr entry))))
+    (when (buffer-live-p saved-mini)
+      (set-window-buffer (minibuffer-window frame) saved-mini))
+    (when (buffer-live-p projection-mini) (kill-buffer projection-mini))
     (set-frame-parameter frame 'tt-mirror-saved-window-state nil)
     (set-frame-parameter frame 'tt-mirror-projection-leaves nil)
     (set-frame-parameter frame 'tt-mirror-projection-key nil)
+    (set-frame-parameter frame 'tt-mirror-projection-minibuffer-buffer nil)
+    (set-frame-parameter frame 'tt-mirror-saved-minibuffer-buffer nil)
     frame))
 
 (provide 'tt-mirror-native-frame)
