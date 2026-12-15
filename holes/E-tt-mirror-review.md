@@ -10,6 +10,18 @@ similar.
 
 ## INSTANTIATE: recorded handoffs
 
+Handoff: Q10-emacsclient-tty-discovery
+Spec: In a private daemon, attach `emacsclient -t` to a helper-owned pty slave;
+check its frame ownership, C-x C-c lifecycle and concurrent selected-frame
+behavior without changing tt-mirror production code.
+Acceptance: Record observed commands/results, integration risks and a clear
+recommendation.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q10
+Bell-back: recorded in this file. Verdict: accepted as discovery; no production
+files or live daemon changed. Reviewer continuity exception: codex-24 is
+completing Joe's transferred Excursion after claude-29 exhausted usage.
+
 Handoff: Q9-touch-to-tty-mouse
 Spec: Translate phone taps at mirror-window cells into xterm SGR mouse bytes
 on phoneclient's authenticated input path, without changing desk terminals.
@@ -109,6 +121,13 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q10 done (discovery below): `emacsclient -t` successfully used a pty slave
+  whose master was continuously drained by the prototype helper. The frame had
+  a non-nil client process; C-x C-c removed only it and its client while the
+  daemon stayed alive. Client-frame creation did not change the selected frame
+  inside a concurrent waiting eval. Recommendation: adopt it in a separate
+  lifecycle packet, then remove P3's kill-terminal interception after the
+  existing C-x C-c/busy-C-g/parent-death gates pass unchanged.
 - Q9 done: c21ff083. Mouse buttons 1--3, vertical wheel events and touchscreen
   taps become xterm SGR bytes at the mirror window's cell and use the same
   authenticated numbered phoneclient input path as keys. `xt-mouse` decoding
@@ -448,6 +467,48 @@ L2/Q6-Q7 removes it from whole REPL input lines and therefore has the larger
 eventual payoff. After Q2, Q16 and Q17, do Q8, then Q6/Q7; retain Q5 as a
 bandwidth and large-frame optimization rather than a prerequisite for local
 typing speed.
+
+### Q10 `emacsclient -t` on a helper pty (2026-12-15)
+
+**Observed setup.** `/tmp/tt-q10/probe.py` opens a pty, sets 80x20 with
+`TIOCSWINSZ`, forks, calls `setsid`/`TIOCSCTTY` in the child, duplicates the
+slave onto fd 0/1/2, sets `TERM=xterm-256color`, and execs
+`emacsclient -s tt-q10-probe -t`. The parent continuously reads the nonblocking
+master, exactly the output ownership `phoneclient` already has. The private
+daemon was started with `emacs -Q --daemon=tt-q10-probe`; no live socket or
+port was used.
+
+**Observed frame ownership.** While the helper drained the master,
+`emacsclient -s tt-q10-probe -e '(mapcar ... (frame-list))'` returned a frame
+whose terminal was the published `/dev/pts/6` and whose `client` parameter was
+an Emacs process, alongside the daemon's initial frame. Thus Emacs accepts an
+ordinary client tty on a slave it did not open and the helper can remain master
+owner/drainer.
+
+**Observed lifecycle.** Writing the bytes for C-x C-c to the master removed
+the tty frame and made the emacsclient child exit; a subsequent daemon eval
+still answered. This is the ordinary client-frame behavior P3 emulates with
+advice today. Master output showed normal alternate-screen teardown before
+hangup.
+
+**Observed frame isolation.** One eval saved `(selected-frame)`, called
+`accept-process-output` every 10 ms for four seconds, and recorded every
+selected frame. Starting the client during that interval returned
+`(nil ("F1") "F1")`: selection never left the original frame. This tests the
+specific H3 shape that motivated the current `make-frame` path; ordinary input
+through the pty remains routed by Emacs's tty event frame as D1 already proved.
+
+**Reasoning and recommendation.** Adopt this in a separate implementation
+packet. `phoneclient` should fork/exec the matching `emacsclient`, passing the
+host's explicit server name and `TERM`; the host can identify the new frame by
+slave terminal name plus non-nil `client`. Stop should delete that frame, wait
+for the child and then close helper stdin. Unexpected emacsclient exit naturally
+hangs up the master and follows the existing helper-death detach path. Startup
+must also cover a missing client executable, server connection failure, child
+exit before frame publication and rollback. Once the existing lifecycle,
+C-x C-c and busy-C-g gates pass, P3's global advice can be removed. The added
+subprocess/startup states are real costs, but ordinary Emacs ownership is less
+policy to maintain than permanently emulating client-frame semantics.
 
 ## Extensions: typing at local speed (Joe and claude-29, 2026-12-14)
 
