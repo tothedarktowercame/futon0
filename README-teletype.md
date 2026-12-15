@@ -442,7 +442,10 @@ controller off removes the indirect view and restores the original buffer and
 input mode.  This is not an input method: input methods translate character
 events, whereas the relay must also own editing commands, transport lifecycle
 and revision reconciliation.  Printable characters, DEL, RET, character motion
-and beginning/end-of-line update the local input region first and then flush
+and beginning/end-of-line update the local input region first.  By default the
+draft remains entirely phone-local until RET; unlike experimental line mode, a
+thinking pause does not begin a handover that can block the next character.
+`tt-native-relay-idle-handover` non-nil restores idle submission.  RET flushes
 through the authenticated, numbered phoneclient input channel.  There is no
 second transport or event side-channel.
 

@@ -25,6 +25,18 @@
       (tt-native-relay--edit-event 'return)
       (should (equal sent '(return))))))
 
+(ert-deftest tt-native-relay-keeps-draft-local-until-return ()
+  (let ((tt-native-relay-idle-handover nil)
+        (tt-mirror--line-edit-timer (run-at-time 60 nil #'ignore)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'tt-mirror--line-edit-event)
+                   (lambda (_event) t))
+                  ((symbol-function 'tt-native-relay--sync-point) #'ignore))
+          (tt-native-relay--edit-event ?H)
+          (should-not tt-mirror--line-edit-timer))
+      (when (timerp tt-mirror--line-edit-timer)
+        (cancel-timer tt-mirror--line-edit-timer)))))
+
 (ert-deftest tt-native-relay-matching-host-text-ends-handover-before-ack ()
   (let ((tt-mirror--line-edit
          '(:text "complete" :revision "old" :commit-n 12))

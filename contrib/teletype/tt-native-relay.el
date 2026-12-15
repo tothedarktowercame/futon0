@@ -32,6 +32,12 @@ code resolve this exact buffer name.")
 One word is treated as five characters."
   :type 'integer)
 
+(defcustom tt-native-relay-idle-handover nil
+  "When non-nil, hand a local draft to Zone after tt-mirror's idle delay.
+The native relay defaults to nil: a REPL draft remains phone-local until RET,
+so a thinking pause cannot put the next character behind an in-flight commit."
+  :type 'boolean)
+
 (defvar tt-native-relay--typing-timer nil)
 (defvar tt-native-relay--typing-queue nil)
 (defvar tt-native-relay--typing-mode 'relay)
@@ -113,8 +119,13 @@ One word is treated as five characters."
   ;; During an idle handover the line editor intentionally refuses to start
   ;; from its still-stale snapshot.  Ordinary tt-mirror falls back to the exact
   ;; event path here; the indirect view must do the same, especially for RET.
-  (unless (tt-mirror--line-edit-event event)
-    (tt-mirror-send-event event))
+  (let ((owned (tt-mirror--line-edit-event event)))
+    (unless owned (tt-mirror-send-event event))
+    (when (and owned (not tt-native-relay-idle-handover)
+               (not (memq event (list ?\C-m 'return))))
+      (when (timerp tt-mirror--line-edit-timer)
+        (cancel-timer tt-mirror--line-edit-timer))
+      (setq tt-mirror--line-edit-timer nil)))
   (tt-native-relay--sync-point))
 
 (defun tt-native-relay-self-insert (count)
