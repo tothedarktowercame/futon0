@@ -751,6 +751,12 @@ emacs -Q --daemon="$V" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
 emacsclient -s "$V" -e "(progn (setq tt-mirror-ssh-host nil) (set-window-buffer (selected-window) (get-buffer-create \"phone-home\")) (with-selected-window (selected-window) (erase-buffer) (tt-mirror-start $QPORT)))" >/dev/null
 check "mirror navigation is scoped and starts on the host side" '(t "*tt-mirror*" t tt-mirror-type)' \
   "$(emacsclient -s "$V" -e '(with-selected-window (selected-window) (list tt-mirror-navigation-mode (buffer-name) tt-mirror--buffer-input-mode (lookup-key tt-mirror-input-mode-map [t])))')"
+check "window-layout keys are explicitly phone-local" \
+  't' \
+  "$(emacsclient -s "$V" -e '(equal (mapcar (lambda (key) (lookup-key tt-mirror-input-mode-map (kbd key))) (list "C-x 0" "C-x 1" "C-x 2" "C-x 3")) (list (quote tt-mirror-local-delete-window) (quote tt-mirror-local-delete-other-windows) (quote tt-mirror-local-split-window-below) (quote tt-mirror-local-split-window-right)))')"
+check "phone-local C-x 1 removes a companion window without sending a key" \
+  '(1 "*tt-mirror*" t)' \
+  "$(emacsclient -s "$V" -e '(let* ((mirror (selected-window)) (other (split-window-right)) (sent tt-mirror--sent)) (set-window-buffer other (get-buffer-create "phone-eww-proxy")) (select-window mirror) (tt-mirror-local-delete-other-windows) (list (length (window-list nil (quote no-minibuffer))) (buffer-name (window-buffer (selected-window))) (= sent tt-mirror--sent)))')"
 emacsclient -s "$V" -e '(tt-mirror-switch-view)' >/dev/null
 check "C-] view switch gives ordinary keys to a phone-local buffer" '("phone-home" nil self-insert-command tt-mirror-switch-view)' \
   "$(emacsclient -s "$V" -e '(with-selected-window (selected-window) (list (buffer-name) tt-mirror--buffer-input-mode (key-binding "a") (key-binding (kbd "C-]"))))')"

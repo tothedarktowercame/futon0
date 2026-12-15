@@ -1353,6 +1353,26 @@ window (see `tt-mirror-own-minibuffer')."
 
 (add-hook 'window-size-change-functions #'tt-mirror-send-size)
 
+(defun tt-mirror-local-delete-window ()
+  "Delete the selected phone-local window without sending a host key."
+  (interactive)
+  (delete-window))
+
+(defun tt-mirror-local-delete-other-windows ()
+  "Make the mirror fill its phone frame without changing the host layout."
+  (interactive)
+  (delete-other-windows))
+
+(defun tt-mirror-local-split-window-below ()
+  "Split the selected phone-local window below without sending a host key."
+  (interactive)
+  (split-window-below))
+
+(defun tt-mirror-local-split-window-right ()
+  "Split the selected phone-local window right without sending a host key."
+  (interactive)
+  (split-window-right))
+
 (defvar tt-mirror-input-mode-map
   (let ((map (make-sparse-keymap)))
     (define-key map [t] #'tt-mirror-type)
@@ -1360,9 +1380,15 @@ window (see `tt-mirror-own-minibuffer')."
     (dolist (area '(tab-bar tool-bar menu-bar mode-line header-line
                     vertical-scroll-bar horizontal-scroll-bar))
       (define-key map (vector area) nil))
+    ;; Window layout belongs to the terminal Emacs even while ordinary keys
+    ;; in the mirror buffer go to the host frame.
+    (define-key map (kbd "C-x 0") #'tt-mirror-local-delete-window)
+    (define-key map (kbd "C-x 1") #'tt-mirror-local-delete-other-windows)
+    (define-key map (kbd "C-x 2") #'tt-mirror-local-split-window-below)
+    (define-key map (kbd "C-x 3") #'tt-mirror-local-split-window-right)
     (define-key map (kbd "C-]") #'tt-mirror-switch-view)
     map)
-  "Every key goes to the host, except C-] and clicks on the bars.")
+  "Host input map with phone-local window commands and navigation.")
 
 (defvar-local tt-mirror--inactive-face-remap nil)
 (defvar-local tt-mirror--buffer-input-mode nil)

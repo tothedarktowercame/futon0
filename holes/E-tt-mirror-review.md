@@ -362,6 +362,14 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
   local, and test that carved-out commands emit no host input while ordinary
   commands still do. Live repair selected phone2's `*tt-mirror*` window and
   deleted its other local window; no production code changed.
+- Q16 window-layout carve-out implemented 2026-12-15. `C-x 0/1/2/3` now bind
+  explicitly in the mirror input map to phone-local delete/split commands, so
+  they cannot enter the host byte stream. The gate checks all four bindings and
+  proves `C-x 1` removes a companion phone window while leaving the numbered
+  host-key count unchanged. Relay: 198/198; terminal byte compilation,
+  check-parens and diff checks pass. Process-oriented `M-x` routing remains a
+  separate follow-up because it needs command selection and its minibuffer to
+  stay local, not a blanket local `M-x`.
 - Q2 done: e76cd2df. The minibuffer snapshot compositor now inserts
   string-valued overlay `before-string`/`after-string` affixes at their buffer
   boundaries, retains their faces and embedded candidate-row newlines, honors
