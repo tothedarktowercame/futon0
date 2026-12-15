@@ -49,6 +49,14 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q3 done: b83cb879. Row construction now composes text-property faces,
+  overlay faces whose optional `window` matches the host window, and the active
+  region using the captured window point (not the row walk's moving buffer
+  point). Tests pin isearch/hl-line spans, region bounds and two views of one
+  buffer with a window-restricted overlay; the pre-Q3 row had no overlay faces.
+  The repeatedly flaky tmux host-start check was also made prompt/completion
+  driven and given a free port. Relay 164/164, mirror 7/7, phoneclient 9/9;
+  parens and compilation clean.
 - Q17 done: b39443b3. While serving, frame-scoped `browse-url` advice sends a
   bounded `(:browse URL)` line only to authenticated terminals when
   `last-event-frame` is the mirror; desk calls invoke the original unchanged.

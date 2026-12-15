@@ -273,7 +273,9 @@ local, so `extra-keys.el`
   tty draws. The terminal's own cursor is put where the host's is, including in the
   minibuffer. Its window size is sent to the host, which resizes the pty, so the host
   frame always matches the phone window (the keyboard opening or closing included).
-  While `tt-mirror-start` runs, the terminal frame's menu bar is hidden.
+  Text-property faces, window-matching overlay faces (isearch, hl-line and similar)
+  and the active region travel as exact spans. While `tt-mirror-start` runs, the
+  terminal frame's menu bar is hidden.
 - **The cursor is drawn, not point.** `*tt-mirror*` truncates long lines, and Emacs
   scrolls a window sideways when point comes within `hscroll-margin` (5) columns
   of its edge: typing near the end of a long line threw the whole mirror a third of
