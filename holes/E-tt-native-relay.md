@@ -252,3 +252,21 @@ command on the native path.  The painted selected mode-line segment now has a
 buffer-local display overlay, and when it spans the full phone width its whole
 row is collapsed.  `/tmp/tt-native-qa/tt-one-modeline.png` shows exactly one
 modeline while leaving the underlying shared mirror buffer unchanged.
+
+## Live REPL submission witness
+
+At Joe's request, codex-24 drove its own real Codex prompt through phone2.  A
+first timed Dramaturge attempt is retained as bundle `20261215T110617` and is a
+failure witness: synchronous PNG export at 4 FPS blocked Android for 36 seconds,
+the unstable connection reset, and RET never executed.  The accepted rerun
+uses three explicit PNGs so observation cannot dominate the event loop:
+
+- `/tmp/tt-native-qa/tt-submit-1-wrong.png`: `WRONG TEXT` in the prompt;
+- `/tmp/tt-native-qa/tt-submit-2-final.png`: after `C-a C-k`, exactly
+  `DRAMATURGE PROOF: native editing and RET submission work.`;
+- `/tmp/tt-native-qa/tt-submit-3-sent.png`: after RET, Zone displays that text
+  verbatim as `joe (queued)` and reports `Codex queued behind the current turn`.
+
+The serving REPL buffer independently contains the same queued turn.  This is
+the first witness in this excursion that covers local insertion, destructive
+editing, RET transport, and application-level receipt in the actual REPL.
