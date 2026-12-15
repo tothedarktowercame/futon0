@@ -471,4 +471,4 @@ remote-window witness; the explicit local-frame target is outside that frame's
 projection contract.  Relay passed 214/214, mirror 7/7, phoneclient 10/10,
 check-parens and warning-fatal byte compilation passed.
 
-DONE: D2e commit to be recorded in the commit carrying this entry.
+DONE: D2e `da4007c21a9b6e2b7471f15f07ff0c1a1b47b776`.
