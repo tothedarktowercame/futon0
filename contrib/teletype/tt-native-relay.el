@@ -128,6 +128,48 @@ picture and its modeline off screen."
       (dolist (window (get-buffer-window-list view nil t))
         (set-window-hscroll window 0)))))
 
+(defvar-local tt-native-relay--painted-mode-line-overlay nil)
+
+(defun tt-native-relay--hide-painted-selected-mode-line (&optional snapshot)
+  "Hide the selected host mode line painted inside the mirror buffer.
+
+Native mode presents the same snapshot string in Android's fixed mode line;
+a buffer-local display overlay avoids mutating the shared base buffer and
+keeps side-by-side windows' other mode lines intact."
+  (when (overlayp tt-native-relay--painted-mode-line-overlay)
+    (delete-overlay tt-native-relay--painted-mode-line-overlay))
+  (setq tt-native-relay--painted-mode-line-overlay nil)
+  (when-let* ((view (get-buffer tt-native-relay-view-buffer-name))
+              (snap (or snapshot tt-mirror-last-snapshot))
+              (host-window
+               (seq-find (lambda (window) (plist-get window :selected))
+                         (plist-get snap :windows)))
+              (edges (plist-get host-window :edges))
+              ((plist-get host-window :mode-line-present)))
+    (with-current-buffer view
+      (save-excursion
+        (goto-char (point-min))
+        (forward-line (1- (nth 3 edges)))
+        (move-to-column (nth 0 edges))
+        (let* ((full-width
+                (= (- (nth 2 edges) (nth 0 edges))
+                   (apply #'max
+                          (mapcar (lambda (window)
+                                    (nth 2 (plist-get window :edges)))
+                                  (plist-get snap :windows)))))
+               (start (point))
+               (width (- (nth 2 edges) (nth 0 edges)))
+               (end (if full-width
+                        (line-beginning-position 2)
+                      (min (line-end-position) (+ start width))))
+               (overlay (make-overlay start end view)))
+          (if full-width
+              (progn
+                (add-to-invisibility-spec 'tt-native-relay-mode-line)
+                (overlay-put overlay 'invisible 'tt-native-relay-mode-line))
+            (overlay-put overlay 'display (make-string width ?\s)))
+          (setq tt-native-relay--painted-mode-line-overlay overlay))))))
+
 (defun tt-native-relay--selected-host-mode-line ()
   "Return the selected host window's mode line for Android's fixed chrome."
   (or (plist-get
@@ -136,9 +178,10 @@ picture and its modeline off screen."
        :mode-line)
       " Native→Zone "))
 
-(defun tt-native-relay--after-render (&rest _)
+(defun tt-native-relay--after-render (&optional snapshot)
   "Keep the indirect view cursor aligned after an incoming snapshot."
   (when tt-native-relay-global-mode
+    (tt-native-relay--hide-painted-selected-mode-line snapshot)
     (tt-native-relay--use-local-display)
     (tt-native-relay--sync-point)))
 
@@ -489,6 +532,7 @@ This installer is the single idempotent activation path for the whole set."
   :keymap tt-native-relay-mode-map
   (when tt-native-relay-mode
     (tt-native-relay--install-bindings)
+    (tt-native-relay--hide-painted-selected-mode-line)
     (tt-native-relay--use-local-display)))
 
 (defun tt-native-relay--disable-buffer-mode ()

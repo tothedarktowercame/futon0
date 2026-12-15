@@ -242,3 +242,13 @@ host window's own mode-line snapshot into Android's real fixed modeline.
 `/tmp/tt-native-qa/tt-long-fixed2.png` is the physical witness: after the same
 100 characters, hscroll is 0, the cursor remains visible on the wrapped tail,
 and the full `*tt-native-qa*` host modeline remains fixed at the bottom.
+
+The first fixed-chrome version duplicated that selected mode line: once as a
+painted snapshot row and once as Android's real modeline.  Dramaturge bundle
+`20261215T110142` is the correction witness in the actual Codex prompt.  Its
+frames show `abc def`, then `y def` after `C-a`, insertion, `M-f`, `M-DEL`, and
+insertion, then an empty prompt after `C-a C-k`; its event log records every
+command on the native path.  The painted selected mode-line segment now has a
+buffer-local display overlay, and when it spans the full phone width its whole
+row is collapsed.  `/tmp/tt-native-qa/tt-one-modeline.png` shows exactly one
+modeline while leaving the underlying shared mirror buffer unchanged.

@@ -104,6 +104,26 @@
           (should (= (window-hscroll (selected-window)) 0)))
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-selected-painted-modeline-is-hidden-once ()
+  "The selected host modeline has one fixed Android embodiment, not two."
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-global-mode t)
+        (snapshot '(:windows
+                    ((:selected t :edges (0 0 10 3)
+                      :mode-line-present t :mode-line "HOST")))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (insert "one\ntwo\nHOST      \n"))
+          (tt-native-relay--hide-painted-selected-mode-line snapshot)
+          (should (overlayp tt-native-relay--painted-mode-line-overlay))
+          (should (eq (overlay-get
+                       tt-native-relay--painted-mode-line-overlay 'invisible)
+                      'tt-native-relay-mode-line))
+          (should (equal (buffer-string) "one\ntwo\nHOST      \n")))
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-punctuation-and-word-deletion-stay-local ()
   (let ((buffer (get-buffer-create "*tt-mirror*"))
         (tt-native-relay-idle-handover nil)
