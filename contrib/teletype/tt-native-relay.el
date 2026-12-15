@@ -47,6 +47,8 @@ so a thinking pause cannot put the next character behind an in-flight commit."
 (defvar tt-native-relay--saved-input-mode nil)
 (defvar tt-native-relay--saved-line-mode nil)
 (defvar tt-native-relay-global-mode nil)
+(defvar tt-native-relay-mode nil
+  "Non-nil in the Android buffer whose commands use native relay routing.")
 (defconst tt-native-relay--base-buffer-name " *tt-mirror-relay-base*")
 
 (defun tt-native-relay--buffer ()
@@ -245,6 +247,34 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   (interactive)
   (mapc #'tt-mirror-send-event (append (this-command-keys-vector) nil)))
 
+(defconst tt-native-relay--local-commands
+  '(tt-native-relay-self-insert tt-native-relay-delete-backward
+    tt-native-relay-return tt-native-relay-backward-char
+    tt-native-relay-forward-char tt-native-relay-backward-word
+    tt-native-relay-forward-word tt-native-relay-beginning-of-line
+    tt-native-relay-end-of-line tt-native-relay-yank tt-native-relay-undo
+    tt-native-relay-send-key-sequence tt-mirror-local-delete-window
+    tt-mirror-local-delete-other-windows tt-mirror-local-split-window-below
+    tt-mirror-local-split-window-right tt-mirror-switch-view)
+  "Commands intentionally executed by Android while native relay is active.")
+
+(defun tt-native-relay--gui-event-p (event)
+  "Return non-nil when EVENT belongs to phone GUI chrome, not host input."
+  (let ((start (and event (event-start event))))
+    (and (consp start)
+         (memq (car start) '(tab-bar tool-bar menu-bar mode-line header-line
+                             vertical-scroll-bar horizontal-scroll-bar)))))
+
+(defun tt-native-relay--route-command-args (args)
+  "Replace command-execute ARGS with the Zone relay at the authority boundary."
+  (let ((command (car args)))
+    (if (and tt-native-relay-mode
+             (commandp command)
+             (not (memq command tt-native-relay--local-commands))
+             (not (tt-native-relay--gui-event-p last-command-event)))
+        (cons #'tt-native-relay-send-key-sequence (cdr args))
+      args)))
+
 (defun tt-native-relay-beginning-of-line ()
   "Move to beginning of the local draft."
   (interactive)
@@ -313,10 +343,13 @@ typing and returns that buffer to ordinary local Emacs editing."
             (setq tt-native-relay--saved-line-mode
                   tt-mirror-line-mode-enabled
                   tt-mirror-line-mode-enabled t)
+            (advice-add 'command-execute :filter-args
+                        #'tt-native-relay--route-command-args)
             (advice-add 'tt-mirror-render :after
                         #'tt-native-relay--after-render)
             (tt-native-relay-open))
         (error
+         (advice-remove 'command-execute #'tt-native-relay--route-command-args)
          (advice-remove 'tt-mirror-render #'tt-native-relay--after-render)
          (setq tt-mirror-line-mode-enabled tt-native-relay--saved-line-mode)
          (tt-native-relay--restore-base-buffer)
@@ -325,6 +358,7 @@ typing and returns that buffer to ordinary local Emacs editing."
     (tt-native-relay-stop-typing)
     (setq tt-native-relay--typing-queue nil
           tt-native-relay--typing-buffer nil)
+    (advice-remove 'command-execute #'tt-native-relay--route-command-args)
     (advice-remove 'tt-mirror-render #'tt-native-relay--after-render)
     (setq tt-mirror-line-mode-enabled tt-native-relay--saved-line-mode)
     (tt-native-relay--disable-buffer-mode)

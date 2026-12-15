@@ -455,6 +455,9 @@ authoritative snapshots remain the only path that reconciles/repaints it.
 Yank, undo, word/character/line motion are local draft commands.  The existing
 phone authority carve-outs (`C-x 0/1/2/3`, `C-]`, and GUI bars) remain local;
 `C-c C-c` is explicitly relayed as a complete Zone REPL submission sequence.
+All other resolved commands are redirected at `command-execute`, so existing
+global bindings such as `M-x`, `C-x b`, and mode commands cannot accidentally
+run against the phone's snapshot buffer merely because Android has a binding.
 `tt-native-relay-idle-handover` non-nil restores idle submission.  RET encodes
 the complete prompt replacement and submission as one atomic numbered
 phoneclient item.  It can remain queued across a disconnect; once sent, its

@@ -218,6 +218,39 @@
       (tt-native-relay-send-key-sequence)
       (should (equal (nreverse sent) (append (kbd "C-c C-c") nil))))))
 
+(ert-deftest tt-native-relay-command-router-catches-global-bindings ()
+  (with-temp-buffer
+    (tt-native-relay-mode 1)
+    (let ((last-command-event ?x))
+      (should
+       (eq (car (tt-native-relay--route-command-args
+                 (list #'execute-extended-command)))
+           #'tt-native-relay-send-key-sequence)))
+    (let ((last-command-event ?1))
+      (should
+       (eq (car (tt-native-relay--route-command-args
+                 (list #'tt-mirror-local-delete-other-windows)))
+           #'tt-mirror-local-delete-other-windows)))))
+
+(ert-deftest tt-native-relay-executed-global-command-is-relayed ()
+  (let ((buffer (generate-new-buffer "*tt-native-command-test*"))
+        (old-buffer (window-buffer))
+        sent)
+    (unwind-protect
+        (progn
+          (set-window-buffer nil buffer)
+          (with-current-buffer buffer (tt-native-relay-mode 1))
+          (advice-add 'command-execute :filter-args
+                      #'tt-native-relay--route-command-args)
+          (cl-letf (((symbol-function 'tt-mirror-send-event)
+                     (lambda (event) (push event sent))))
+            ;; This would prompt locally if command-execute were not filtered.
+            (execute-kbd-macro (kbd "M-x")))
+          (should (equal (nreverse sent) (append (kbd "M-x") nil))))
+      (advice-remove 'command-execute #'tt-native-relay--route-command-args)
+      (set-window-buffer nil old-buffer)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-script-modes ()
   (let (sent)
     (cl-letf (((symbol-function 'tt-native-relay--connected-p) (lambda () t))

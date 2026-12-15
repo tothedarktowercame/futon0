@@ -82,4 +82,7 @@ Bell-back: pending
 - 2026-12-15, authority routing seam: the native map inherits tt-mirror's
   Android-local window/frame carve-outs, owns draft yank/undo and motion, and
   explicitly relays the complete `C-c C-c` REPL submission sequence to Zone.
-  The focused routing and edit suite passes 18/18.
+  A reversible `command-execute` filter redirects every other resolved command
+  (including global bindings such as `M-x`) before it can act on Android.  An
+  executed `M-x` macro is retained as the witness, not only a keymap lookup.
+  The focused routing and edit suite passes 20/20.
