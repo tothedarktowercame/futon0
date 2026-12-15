@@ -194,6 +194,37 @@
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (tt-mirror--cancel-line-edit))))
 
+(ert-deftest tt-native-relay-snapshot-between-keys-preserves-one-draft ()
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-native-relay-global-mode t)
+        (tt-mirror-line-mode-enabled t)
+        (snapshot '(:input-region
+                    (:kind comint :text "" :point 0 :revision "r"))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-min))
+          (setq tt-mirror-last-snapshot snapshot)
+          (mapc #'tt-native-relay--edit-event (string-to-list "abc"))
+          (should (equal (buffer-string) "abc"))
+          ;; Model the renderer replacing the phone picture with the host's
+          ;; still-empty authoritative prompt, then the native relay's
+          ;; after-render cursor synchronization.  The generic renderer keeps
+          ;; real point at line start to prevent hscroll; the native view moves
+          ;; it back to the overlay before another local command can run.
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (tt-mirror--cursor-at (point-min))
+          (tt-mirror--line-edit-refresh snapshot)
+          (tt-native-relay--after-render)
+          (should (equal (buffer-string) "abc"))
+          (tt-native-relay--edit-event ?d)
+          (should (equal (buffer-string) "abcd"))
+          (should (equal (plist-get tt-mirror--line-edit :text) "abcd")))
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-script-events ()
   (let (edited)
     (cl-letf (((symbol-function 'tt-native-relay--edit-event)

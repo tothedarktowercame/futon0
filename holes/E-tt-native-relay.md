@@ -86,3 +86,10 @@ Bell-back: pending
   (including global bindings such as `M-x`) before it can act on Android.  An
   executed `M-x` macro is retained as the witness, not only a keymap lookup.
   The focused routing and edit suite passes 20/20.
+- 2026-12-15, redraw interleaving witness: a retained test inserts `abc`
+  locally, applies a still-empty authoritative host snapshot, then inserts
+  `d`.  Snapshot reconciliation restores the native view's real point from the
+  cursor overlay before another command can run, yielding exactly `abcd`
+  rather than multiplying the draft or inserting at its front.  The focused
+  native-relay suite passes 21/21 and both edited Elisp files pass the paren
+  gate.  Continuous local typing after a submitted RET remains the next seam.
