@@ -1,0 +1,56 @@
+# E-tt-native-relay: Android-local editing with eventual Zone delivery
+
+Status: active (operator mandate, 2026-12-15)
+
+## Objective
+
+Typing in `*tt-mirror*` on Android must feel like typing in native Android
+Emacs.  Editing commands execute and redisplay locally; transport to Zone is
+an asynchronous background concern.  An unstable link may delay convergence,
+but must not delay, duplicate, corrupt, or discard local editing.
+
+## Authorities
+
+- **Embodiment:** phone2's Android Emacs, observed through Dramaturge command
+  records and real `android-export-frames` PNG sequences.
+- **Agreement:** exact Android and Zone input text, numbered input
+  acknowledgements, and retained reconnect traces.
+- **Transport:** the existing authenticated tt-mirror protocol over either SSH
+  forwarding or the Q15 Agency WebSocket bridge.  Transport choice does not
+  weaken embodiment or agreement checks.
+
+## Acceptance
+
+1. Insertion, deletion, motion, yank, undo, and RET have native-local command
+   latency while the link is healthy, delayed, stalled, or absent.
+2. Zone eventually receives each submitted edit exactly once and in order.
+3. Reconnection resumes from retained acknowledgement state without missing or
+   duplicated text.
+4. Host redraws never multiply, erase, underline, or move an unacknowledged
+   local draft.
+5. A scripted 90/110 WPM workload and a pause/delete/submit workload pass under
+   injected latency, loss, disconnection, and reconnection; Dramaturge PNGs
+   show the same progressive text as native Android editing.
+
+Completion signal: after the real-phone witness and all private gates pass,
+evaluate `stop-codex-autorunner` in `*codex-repl:codex-24*` on Zone.
+
+## INSTANTIATE
+
+Handoff: native-edit-relay
+Spec: Separate Android-local editing from background synchronization, reusing
+the authenticated numbered tt-mirror transport and Q15 WebSocket option.
+Acceptance: the five clauses above.
+Worker: codex-24
+Job: codex-24/tt-native-relay-2026-12-15
+Bell-back: pending
+
+## Baseline evidence
+
+- `6d3fc3e5` pins insertion and deletion against transport calls that hard-fail;
+  focused native-relay tests pass 12/12.
+- Q15 Agency transport gate passes 6/6 on 2026-12-15: snapshot, both channels,
+  authenticated host bridge, direct input, and both cleanup paths.
+- Gap: local journaling, acknowledgement-based replay, and impairment witnesses
+  are not yet implemented.  Passing the existing protocol suites is necessary
+  but not sufficient for this Excursion.
