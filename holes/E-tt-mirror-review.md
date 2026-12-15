@@ -49,6 +49,15 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q8 done (advanced after Q4 per Q1): 7d3dbf61. Each snapshot advertises
+  DEL, C-b/C-f plus arrows, C-a/C-e and M-b/M-f only when the current host
+  binding resolves to its known editing primitive (and deletion is writable).
+  The terminal replays those operations with pending inserts and reconciles by
+  the existing exact per-connection ack; unknown/remapped keys retain the hold.
+  On 8a20f4b3 the probe returned `(nil nil 1)` (no map, no prediction, hold
+  raised). After, a stalled-host DEL + left + `X` displays `abXc` immediately
+  and confirmation replaces all guesses. Relay 170/170, mirror 7/7,
+  phoneclient 9/9; parens and compilation clean.
 - Q4 done: 3948986e. Each visual row now prepends the string-valued buffer or
   character `line-prefix` (non-continuation) or `wrap-prefix` (continuation),
   retaining faces and adding its display width to the cursor column;

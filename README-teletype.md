@@ -354,7 +354,11 @@ local, so `extra-keys.el`
     executed as part of a complete command (`:acked`). Keys carry a per-connection
     number, so another terminal cannot reset or advance that acknowledgement.
     After a key whose effect is not known (`C-x`, `RET`, ...), nothing is echoed
-    until the complete command has run. Mouse and other events that cannot be
+    until the complete command has run. The host also advertises DEL, character
+    and word motion, and beginning/end-of-line only when their current bindings
+    resolve to the known editing commands; these edits and cursor moves are
+    predicted through the same exact acknowledgement path. Remapped keys are not
+    guessed. Mouse and other events that cannot be
     read back from their printed representation are not sent. A guess not
     confirmed in 2 s is dropped. `tt-mirror-predict` nil turns it off.
   - Both sockets set `TCP_NODELAY`. `M-x tt-mirror-ping` shows round-trip times.
