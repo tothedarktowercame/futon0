@@ -440,4 +440,4 @@ finally verifies restoration of the original local minibuffer buffer.
 Relay passed 211/211, mirror 7/7, phoneclient 10/10, check-parens and
 warning-fatal byte compilation passed.
 
-DONE: D2d commit to be recorded in the commit carrying this entry.
+DONE: D2d `c63dd10cd79454ef3e28d77fb3bc2458e04b5676`.
