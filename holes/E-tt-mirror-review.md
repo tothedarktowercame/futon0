@@ -10,6 +10,21 @@ similar.
 
 ## INSTANTIATE: recorded handoffs
 
+Handoff: Q6-host-prompt-regions
+Spec: Describe the selected editable agent-chat, comint or minibuffer input in
+snapshots, with authoritative bounds, text, relative point and revision; never
+advertise a password or read-only input.
+Acceptance: All three prompt families have an exact descriptor on the wire,
+password minibuffers have none, and all prior gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q6
+Bell-back: d9859dea implemented Q6. Verdict: accepted after the pre-fix relay
+failed both initial descriptor checks and the post-fix gates passed relay
+178/178, mirror 7/7, phoneclient 9/9, check-parens and warning-free byte
+compilation. Reviewer continuity exception: codex-24 is completing Joe's
+transferred Excursion after claude-29 exhausted usage. The commit carries
+`Mission: E-tt-mirror-review`.
+
 Handoff: Q5-acknowledged-row-deltas
 Spec: Send row-level deltas only against the last snapshot that terminal
 explicitly acknowledged; reconstruct a full picture before rendering and
@@ -64,6 +79,13 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q6 done: d9859dea. The selected writable prompt advertises exact host bounds,
+  underlying text, relative point and a SHA-1 content revision. Agent-chat uses
+  `agent-chat--input-start`, live comint uses its process mark, and an active
+  minibuffer starts after `minibuffer-prompt-end`; read-only and password
+  minibuffers advertise nothing. The descriptor travels on the selected window
+  or top-level minibuffer snapshot. Before Q6 both initial checks failed.
+  After: relay 178/178, mirror 7/7, phoneclient 9/9; parens and compilation clean.
 - Q5 done: 3fd26add. A client gets a compact delta only from the full snapshot
   it explicitly acknowledged; same-height row lists carry tagged indexed
   changes, while structural row changes carry the complete list. The terminal
