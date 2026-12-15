@@ -196,13 +196,48 @@ malformed for that use, so it must never contain a literal newline."
       (setq pos (1+ pos)))
     out))
 
-(defun tt-mirror--next-boundary (pos end)
-  "The next position after POS, at most END, where `invisible' or `display'
-may change, counting overlays as well as text properties."
-  (min (next-single-char-property-change pos 'invisible nil end)
-       (next-single-char-property-change pos 'display nil end)))
+(defun tt-mirror--face-at (pos window &optional region-point)
+  "Return the effective face at buffer POS as displayed in WINDOW."
+  (let ((faces nil)
+        (base (get-text-property pos 'face)))
+    (dolist (ov (overlays-at pos))
+      (let ((face (overlay-get ov 'face)) (ow (overlay-get ov 'window)))
+        (when (and face (or (null ow) (eq ow window)))
+          (push face faces))))
+    (when base (setq faces (append (nreverse faces) (list base))))
+    (when (and window (eq window (frame-selected-window (window-frame window)))
+               region-point transient-mark-mode mark-active (mark t)
+               (<= (min region-point (mark t)) pos)
+               (< pos (max region-point (mark t))))
+      (push 'region faces))
+    (pcase faces (`nil nil) (`(,one) one) (_ faces))))
 
-(defun tt-mirror--displayed-region (begin end &optional point)
+(defun tt-mirror--region-with-faces (begin end window region-point)
+  "Return buffer text BEGIN through END with effective WINDOW faces."
+  (let ((out (buffer-substring-no-properties begin end)) (pos begin))
+    (while (< pos end)
+      (let* ((region-boundaries
+              (and window region-point transient-mark-mode mark-active (mark t)
+                   (seq-filter (lambda (p) (> p pos))
+                               (list region-point (mark t)))))
+             (next (min end (next-single-char-property-change
+                             pos 'face nil end)
+                        (if region-boundaries
+                            (apply #'min region-boundaries) end)))
+             (face (tt-mirror--face-at pos window region-point)))
+        (when face (put-text-property (- pos begin) (- next begin)
+                                      'face face out))
+        (setq pos next)))
+    out))
+
+(defun tt-mirror--next-boundary (pos end)
+  "The next position after POS, at most END, where display may change.
+This counts invisibility, display strings and faces from text or overlays."
+  (min (next-single-char-property-change pos 'invisible nil end)
+       (next-single-char-property-change pos 'display nil end)
+       (next-single-char-property-change pos 'face nil end)))
+
+(defun tt-mirror--displayed-region (begin end &optional point window)
   "Return (DISPLAYED MAPPED-POINT) for buffer text BEGIN through END.
 This applies string-valued `display' properties and buffer invisibility
 in one pass.  Invisible runs whose `invisible-p' value is 2 become one
@@ -233,15 +268,14 @@ read from buffer positions so overlay invisibility is honored."
                  (invisible "")
                  ((stringp display)
                   (car (tt-mirror--displayed-faces display)))
-                 (t (tt-mirror--faces-only
-                     (buffer-substring pos next)))))
+                 (t (tt-mirror--region-with-faces pos next window point))))
                (replacement (tt-mirror--one-line replacement))
                ;; Only a display replacement borrows the covered text's
                ;; face; plain runs keep their own text-property faces.
                ;; (A run can span several faces, and overlay faces such
                ;; as the region are not mirrored yet.)
                (face (and (not invisible) (stringp display)
-                          (get-char-property pos 'face)))
+                          (tt-mirror--face-at pos window point)))
                (out-start (length out)))
           (when (and face (> (length replacement) 0)
                      (not (text-property-not-all
@@ -325,7 +359,8 @@ for their candidate rows."
             (pcase-let ((`(,shown ,segment-point)
                          (tt-mirror--displayed-region
                           pos next (and point (> point pos) (< point next)
-                                        point))))
+                                        point)
+                          window)))
               (when segment-point
                 (setq mapped (+ (length out) segment-point)))
               (setq out (concat out shown))))))
@@ -380,7 +415,7 @@ the host wraps them."
                  (e (point))
                  (eol (and (> e b) (eq (char-before e) ?\n)))
                  (text-end (if eol (1- e) e))
-                 (displayed (tt-mirror--displayed-region b text-end pt))
+                 (displayed (tt-mirror--displayed-region b text-end pt w))
                  (row (tt-mirror--expand-tabs (car displayed) start-col)))
             (when (and (null point-row) (<= b pt)
                        (or (< pt e) (= moved 0) (and (= pt e) (eobp))))

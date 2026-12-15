@@ -8,7 +8,10 @@ set -u
 HERE=${TT_MIRROR_TEST_HERE:-$(cd "$(dirname "$0")" && pwd)}
 CACHE=$(mktemp -d /tmp/tt-relay-cache.XXXXXX)
 export TT_MIRROR_CACHE_DIRECTORY=$CACHE
-free_port() { python3 -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()'; }
+free_port() { python3 -c 'import socket
+while True:
+ s=socket.socket(); s.bind(("127.0.0.1", 0)); p=s.getsockname()[1]; s.close()
+ if p <= 50000: print(p); break'; }
 H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(free_port); SLOW_PID= ; K= ; U= ; R= ; M= ; Q= ; V= ; DESK=
 fail=0
 check() {  # name expected actual
@@ -182,6 +185,19 @@ check "display replacement keeps its face" 'bold' \
   "$(emacsclient -s "$T" -e '(get-text-property 1 (quote face) (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))')"
 check "cursor column follows displayed width" '3' \
   "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
+
+# Effective display faces include overlay spans and the active region, but a
+# window-restricted overlay must not paint another view of the same buffer.
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "overlay-face-test")) (erase-buffer) (insert "abcdef") (let ((a (make-overlay 2 4)) (b (make-overlay 4 6))) (overlay-put a (quote face) (quote isearch)) (overlay-put b (quote face) (quote hl-line))) (goto-char (point-max)))' >/dev/null; sleep 0.5
+check "isearch and hl-line overlay faces keep exact spans" '(nil isearch isearch hl-line hl-line nil)' \
+  "$(emacsclient -s "$T" -e '(let ((row (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))) (mapcar (lambda (i) (get-text-property i (quote face) row)) (number-sequence 0 5)))')"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "overlay-face-test" (remove-overlays) (goto-char 5) (set-mark 2) (setq mark-active t deactivate-mark nil transient-mark-mode t)) (set-window-point (selected-window) 5))' >/dev/null; sleep 0.5
+check "the active region is a face span" '(nil region region region nil nil)' \
+  "$(emacs -Q --batch -l "$HERE/tt-mirror.el" --eval '(with-temp-buffer (insert "abcdef") (let ((w (selected-window)) (old (window-buffer))) (set-window-buffer w (current-buffer)) (goto-char 5) (set-mark 2) (setq mark-active t transient-mark-mode t) (let ((row (car (tt-mirror--displayed-region 1 7 5 w)))) (prin1 (mapcar (lambda (i) (get-text-property i (quote face) row)) (number-sequence 0 5)))) (set-window-buffer w old)))')"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "overlay-face-test" (setq mark-active nil)) (let* ((left (selected-window)) (right (split-window-right)) (buffer (get-buffer "overlay-face-test")) (ov (make-overlay 1 4 buffer))) (set-window-buffer right buffer) (overlay-put ov (quote window) left) (overlay-put ov (quote face) (quote underline))))' >/dev/null; sleep 0.5
+check "a window-restricted overlay paints only its window" '(underline nil)' \
+  "$(emacsclient -s "$T" -e '(let ((windows (plist-get tt-mirror-last-snapshot :windows))) (list (get-text-property 0 (quote face) (car (plist-get (nth 0 windows) :rows))) (get-text-property 0 (quote face) (car (plist-get (nth 1 windows) :rows)))))')"
+send '?\C-x ?1' 0.4
 
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "invisible-test")) (erase-buffer) (insert "abHIDDENcd") (put-text-property 3 9 (quote invisible) t) (setq buffer-invisibility-spec t) (goto-char (point-max)))' >/dev/null; sleep 0.5
 check "plain invisible text is omitted" '"abcd"' \
@@ -656,11 +672,16 @@ emacsclient -s "$R" -e '(kill-emacs)' >/dev/null 2>&1; R=
 
 # Starting the host from M-: in a terminal frame must not lock that terminal
 # (with `emacsclient -t' it did: typing went nowhere until C-g).
-L=ttr-lock-$$
+L=ttr-lock-$$; LPORT=$(free_port)
 emacs -Q --daemon="$L" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
-tmux new-session -d -s "$L" -x 80 -y 20 "TERM=xterm-256color emacsclient -s $L -t"; sleep 1.5
-tmux send-keys -t "$L" M-: ; sleep 0.3; tmux send-keys -t "$L" -l "(tt-mirror-host-start $((PORT + 1)))"; tmux send-keys -t "$L" Enter; sleep 1.5
-tmux send-keys -t "$L" -l 'still typing'; sleep 1
+tmux new-session -d -s "$L" -x 80 -y 20 "TERM=xterm-256color emacsclient -s $L -t"
+for _ in $(seq 1 50); do tmux capture-pane -p -t "$L" 2>/dev/null | grep -q 'scratch' && break; sleep 0.1; done
+tmux send-keys -t "$L" M-:
+for _ in $(seq 1 30); do tmux capture-pane -p -t "$L" | grep -q 'Eval:' && break; sleep 0.1; done
+tmux send-keys -t "$L" -l "(tt-mirror-host-start $LPORT)"; tmux send-keys -t "$L" Enter
+for _ in $(seq 1 50); do [ "$(emacsclient -s "$L" -e '(frame-live-p tt-mirror--frame)' 2>/dev/null)" = t ] && break; sleep 0.1; done
+tmux send-keys -t "$L" -l 'still typing'
+for _ in $(seq 1 30); do tmux capture-pane -p -t "$L" | grep -q 'still typing' && break; sleep 0.1; done
 check "host-start from M-: leaves the terminal usable" 'yes' "$(case "$(tmux capture-pane -p -t "$L")" in *'still typing'*) echo yes;; *) echo no;; esac)"
 check "and the host frame is not selected"   'nil' "$(emacsclient -s "$L" -e '(eq (selected-frame) tt-mirror--frame)')"
 emacsclient -s "$L" -e '(kill-emacs)' >/dev/null 2>&1
