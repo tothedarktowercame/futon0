@@ -511,7 +511,7 @@ DONE: D2f `07bd5216f550b4166f6da2359582dab7e39ee747`.
 
 ### D2g -- cutover and compatibility removal
 
-Status: **LIVE GATE**, 2026-12-15.
+Status: **DONE**, 2026-12-15.
 
 `tt-mirror-start` now attaches its selected Android frame to the identified
 Zone frame by default.  Snapshot rendering, geometry advertisement and quit
@@ -538,12 +538,30 @@ run passed 223/223.
 
 Implementation: `828dfc03a5d324256c7d7a01f5e1321cc9a9686f`.
 
-Remaining before DONE: deploy pinned host and terminal copies, resolve the
-existing Phone2 Android-Emacs hot-load control seam (Termux on the same phone
-cannot access the app-private server socket), and retain Dramaturge plus
-structured observations for two windows, minibuffer, native draft editing,
-reconnect and exact detach restoration.  Do not stop the autorunner before
-that serving-process witness.
+The final Phone2 serving-process gate used the pinned `828dfc03` host and
+terminal copies.  Android Emacs attached its built-in-display frame, completed
+the SSH forward through `zone`, authenticated against the live 7097 listener,
+and projected the host frame as real local windows.  Structured host readback
+and retained Android captures observed two side-by-side leaves with independent
+projection buffers, a selected remote leaf, and an active two-line remote
+minibuffer (`/home/joe/tt-mirror-d2g-two-window-mini.png` and
+`/home/joe/tt-mirror-d2g-active-mini2.png`).
+
+The live draft witness installed a bounded comint prompt in the selected host
+leaf.  Phone2 immediately displayed `native-draft` while host readback still
+contained the empty `D2> ` prompt; RET then delivered the complete replacement
+and the live host comint contained `D2> native-draft`, followed by the expected
+`cat` echo (`/home/joe/tt-mirror-d2g-draft-local.png`).  Stopping and restarting
+the serving boundary produced a newly authenticated client on a new host frame
+without reloading implementation sources, and the phone again displayed the
+host frame (`/home/joe/tt-mirror-d2g-reconnect-clean.png`).  A final host stop
+sent `:bye`; Phone2 restored its pre-attachment scratch window and real local
+minibuffer and displayed the bounded detach reason
+(`/home/joe/tt-mirror-d2g-detach-auto.png`).  The pinned listener was then
+restored on 127.0.0.1:7097 with a live 70x17 host frame and deployment readback
+`828dfc03`.
+
+DONE: D2g `828dfc03a5d324256c7d7a01f5e1321cc9a9686f`.
 
 Live-gate progress, 21:24 UTC: Zone now serves the pinned `828dfc03` host and
 helper on 7097; readback reports `tt-mirror-live-deployment` = `"828dfc03"`,
