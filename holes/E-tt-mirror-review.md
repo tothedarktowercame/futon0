@@ -49,6 +49,12 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q4 done: 3948986e. Each visual row now prepends the string-valued buffer or
+  character `line-prefix` (non-continuation) or `wrap-prefix` (continuation),
+  retaining faces and adding its display width to the cursor column;
+  `vertical-motion` still supplies the host's exact row boundary. Before Q4
+  both prefixes/faces were absent and the cursor was two columns short. After:
+  relay 167/167, mirror 7/7, phoneclient 9/9; parens and compilation clean.
 - Q3 done: b83cb879. Row construction now composes text-property faces,
   overlay faces whose optional `window` matches the host window, and the active
   region using the captured window point (not the row walk's moving buffer
