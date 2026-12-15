@@ -30,10 +30,10 @@
 ;; relay there needs server work.  The snapshot format does not depend on the
 ;; transport.
 ;;
-;; Known limits of the spike: windows are drawn stacked, not side by side;
-;; only the `face' text property travels (overlays such as the region and
-;; hl-line do not); faces travel by name, so a face the terminal does not
-;; define shows as default text.
+;; Known limits of the spike: buffer overlay faces such as the region and
+;; hl-line do not travel.  Minibuffer overlay strings used by completion UIs
+;; do; faces travel by name, so a face the terminal does not define shows as
+;; default text.
 
 ;;; Code:
 
@@ -260,6 +260,77 @@ read from buffer positions so overlay invisibility is honored."
                 pos next))))
     (list out (and point (or mapped (length out))))))
 
+(defun tt-mirror--overlay-affix (overlay property)
+  "Return OVERLAY's string PROPERTY ready for a snapshot, or nil.
+String display properties and faces on the affix are retained.  When the
+string has no face of its own, inherit OVERLAY's face."
+  (let ((string (overlay-get overlay property)))
+    (when (stringp string)
+      (setq string (car (tt-mirror--displayed-faces string)))
+      (let ((face (overlay-get overlay 'face)))
+        (when (and face (> (length string) 0)
+                   (not (text-property-not-all
+                         0 (length string) 'face nil string)))
+          (setq string (copy-sequence string))
+          (put-text-property 0 (length string) 'face face string)))
+      string)))
+
+(defun tt-mirror--minibuffer-displayed (window &optional point)
+  "Return WINDOW's displayed minibuffer text and mapped POINT.
+Unlike ordinary buffer rows, the minibuffer includes string-valued overlay
+`before-string' and `after-string' affixes.  Completion UIs use those strings
+for their candidate rows."
+  (with-current-buffer (window-buffer window)
+    (let* ((begin (point-min)) (end (point-max))
+           (overlays (delete-dups
+                      (append (car (overlay-lists)) (cdr (overlay-lists)))))
+           (overlays
+            (seq-filter
+             (lambda (ov)
+               (and (overlay-buffer ov)
+                    (let ((ow (overlay-get ov 'window)))
+                      (or (null ow) (eq ow window)))
+                    (or (and (tt-mirror--overlay-affix ov 'before-string)
+                             (<= begin (overlay-start ov) end))
+                        (and (tt-mirror--overlay-affix ov 'after-string)
+                             (<= begin (overlay-end ov) end)))))
+             overlays))
+           (boundaries
+            (sort (delete-dups
+                   (append (list begin end)
+                           (mapcar #'overlay-start overlays)
+                           (mapcar #'overlay-end overlays)))
+                  #'<))
+           (out "") mapped)
+      (while boundaries
+        (let* ((pos (pop boundaries))
+               (next (car boundaries))
+               (ending (seq-filter (lambda (ov) (= (overlay-end ov) pos))
+                                   overlays))
+               (starting (seq-filter (lambda (ov) (= (overlay-start ov) pos))
+                                     overlays)))
+          ;; Point at an overlay's end precedes its after-string.
+          (when (and point (= point pos) (null mapped))
+            (setq mapped (length out)))
+          (dolist (ov ending)
+            (let ((string (tt-mirror--overlay-affix ov 'after-string)))
+              (when string (setq out (concat out string)))))
+          ;; Point at an overlay's start follows its before-string.
+          (dolist (ov starting)
+            (let ((string (tt-mirror--overlay-affix ov 'before-string)))
+              (when string (setq out (concat out string)))))
+          (when (and point (= point pos) starting)
+            (setq mapped (length out)))
+          (when next
+            (pcase-let ((`(,shown ,segment-point)
+                         (tt-mirror--displayed-region
+                          pos next (and point (> point pos) (< point next)
+                                        point))))
+              (when segment-point
+                (setq mapped (+ (length out) segment-point)))
+              (setq out (concat out shown))))))
+      (list out (and point (or mapped (length out)))))))
+
 (defun tt-mirror--expand-tabs (row start-col)
   "Return ROW with tabs replaced by spaces, as if it began at START-COL.
 Faces are kept.  Needed because a window's rows are drawn inside a
@@ -403,9 +474,7 @@ not reach it."
   (let* ((mini (minibuffer-window frame))
          (selected (frame-selected-window frame))
          (mini-display
-          (with-current-buffer (window-buffer mini)
-            (tt-mirror--displayed-region
-             (point-min) (point-max) (window-point mini))))
+          (tt-mirror--minibuffer-displayed mini (window-point mini)))
          (in-key-sequence (and (eq (selected-frame) frame)
                                (> (length (this-command-keys-vector)) 0)))
          (windows (sort (window-list frame 'no-minibuf)

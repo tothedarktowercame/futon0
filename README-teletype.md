@@ -293,6 +293,9 @@ local, so `extra-keys.el`
   as a tty does, so the earlier rows end the mirror and the last is the local
   minibuffer line. Before that, the whole message went into the phone's minibuffer
   (which grew too) and the mirror was short, leaving blank lines.
+  String `before-string` and `after-string` affixes from minibuffer overlays are
+  included, so completion UIs such as Vertico and Icomplete show their candidate
+  rows rather than reserving blank space for them.
 - **Glyphs.** The phone's default font (Droid Sans Mono) has no box drawing, so the
   REPLs' `─` rules showed as boxes with hex codes, and the only fonts that have them
   are proportional. `*tt-mirror*` gets a display table that shows U+2500..U+259F as

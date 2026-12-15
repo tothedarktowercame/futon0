@@ -459,6 +459,18 @@ check "and that window shows it"                    't' "$(emacsclient -s "$T" -
 check "mirror keeps only the host's windows"        "$(emacsclient -s "$H" -e '(window-total-height (frame-root-window tt-mirror--frame))')" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"
 check "cursor drawn after upc, none in the mirror"  '(8 nil)' "$(emacsclient -s "$T" -e '(list (with-current-buffer " *tt-mirror-mini*" (tt-mirror--cursor-pos)) (with-current-buffer "*tt-mirror*" (tt-mirror--cursor-pos)))')"
 check "a guess typed there lands there"             '"M-x upcQ"' "$(emacsclient -s "$T" -e '(progn (tt-mirror-send-event ?Q) (with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max))))')"
+sleep 0.4
+# Completion packages put their candidate rows in minibuffer overlay affixes,
+# not in the minibuffer's buffer text.  Both directions, their faces and the
+# cursor boundary before an after-string must survive the snapshot.
+emacsclient -s "$H" -e '(let ((mini (minibuffer-window tt-mirror--frame))) (with-current-buffer (window-buffer mini) (setq-local ttr-mini-before (make-overlay (point-min) (point-min)) ttr-mini-after (make-overlay (point-min) (point-max))) (overlay-put ttr-mini-before (quote before-string) (propertize "candidate-a\ncandidate-b\n" (quote face) (quote bold))) (overlay-put ttr-mini-after (quote after-string) "\ncompletion-footer")) (with-selected-frame tt-mirror--frame (redisplay t)) (tt-mirror--tick))' >/dev/null; sleep 0.6
+check "minibuffer overlay affixes and faces enter the snapshot" '(t t bold)' \
+  "$(emacsclient -s "$T" -e '(let* ((text (plist-get tt-mirror-last-snapshot :minibuffer)) (a (string-match "candidate-a" text))) (list (and a t) (and (string-match-p "completion-footer" text) t) (and a (get-text-property a (quote face) text))))')"
+check "minibuffer cursor stays before an overlay after-string" 't' \
+  "$(emacsclient -s "$T" -e '(let ((text (plist-get tt-mirror-last-snapshot :minibuffer)) (pt (plist-get tt-mirror-last-snapshot :minibuffer-point))) (= pt (string-match "\ncompletion-footer" text)))')"
+check "multiline completion candidates are drawn on terminal rows" 't' \
+  "$(emacsclient -s "$T" -e '(pcase-let ((`(,lines . ,_) (tt-mirror--lines tt-mirror-last-snapshot))) (and (seq-some (lambda (line) (string-match-p "candidate-a" line)) lines) (seq-some (lambda (line) (string-match-p "candidate-b" line)) lines) t))')"
+emacsclient -s "$H" -e '(with-current-buffer (window-buffer (minibuffer-window tt-mirror--frame)) (delete-overlay ttr-mini-before) (delete-overlay ttr-mini-after))' >/dev/null; sleep 0.4
 send '?\C-g' 0.6
 # A long message wraps on the host and its minibuffer window grows: the
 # terminal shows the same rows, with no blank lines and no wider row.
