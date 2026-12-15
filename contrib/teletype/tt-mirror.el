@@ -499,6 +499,37 @@ the host wraps them."
               :mode-line (and mode (tt-mirror--faces-only
                                     (format-mode-line mode-line-format nil w))))))))
 
+(defconst tt-mirror--predictable-bindings
+  `((,(aref (kbd "DEL") 0) :backward-delete
+     backward-delete-char-untabify backward-delete-char delete-backward-char)
+    (,(aref (kbd "C-b") 0) :backward-char backward-char)
+    (,(aref (kbd "<left>") 0) :backward-char backward-char)
+    (,(aref (kbd "C-f") 0) :forward-char forward-char)
+    (,(aref (kbd "<right>") 0) :forward-char forward-char)
+    (,(aref (kbd "C-a") 0) :beginning-of-line move-beginning-of-line)
+    (,(aref (kbd "C-e") 0) :end-of-line move-end-of-line)
+    (,(aref (kbd "M-b") 0) :backward-word backward-word)
+    (,(aref (kbd "M-f") 0) :forward-word forward-word))
+  "Events, prediction operations, and host commands safe to predict.")
+
+(defun tt-mirror--predictable-keys (window in-key-sequence)
+  "Return safe (EVENT . OPERATION) predictions for WINDOW."
+  (unless in-key-sequence
+    (with-current-buffer (window-buffer window)
+      (let ((position (window-point window)) result)
+        (dolist (spec tt-mirror--predictable-bindings)
+          (let ((event (nth 0 spec)) (operation (nth 1 spec)))
+            (when (and (or (not (eq operation :backward-delete))
+                           (not buffer-read-only))
+                       (memq (key-binding (vector event) nil nil position)
+                             (cddr spec)))
+              (push (cons event operation) result))))
+        ;; xterm turns the arrow bytes into terminal events, but their safe
+        ;; semantics here are the same C-b/C-f bindings just verified.
+        (when (assq ?\C-b result) (push (cons 'left :backward-char) result))
+        (when (assq ?\C-f result) (push (cons 'right :forward-char) result))
+        (nreverse result)))))
+
 (defmacro tt-mirror--minibuffer-stays (&rest body)
   "Run BODY without letting a frame switch move an active minibuffer.
 `format-mode-line' on another frame's window selects that frame on the
@@ -545,6 +576,7 @@ not reach it."
           :mini-rows (window-height mini)
           :minibuffer-selected (eq selected mini)
           :minibuffer-point (cadr mini-display)
+          :predict-keys (tt-mirror--predictable-keys selected in-key-sequence)
           ;; The echo area is one for the whole Emacs.  Show it only when
           ;; the last input came from this frame, as a terminal of its own
           ;; would; otherwise the desk's "Quit" turns up on the phone.
@@ -1337,13 +1369,13 @@ network is slower than usual.")
   "Smoothed seconds from sending a key to the host confirming it.")
 
 (defvar tt-mirror-predict t
-  "Non-nil means echo printable keys at once, before the host answers.
+  "Non-nil means predict advertised editing keys before the host answers.
 Like mosh's local echo: the next snapshot from the host replaces the
-guess.  Only keys that the host says would insert themselves are echoed.")
+guess.  Only keys whose current host binding has known semantics are used.")
 
 (defvar tt-mirror--sent 0 "Keys sent to the host on this connection.")
 (defvar tt-mirror--predictions nil
-  "Keys echoed but not yet read by the host: list of (INDEX CHAR TIME).")
+  "Guesses not yet read by the host: list of (INDEX OPERATION TIME).")
 (defvar tt-mirror--hold 0
   "Do not echo until the host has read this many keys.
 Set when a key that cannot be predicted is sent: what it does to the
@@ -1445,10 +1477,32 @@ redraws only those."
   (when (and tt-mirror--predictions tt-mirror-last-snapshot)
     (tt-mirror-render tt-mirror-last-snapshot)))
 
+(defun tt-mirror--apply-prediction (operation face)
+  "Apply one local echo OPERATION at point, using FACE for inserted text."
+  (pcase operation
+    (`(:insert ,char)
+     (insert (propertize (string char) 'tt-mirror-prediction t 'face face)))
+    (:backward-delete
+     (when (> (point) (line-beginning-position)) (delete-char -1)))
+    (:backward-char
+     (when (> (point) (line-beginning-position)) (backward-char)))
+    (:forward-char
+     (when (< (point) (line-end-position)) (forward-char)))
+    (:beginning-of-line (goto-char (line-beginning-position)))
+    (:end-of-line (goto-char (line-end-position)))
+    (:backward-word
+     (let ((limit (line-beginning-position)))
+       (condition-case nil (backward-word) (error (goto-char limit)))
+       (when (< (point) limit) (goto-char limit))))
+    (:forward-word
+     (let ((limit (line-end-position)))
+       (condition-case nil (forward-word) (error (goto-char limit)))
+       (when (> (point) limit) (goto-char limit))))))
+
 (defun tt-mirror--show-predictions ()
-  "Insert the pending predictions at point, leaving point after them.
-Each carries the property `tt-mirror-prediction'; one the host is late
-to confirm is also underlined (see `tt-mirror-prediction-flag-delay')."
+  "Apply pending predictions at point, leaving point at the guessed cursor.
+Inserted guesses carry `tt-mirror-prediction' and become underlined when the
+host is late; motion and deletion are visible through the cursor or text."
   (when tt-mirror--predictions
     (let ((line (count-lines (point-min) (line-beginning-position)))
           (now (float-time))
@@ -1456,10 +1510,10 @@ to confirm is also underlined (see `tt-mirror-prediction-flag-delay')."
           (pending nil))
       (dolist (p (reverse tt-mirror--predictions))
         (let ((late (>= (- now (nth 2 p)) after)))
-          (unless late (setq pending t))
-          (insert (propertize (string (nth 1 p))
-                              'tt-mirror-prediction t
-                              'face (and late 'tt-mirror-prediction)))))
+          (when (eq (car-safe (nth 1 p)) :insert)
+            (unless late (setq pending t)))
+          (tt-mirror--apply-prediction
+           (nth 1 p) (and late 'tt-mirror-prediction))))
       (when (and pending (not tt-mirror--flag-timer))
         (setq tt-mirror--flag-timer
               (run-at-time after nil #'tt-mirror--flag-late)))
@@ -1913,18 +1967,23 @@ With no connection, say so rather than drop the key silently."
          (error nil))))
 
 (defun tt-mirror--predict (event)
-  "Echo EVENT locally if the host would just insert it.
+  "Predict EVENT locally when the host advertised its current semantics.
 EVENT is the key just sent, number `tt-mirror--sent'."
   (let* ((snap tt-mirror-last-snapshot)
-         (acked (or (plist-get snap :acked) 0)))
-    (if (and tt-mirror-predict
-             (characterp event) (>= event 32) (/= event 127)
-             (plist-get snap :self-insert)
-             (>= acked tt-mirror--hold))
+         (acked (or (plist-get snap :acked) 0))
+         (advertised-event (pcase event ('backspace 127) (_ event)))
+         (operation
+          (cond
+           ((and (characterp event) (>= event 32) (/= event 127)
+                 (plist-get snap :self-insert))
+            (list :insert event))
+           ((assq advertised-event (plist-get snap :predict-keys))
+            (cdr (assq advertised-event (plist-get snap :predict-keys)))))))
+    (if (and tt-mirror-predict operation (>= acked tt-mirror--hold))
         (with-current-buffer (get-buffer-create
                               (if tt-mirror--cursor-in-mini " *tt-mirror-mini*"
                                 "*tt-mirror*"))
-          (push (list tt-mirror--sent event (float-time))
+          (push (list tt-mirror--sent operation (float-time))
                 tt-mirror--predictions)
           (let ((inhibit-read-only t)
                 (pos (tt-mirror--cursor-pos)))

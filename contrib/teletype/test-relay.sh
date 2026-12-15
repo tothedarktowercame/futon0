@@ -432,6 +432,18 @@ check "and is underlined when the host is late"    'tt-mirror-prediction' "$(ema
 sleep 1.2
 check "until the host's text replaces it"          'nil' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (text-property-any (point-min) (point-max) (quote tt-mirror-prediction) t))')"
 send '(quote backspace)' 0.4
+# DEL and common motion are predicted only when their current host bindings
+# resolve to the advertised primitive.  Hold the host so the combined local
+# edit is observable before any confirming snapshot can arrive.
+send '?\C-x ?b ?p ?r ?e ?d ?i ?c ?t ?- ?e ?d ?i ?t (quote return) ?a ?b ?c ?d' 0.5
+check "host advertises safe delete and motion bindings" 't' \
+  "$(emacsclient -s "$T" -e '(let ((keys (plist-get tt-mirror-last-snapshot :predict-keys))) (and (eq (cdr (assq 127 keys)) (quote :backward-delete)) (eq (cdr (assq (quote left) keys)) (quote :backward-char)) (eq (cdr (assq ?\C-a keys)) (quote :beginning-of-line)) t))')"
+(emacsclient -s "$H" -e '(sleep-for 1.5)' >/dev/null &) ; sleep 0.2
+check "delete, motion and insert compose before the host answers" '("abXc" 4)' \
+  "$(emacsclient -s "$T" -e '(progn (dolist (e (list (quote backspace) (quote left) ?X)) (tt-mirror-send-event e)) (with-current-buffer "*tt-mirror*" (list (string-trim-right (buffer-substring-no-properties (point-min) (line-end-position))) (tt-mirror--cursor-pos))))')"
+sleep 1.6
+check "the host confirmation replaces the editing predictions" '("abXc" nil)' \
+  "$(emacsclient -s "$T" -e '(list (with-current-buffer "*tt-mirror*" (string-trim-right (buffer-substring-no-properties (point-min) (line-end-position)))) tt-mirror--predictions)')"
 # Box drawing the terminal's font lacks is drawn in ASCII, as a tty would.
 check "undisplayable box drawing shown as ASCII"   '([45] [124] [43] [35] nil)' "$(emacsclient -s "$T" -e '(let ((tb (cl-letf (((symbol-function (quote char-displayable-p)) (lambda (c) (eq c ?a)))) (tt-mirror--fallback-table)))) (list (aref tb ?─) (aref tb ?│) (aref tb ?┌) (aref tb ?█) (aref tb ?a)))')"
 # No guess after a key whose effect is unknown until the host answers ...
