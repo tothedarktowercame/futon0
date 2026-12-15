@@ -107,6 +107,7 @@ def main():
     queued_by_client = {}
     acks = {}
     token = None
+    owner_id = None
     ready = False
     next_client_key = 0
     stdin_buffer = bytearray()
@@ -257,8 +258,36 @@ def main():
                                     continue
                                 state["authenticated"] = True
                                 state["client_id"] = client_id.lower()
+                            elif (state["kind"] == "control" and len(parts) == 2
+                                  and parts[0] == b"OWNER"):
+                                candidate = parts[1].decode("ascii").lower()
+                                if not HEX_32.fullmatch(candidate):
+                                    close_client = True
+                                    continue
+                                owner_id = candidate
+                                # A transfer is immediate: discard queued bytes
+                                # belonging to the former owner.
+                                queue = collections.deque(
+                                    entry for entry in queue
+                                    if entry["client_id"] in (None, owner_id))
+                                queued_bytes = sum(
+                                    len(entry["data"]) - entry["offset"]
+                                    for entry in queue)
+                                queued_by_client = {}
+                                for entry in queue:
+                                    if entry["owner"] is not None:
+                                        queued_by_client[entry["owner"]] = (
+                                            queued_by_client.get(entry["owner"], 0)
+                                            + len(entry["data"]) - entry["offset"])
+                                if not queue:
+                                    selector.modify(master, selectors.EVENT_READ,
+                                                    "master")
                             elif (state["kind"] == "input" and len(parts) == 3
                                   and parts[0] == b"KEY"):
+                                if (owner_id is not None
+                                        and state["client_id"] != owner_id):
+                                    close_client = True
+                                    continue
                                 number = int(parts[1])
                                 encoded = parts[2].decode("ascii")
                                 if (number <= state["last_n"] or number <= 0
@@ -283,7 +312,10 @@ def main():
                                 selector.modify(master,
                                                 selectors.EVENT_READ | selectors.EVENT_WRITE,
                                                 "master")
-                            elif len(parts) == 3 and parts[0] == b"SIZE":
+                            elif (len(parts) == 3 and parts[0] == b"SIZE"
+                                  and (state["kind"] == "control"
+                                       or owner_id is None
+                                       or state["client_id"] == owner_id)):
                                 set_size(master, int(parts[1]), int(parts[2]),
                                          args.emacs_pid)
                             else:

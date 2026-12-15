@@ -242,6 +242,14 @@ local, so `extra-keys.el`
   its first line. Until it does, the host sends no snapshots and accepts no input;
   a missing or wrong secret closes the connection, and a connection that sends
   no hello is closed after `tt-mirror-hello-timeout` seconds.
+- **Several viewers.** Every authenticated snapshot client receives the latest
+  picture, but only one client id holds the keyboard lease. The first client is
+  the initial owner; phoneclient itself rejects KEY and SIZE from every viewer,
+  so the role is not a terminal-side convention. A viewer runs
+  `tt-mirror-request-keyboard` to place a request on the host; the host operator
+  explicitly transfers control with `tt-mirror-grant-keyboard`. Queued bytes
+  from the former owner are discarded at transfer, and a disconnected owner is
+  not silently replaced.
 - **Picture out.** After each command in the mirrored frame (from a 5 ms timer, so
   redisplay has moved `window-start` first), and otherwise every 0.1 s for output
   that arrives on its own, the host snapshots the frame: for each window its

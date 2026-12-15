@@ -82,6 +82,42 @@
 (defvar tt-mirror--token nil "Current host authentication token.")
 (defvar tt-mirror--token-file nil "File holding the current host token.")
 (defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
+(defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
+(defvar tt-mirror--keyboard-owner nil "Client id holding the input lease.")
+(defvar tt-mirror--keyboard-requests nil "Viewer client ids awaiting a grant.")
+
+(defun tt-mirror--publish-keyboard-owner ()
+  "Publish the current keyboard owner to phoneclient and snapshot clients."
+  (when (and tt-mirror--keyboard-owner
+             (process-live-p tt-mirror--phoneclient-control))
+    (process-send-string tt-mirror--phoneclient-control
+                         (format "OWNER %s\n" tt-mirror--keyboard-owner)))
+  (dolist (client tt-mirror--clients)
+    (when (and (process-live-p client)
+               (process-get client 'tt-mirror-authenticated))
+      (let ((role (if (equal (process-get client 'tt-mirror-client-id)
+                             tt-mirror--keyboard-owner)
+                      'keyboard 'viewer)))
+        (process-put client 'tt-mirror-role role)
+        (ignore-errors
+          (process-send-string client (format "(:role %S)\n" role)))))))
+
+(defun tt-mirror-grant-keyboard (client-id)
+  "Grant the direct input lease to authenticated CLIENT-ID."
+  (interactive
+   (list (completing-read "Grant keyboard to client: "
+                          tt-mirror--keyboard-requests nil t)))
+  (unless (seq-some (lambda (client)
+                      (and (process-live-p client)
+                           (equal (process-get client 'tt-mirror-client-id)
+                                  client-id)))
+                    tt-mirror--clients)
+    (user-error "No authenticated tt-mirror client %s" client-id))
+  (setq tt-mirror--keyboard-owner client-id
+        tt-mirror--keyboard-requests
+        (delete client-id tt-mirror--keyboard-requests))
+  (tt-mirror--publish-keyboard-owner)
+  (message "tt-mirror: keyboard granted to %s" client-id))
 (defvar tt-mirror-record-directory "~/storage/tt-mirror-recordings"
   "Directory in which explicit host snapshot recordings are created.")
 (defvar tt-mirror--record-file nil "Active snapshot recording file, or nil.")
@@ -944,6 +980,10 @@ it redisplays, so the delay is not zero."
           proc)))
     (let ((timer (process-get proc 'tt-mirror-hello-timer)))
       (when (timerp timer) (cancel-timer timer)))
+    (when (equal (process-get proc 'tt-mirror-client-id)
+                 tt-mirror--keyboard-owner)
+      (setq tt-mirror--keyboard-owner nil)
+      (message "tt-mirror: keyboard owner disconnected; grant a viewer explicitly"))
     (setq tt-mirror--clients (delq proc tt-mirror--clients))))
 
 (defun tt-mirror--kill-terminal (original &rest args)
@@ -1028,7 +1068,8 @@ ARGS are the ordinary optional arguments to `browse-url'."
   (when tt-mirror--token-file
     (ignore-errors (delete-file tt-mirror--token-file)))
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
-        tt-mirror--token nil tt-mirror--token-file nil))
+        tt-mirror--token nil tt-mirror--token-file nil
+        tt-mirror--keyboard-owner nil tt-mirror--keyboard-requests nil))
 
 (defun tt-mirror-stop ()
   "Stop serving and stop an owned `phoneclient', if any."
@@ -1278,6 +1319,11 @@ phoneclient closes it when its bounded key queue overflows."
               (process-put proc 'tt-mirror-last-send (float-time))
               (process-put proc 'tt-mirror-key-acked 0)
               (push proc tt-mirror--clients)
+              (when (and (not tt-mirror--keyboard-owner)
+                         (process-get proc 'tt-mirror-client-id))
+                (setq tt-mirror--keyboard-owner
+                      (process-get proc 'tt-mirror-client-id)))
+              (tt-mirror--publish-keyboard-owner)
               (when (frame-live-p tt-mirror--frame)
                 (tt-mirror--offer proc (tt-mirror-snapshot tt-mirror--frame))))
           (delete-process proc))
@@ -1311,6 +1357,13 @@ phoneclient closes it when its bounded key queue overflows."
           (:ping
            (when (and (= (length msg) 2) (numberp (cadr msg)))
              (process-send-string proc (format "(:pong %S)\n" (cadr msg)))))
+          (:request-keyboard
+           (let ((id (process-get proc 'tt-mirror-client-id)))
+             (when (and (= (length msg) 1) id
+                        (not (equal id tt-mirror--keyboard-owner)))
+               (cl-pushnew id tt-mirror--keyboard-requests :test #'equal)
+               (message "tt-mirror: viewer %s requests the keyboard; run M-x tt-mirror-grant-keyboard"
+                        id))))
           (:size
            (let ((cols (plist-get msg :cols)) (lines (plist-get msg :lines)))
              (when (and (= (length msg) 6) (integerp cols) (integerp lines)
@@ -1454,6 +1507,7 @@ The pty owner applies TIOCSWINSZ and sends SIGWINCH back to Emacs."
 (defvar tt-mirror--saved-buffer nil
   "Phone-local buffer replaced by the mirror, restored on quitting.")
 (defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
+(defvar tt-mirror--keyboard-role nil "This terminal's current host input role.")
 (defvar tt-mirror--queued-events nil "Events typed while reconnecting, oldest first.")
 (defvar tt-mirror-input-queue-limit 256
   "Maximum events retained while a terminal connection is coming up.")
@@ -1982,6 +2036,10 @@ it as `browse-url' to follow the phone's normal browser configuration.")
                  ;; Opening EWW or an Android browser may select windows and
                  ;; run hooks; leave the network process filter first.
                  (run-at-time 0 nil #'tt-mirror--open-browse-url (cadr msg))))
+              (:role
+               (when (memq (cadr msg) '(keyboard viewer))
+                 (setq tt-mirror--keyboard-role (cadr msg))
+                 (message "tt-mirror: connected as %s" (cadr msg))))
               (:heartbeat
                (process-send-string proc (format "(:got %S)\n" (cadr msg))))
               (:bye (setq latest nil)
@@ -2140,7 +2198,7 @@ different local file.")
   (setq tt-mirror--partial ""
         tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil
         tt-mirror-last-snapshot nil tt-mirror--last-snapshot-seq nil
-        tt-mirror--connected nil
+        tt-mirror--connected nil tt-mirror--keyboard-role nil
         tt-mirror--terminal-filter-error-reported nil)
   (tt-mirror--close-input)
   ;; Connect before fetching the token: the connection fails at once when
@@ -2224,6 +2282,8 @@ different local file.")
 With no connection, say so rather than drop the key silently."
   (when (tt-mirror--sendable-event-p event)
     (cond
+     ((eq tt-mirror--keyboard-role 'viewer)
+      (message "tt-mirror: read-only viewer; M-x tt-mirror-request-keyboard asks for control"))
      ((and tt-mirror--connected
            (process-live-p tt-mirror--connection)
            (process-live-p tt-mirror--input-connection))
@@ -2234,6 +2294,14 @@ With no connection, say so rather than drop the key silently."
         (setq tt-mirror--queued-events
               (nconc tt-mirror--queued-events (list event)))))
      (t (message "tt-mirror: not connected")))))
+
+(defun tt-mirror-request-keyboard ()
+  "Ask the host operator to grant this viewer the keyboard lease."
+  (interactive)
+  (if (not (process-live-p tt-mirror--connection))
+      (message "tt-mirror: not connected")
+    (process-send-string tt-mirror--connection "(:request-keyboard)\n")
+    (message "tt-mirror: keyboard requested; waiting for the host to grant it")))
 
 (defun tt-mirror--sendable-event-p (event)
   "Return non-nil if EVENT can round-trip over the wire and be encoded."
@@ -2498,7 +2566,8 @@ The host frame is made that size: its windows fill this window, and its
 minibuffer line goes in the last line here or in the local minibuffer
 window (see `tt-mirror-own-minibuffer')."
   (let ((w (get-buffer-window "*tt-mirror*" t)))
-    (when (and w (process-live-p tt-mirror--connection))
+    (when (and w (process-live-p tt-mirror--connection)
+               (not (eq tt-mirror--keyboard-role 'viewer)))
       (let* ((cols (window-body-width w))
              ;; The host's bottom line is shown in the local minibuffer
              ;; window, not in this one.
@@ -2766,6 +2835,7 @@ screen read as still being attached (2026-12-14)."
   (setq tt-mirror--local-window nil
         tt-mirror--local-c-bracket-binding nil)
   (setq tt-mirror--want nil tt-mirror--connected nil
+        tt-mirror--keyboard-role nil
         tt-mirror--queued-events nil tt-mirror-last-snapshot nil
         tt-mirror--last-snapshot-seq nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))

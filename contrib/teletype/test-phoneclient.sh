@@ -44,7 +44,9 @@ check "control protocol has no dormant KEY verb" 'absent' \
   "$(python3 - "$HERE/phoneclient" <<'PY'
 import pathlib, sys
 text = pathlib.Path(sys.argv[1]).read_text()
-print("present" if 'state["kind"] == "control" and len(parts) == 2' in text else "absent")
+needle = ('state["kind"] == "control" and len(parts) == 2\n'
+          '                                  and parts[0] == b"KEY"')
+print("present" if needle in text else "absent")
 PY
 )"
 

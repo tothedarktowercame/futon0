@@ -95,6 +95,42 @@ emacsclient -s "$T" -e '(tt-mirror--send-bytes-now (tt-mirror--mouse-sequence 3 
 check "a terminal tap moves host point to the named frame cell" '(2 3)' \
   "$(emacsclient -s "$H" -e '(with-current-buffer "mouse-test" (list (line-number-at-pos) (current-column)))')"
 
+# Multiple snapshot viewers receive pictures, but phoneclient accepts KEY/SIZE
+# from exactly the explicitly granted client id.  A viewer may request the
+# keyboard; only the host-side grant command changes the lease.
+VIEWER_ID=22222222222222222222222222222222
+VIEWER_HELLO=$(emacsclient -s "$H" -e "(progn (setq ttr-viewer-wire \"\" ttr-viewer (open-network-stream \"q13-viewer\" nil \"localhost\" $PORT)) (set-process-filter ttr-viewer (lambda (_ text) (setq ttr-viewer-wire (concat ttr-viewer-wire text)))) (process-send-string ttr-viewer (concat (prin1-to-string (list :hello tt-mirror--token :client \"$VIEWER_ID\")) \"\\n\")) (accept-process-output ttr-viewer 0.4) (setq ttr-viewer-server (seq-find (lambda (p) (equal (process-get p (quote tt-mirror-client-id)) \"$VIEWER_ID\")) tt-mirror--clients)) (list (process-get ttr-viewer-server (quote tt-mirror-role)) (and (string-match-p \"(:role viewer)\" ttr-viewer-wire) t) (process-get (seq-find (lambda (p) (not (eq p ttr-viewer-server))) tt-mirror--clients) (quote tt-mirror-role))))")
+check "the first client owns the keyboard and a second is read-only" '(viewer t keyboard)' "$VIEWER_HELLO"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "q13-roles")) (erase-buffer))' >/dev/null
+VIEWER_DENIED=$(python3 - "$CACHE/$PORT.input.sock" "$(emacsclient -s "$H" -e 'tt-mirror--token' | tr -d '"')" "$VIEWER_ID" <<'PY'
+import socket, sys, time
+s=socket.socket(socket.AF_UNIX); s.settimeout(1); s.connect(sys.argv[1])
+s.sendall(f"HELLO {sys.argv[2]} {sys.argv[3]}\nSIZE 33 9\nKEY 1 76\n".encode())
+time.sleep(.2)
+try: print("closed" if s.recv(1) == b"" else "open")
+except (BrokenPipeError, ConnectionResetError): print("closed")
+except socket.timeout: print("open")
+s.close()
+PY
+)
+check "phoneclient rejects key and size input from a viewer" '(closed "" 70 14)' \
+  "($VIEWER_DENIED $(emacsclient -s "$H" -e '(with-current-buffer "q13-roles" (buffer-string))') $(emacsclient -s "$H" -e '(frame-width tt-mirror--frame)') $(emacsclient -s "$H" -e '(frame-height tt-mirror--frame)'))"
+emacsclient -s "$H" -e '(process-send-string ttr-viewer "(:request-keyboard)\n")' >/dev/null; sleep 0.2
+check "a viewer request waits for an explicit host grant" "(\"$VIEWER_ID\" viewer)" \
+  "$(emacsclient -s "$H" -e '(list (car tt-mirror--keyboard-requests) (process-get ttr-viewer-server (quote tt-mirror-role)))')"
+FIRST_ID=$(emacsclient -s "$T" -e 'tt-mirror--client-id' | tr -d '"')
+emacsclient -s "$H" -e "(tt-mirror-grant-keyboard \"$VIEWER_ID\")" >/dev/null
+python3 - "$CACHE/$PORT.input.sock" "$(emacsclient -s "$H" -e 'tt-mirror--token' | tr -d '"')" "$VIEWER_ID" <<'PY'
+import socket, sys, time
+s=socket.socket(socket.AF_UNIX); s.connect(sys.argv[1])
+s.sendall(f"HELLO {sys.argv[2]} {sys.argv[3]}\nKEY 1 76\n".encode())
+time.sleep(.2); s.close()
+PY
+sleep 0.5
+check "an explicit grant transfers both the role and direct input" '(viewer keyboard "v")' \
+  "$(emacsclient -s "$H" -e '(list (process-get (seq-find (lambda (p) (not (eq p ttr-viewer-server))) tt-mirror--clients) (quote tt-mirror-role)) (process-get ttr-viewer-server (quote tt-mirror-role)) (with-current-buffer "q13-roles" (buffer-string)))')"
+emacsclient -s "$H" -e "(progn (tt-mirror-grant-keyboard \"$FIRST_ID\") (delete-process ttr-viewer))" >/dev/null; sleep 0.3
+
 # Snapshot deltas are based only on a picture the terminal acknowledged.  A
 # one-row edit carries that row alone, reconstructs the exact full picture,
 # and a receiver without the named base asks for a full resync.
