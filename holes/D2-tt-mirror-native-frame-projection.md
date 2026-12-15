@@ -394,3 +394,26 @@ window.  Relay passed 209/209, mirror 7/7, phoneclient 10/10, check-parens and
 warning-fatal byte compilation passed for all four Lisp files.
 
 DONE: D2b `524ce4f6c1185768dbc068cc9d7f2da9d43a012f`.
+
+### D2c -- transactional topology embodiment
+
+Status: **DONE**, 2026-12-15.
+
+Native frame application now treats the real window tree and its owned leaf
+buffers as one transaction.  Before an update it checkpoints the frame's
+window state, selected remote leaf, projection identity and each existing
+leaf buffer's rendered state.  A failure after any partial erase or split
+collapses the failed tree, restores the prior topology, buffer contents,
+remote-window parameters, selection and frame parameters, and removes only
+buffers created by the failed update.  A successful topology replacement
+removes leaf buffers no longer named by the host tree only after the new tree
+and selection are complete.
+
+The focused gate first installs two remote leaves, then deliberately changes
+the first and signals after drawing the second.  It observes the original two
+windows, `alpha`/`beta` contents, selected `w2`, host/frame projection key and
+two-leaf registry exactly restored.  The full relay suite passed 210/210;
+mirror passed 7/7; phoneclient passed 10/10; check-parens and warning-fatal
+byte compilation passed.
+
+DONE: D2c commit to be recorded in the commit carrying this entry.

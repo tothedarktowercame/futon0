@@ -96,31 +96,114 @@
       (tt-mirror-native--draw-node frame remaining-window snapshot
                                    (car (last children))))))
 
+(defun tt-mirror-native--buffer-checkpoint (buffer)
+  "Return the projection state needed to restore BUFFER after an error."
+  (with-current-buffer buffer
+    (list buffer (buffer-string) buffer-read-only truncate-lines
+          header-line-format tab-line-format mode-line-format)))
+
+(defun tt-mirror-native--restore-buffer (checkpoint)
+  "Restore one projection buffer from CHECKPOINT."
+  (pcase-let ((`(,buffer ,text ,read-only ,truncate ,header ,tab ,mode)
+               checkpoint))
+    (when (buffer-live-p buffer)
+      (with-current-buffer buffer
+        (let ((inhibit-read-only t))
+          (erase-buffer)
+          (insert text)
+          (setq buffer-read-only read-only
+                truncate-lines truncate
+                header-line-format header
+                tab-line-format tab
+                mode-line-format mode))))))
+
+(defun tt-mirror-native--discard-stale-leaves (frame previous-leaves)
+  "Remove FRAME projection buffers absent from its new leaf registry.
+PREVIOUS-LEAVES is the registry from before the successful update."
+  (let ((current (frame-parameter frame 'tt-mirror-projection-leaves)))
+    (dolist (entry previous-leaves)
+      (unless (assoc (car entry) current)
+        (when (buffer-live-p (cdr entry)) (kill-buffer (cdr entry)))))))
+
 (defun tt-mirror-native-apply-frame (frame snapshot)
   "Apply validated full SNAPSHOT to dedicated local FRAME.
-The previous local window state is saved on first attachment."
+The previous local window state is saved on first attachment.  Window and
+projection-buffer changes are rolled back together if embodiment fails."
   (tt-mirror-model-validate-frame snapshot)
   (unless (frame-live-p frame) (error "tt-mirror: projection frame is dead"))
-  (unless (frame-parameter frame 'tt-mirror-saved-window-state)
-    (set-frame-parameter frame 'tt-mirror-saved-window-state
-                         (window-state-get (frame-root-window frame) t)))
-  (set-frame-parameter frame 'tt-mirror-projection-key
-                       (cons (plist-get snapshot :host-id)
-                             (plist-get snapshot :frame-id)))
-  (with-selected-frame frame
-    (delete-other-windows (frame-root-window frame))
-    (tt-mirror-native--draw-node frame (frame-root-window frame) snapshot
-                                 (plist-get snapshot :tree))
-    (let ((selected (plist-get snapshot :selected-window-id)))
-      (when selected
-        (select-window
-         (or (seq-find (lambda (window)
-                         (equal (window-parameter window
-                                                  'tt-mirror-remote-window-id)
-                                selected))
-                       (window-list frame 'no-minibuf))
-             (error "tt-mirror: selected projection leaf is absent"))))))
-  snapshot)
+  (let* ((root (frame-root-window frame))
+         (window-checkpoint (window-state-get root t))
+         (previous-selected-id
+          (window-parameter (frame-selected-window frame)
+                            'tt-mirror-remote-window-id))
+         (previous-selected-buffer (window-buffer (frame-selected-window frame)))
+         (previous-saved (frame-parameter frame 'tt-mirror-saved-window-state))
+         (previous-key (frame-parameter frame 'tt-mirror-projection-key))
+         (previous-leaves
+          (copy-sequence (frame-parameter frame 'tt-mirror-projection-leaves)))
+         (buffer-checkpoints
+          (mapcar (lambda (entry)
+                    (tt-mirror-native--buffer-checkpoint (cdr entry)))
+                  previous-leaves)))
+    (condition-case error-data
+        (progn
+          (with-selected-frame frame
+            (delete-other-windows root)
+            (tt-mirror-native--draw-node frame root snapshot
+                                         (plist-get snapshot :tree))
+            (let ((selected (plist-get snapshot :selected-window-id)))
+              (when selected
+                (select-window
+                 (or (seq-find
+                      (lambda (window)
+                        (equal (window-parameter
+                                window 'tt-mirror-remote-window-id)
+                               selected))
+                      (window-list frame 'no-minibuf))
+                     (error "tt-mirror: selected projection leaf is absent"))))))
+          (unless previous-saved
+            (set-frame-parameter frame 'tt-mirror-saved-window-state
+                                 window-checkpoint))
+          (set-frame-parameter frame 'tt-mirror-projection-key
+                               (cons (plist-get snapshot :host-id)
+                                     (plist-get snapshot :frame-id)))
+          (tt-mirror-native--discard-stale-leaves frame previous-leaves)
+          snapshot)
+      (error
+       (let ((current-leaves
+              (frame-parameter frame 'tt-mirror-projection-leaves)))
+         (dolist (entry current-leaves)
+           (unless (assoc (car entry) previous-leaves)
+             (when (buffer-live-p (cdr entry)) (kill-buffer (cdr entry)))))
+         (dolist (checkpoint buffer-checkpoints)
+           (tt-mirror-native--restore-buffer checkpoint))
+         (set-frame-parameter frame 'tt-mirror-projection-leaves
+                              previous-leaves)
+         (set-frame-parameter frame 'tt-mirror-projection-key previous-key)
+         (set-frame-parameter frame 'tt-mirror-saved-window-state
+                              previous-saved)
+         (with-selected-frame frame
+           (delete-other-windows root)
+           (window-state-put window-checkpoint root 'safe)
+           (dolist (entry previous-leaves)
+             (let ((window
+                    (seq-find (lambda (candidate)
+                                (eq (window-buffer candidate) (cdr entry)))
+                              (window-list frame 'no-minibuf))))
+               (when window
+                 (set-window-parameter window 'tt-mirror-remote-window-id
+                                       (car entry)))))
+           (when previous-selected-id
+             (let ((window
+                    (seq-find
+                     (lambda (candidate)
+                       (eq (window-buffer candidate) previous-selected-buffer))
+                     (window-list frame 'no-minibuf))))
+               (when window
+                 (set-window-parameter window 'tt-mirror-remote-window-id
+                                       previous-selected-id)
+                 (select-window window))))))
+       (signal (car error-data) (cdr error-data))))))
 
 (defun tt-mirror-native-detach-frame (&optional frame)
   "Detach projection FRAME and restore its saved local window state."
