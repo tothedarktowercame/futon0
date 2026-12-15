@@ -79,3 +79,7 @@ Bell-back: pending
   completes in 68 ms in the batch witness; focused tests pass 17/17.  Snapshot
   reconciliation remains deliberately separate and may repaint only when host
   authority actually arrives.
+- 2026-12-15, authority routing seam: the native map inherits tt-mirror's
+  Android-local window/frame carve-outs, owns draft yank/undo and motion, and
+  explicitly relays the complete `C-c C-c` REPL submission sequence to Zone.
+  The focused routing and edit suite passes 18/18.

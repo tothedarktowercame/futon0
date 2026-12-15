@@ -220,6 +220,31 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   (interactive "p")
   (tt-native-relay--move-and-send #'forward-char ?\C-f count))
 
+(defun tt-native-relay-backward-word (count)
+  "Move backward COUNT words in the local draft."
+  (interactive "p")
+  (dotimes (_ count) (tt-native-relay--edit-event (aref (kbd "M-b") 0))))
+
+(defun tt-native-relay-forward-word (count)
+  "Move forward COUNT words in the local draft."
+  (interactive "p")
+  (dotimes (_ count) (tt-native-relay--edit-event (aref (kbd "M-f") 0))))
+
+(defun tt-native-relay-yank ()
+  "Yank into the local draft without contacting Zone."
+  (interactive)
+  (tt-native-relay--edit-event ?\C-y))
+
+(defun tt-native-relay-undo ()
+  "Undo one local draft edit without contacting Zone."
+  (interactive)
+  (tt-native-relay--edit-event ?\C-_))
+
+(defun tt-native-relay-send-key-sequence ()
+  "Send this complete key sequence to Zone through ordinary tt-mirror input."
+  (interactive)
+  (mapc #'tt-mirror-send-event (append (this-command-keys-vector) nil)))
+
 (defun tt-native-relay-beginning-of-line ()
   "Move to beginning of the local draft."
   (interactive)
@@ -241,8 +266,24 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   "<left>" #'tt-native-relay-backward-char
   "C-f" #'tt-native-relay-forward-char
   "<right>" #'tt-native-relay-forward-char
+  "M-b" #'tt-native-relay-backward-word
+  "M-f" #'tt-native-relay-forward-word
   "C-a" #'tt-native-relay-beginning-of-line
-  "C-e" #'tt-native-relay-end-of-line)
+  "C-e" #'tt-native-relay-end-of-line
+  "C-y" #'tt-native-relay-yank
+  "C-/" #'tt-native-relay-undo
+  "C-_" #'tt-native-relay-undo)
+
+;; Commands not owned by the native draft retain tt-mirror's established
+;; routing: ordinary key sequences go to Zone, while C-x window operations,
+;; C-], menu/tool bars and the other explicit carve-outs stay on Android.
+(set-keymap-parent tt-native-relay-mode-map tt-mirror-input-mode-map)
+
+;; `C-c' is a local prefix in most major modes, so the parent's catch-all does
+;; not override its second event.  The REPL submit convention must explicitly
+;; cross the authority boundary as the complete two-key sequence.
+(keymap-set tt-native-relay-mode-map "C-c C-c"
+            #'tt-native-relay-send-key-sequence)
 
 ;;;###autoload
 (define-minor-mode tt-native-relay-mode

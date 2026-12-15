@@ -452,6 +452,9 @@ thinking pause does not begin a handover that can block the next character.
 Ordinary insertion, deletion and motion mutate the Android buffer in place;
 they do not delete and repaint the whole draft on every command.  Incoming
 authoritative snapshots remain the only path that reconciles/repaints it.
+Yank, undo, word/character/line motion are local draft commands.  The existing
+phone authority carve-outs (`C-x 0/1/2/3`, `C-]`, and GUI bars) remain local;
+`C-c C-c` is explicitly relayed as a complete Zone REPL submission sequence.
 `tt-native-relay-idle-handover` non-nil restores idle submission.  RET encodes
 the complete prompt replacement and submission as one atomic numbered
 phoneclient item.  It can remain queued across a disconnect; once sent, its
