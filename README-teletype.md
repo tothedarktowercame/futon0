@@ -428,6 +428,27 @@ local, so `extra-keys.el`
     confirmed in 2 s is dropped. `tt-mirror-predict` nil turns it off.
   - Both sockets set `TCP_NODELAY`. `M-x tt-mirror-ping` shows round-trip times.
 
+### Native edit relay experiment
+
+`contrib/teletype/tt-native-relay.el` is a greenfield phone-side experiment in
+making Android Emacs, rather than a prediction overlay, own the editable text.
+`M-x tt-native-relay-open` opens a normal local buffer.  Printable characters,
+DEL, RET, character motion and beginning/end-of-line run locally first and emit
+the corresponding ordinary tt-mirror key event through its authenticated,
+numbered phoneclient input channel.  There is no second transport or event
+side-channel.
+
+`tt-native-relay-type-text` drives a reproducible comparison at a requested
+words-per-minute (five characters per word).  Its `native`, `mirror` and `relay`
+modes respectively edit only the local buffer, send only to the ordinary mirror,
+or do both.  A string backspace performs a correction and a newline sends RET.
+
+The experiment is not a general editor yet: it does not reconcile a prompt
+changed independently on Zone, translate arbitrary Emacs commands, or recover a
+local draft after reconnect.  Promotion from greenfield requires demonstrations
+of insertion, deletion, cursor motion and correction without reconciliation
+dither, followed by an explicit revision/conflict protocol.
+
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only),
@@ -448,6 +469,9 @@ leaves the mirrored minibuffer at one line and its "Quit" off the mirror. Each o
 feature broken, and fails there. All pass
 (Emacs 32.0.50 on Zone, 2026-12-14). Checked on phone2 (Emacs 31.1, Android 17) with
 screenshots through `phone-screenshot`'s adb route.
+`emacs -Q --batch -L contrib/teletype -l test-native-relay.el
+-f ert-run-tests-batch-and-exit` checks the native edit commands, correction
+events, the three automated comparison modes, and the WPM timer.
 
 ### Seam note
 
