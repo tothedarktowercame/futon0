@@ -63,3 +63,12 @@ Bell-back: pending
   on one live connection is still malformed.  The raw helper gate proves `x`,
   reconnect + replay `x`, then `y` produces exactly `xy` with ack 2; all 10
   phoneclient checks pass.  Terminal-side retention and replay remain next.
+- 2026-12-15, terminal replay seam: one logical client id and monotonically
+  increasing sequence now survive socket reconnects.  Encoded items remain in
+  Android state until a snapshot's `:acked` retires them, and reconnect replays
+  those exact bytes before newly queued events.  The forced ack-loss gate types
+  `r`, reconnects and replays its retained number, then types `y`: Zone contains
+  exactly `ry`, identity and numbering persist, and the inflight list clears.
+  RET now encodes a whole local prompt replacement as one atomic numbered item,
+  including while initially disconnected.  Focused tests pass 16/16; relay,
+  mirror, phoneclient and Agency gates all pass.

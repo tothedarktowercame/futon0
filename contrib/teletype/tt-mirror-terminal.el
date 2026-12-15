@@ -243,6 +243,10 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
 (defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
 (defvar tt-mirror--keyboard-role nil "This terminal's current host input role.")
 (defvar tt-mirror--queued-events nil "Events typed while reconnecting, oldest first.")
+(defvar tt-mirror--inflight-items nil
+  "Numbered input items retained until a host snapshot acknowledges them.
+Each item is a plist with :n, encoded :bytes, and optional :event.  Retaining
+the encoded bytes makes reconnect replay independent of later keymap state.")
 (defvar tt-mirror-input-queue-limit 256
   "Maximum events retained while a terminal connection is coming up.")
 
@@ -651,6 +655,7 @@ The host's bottom line goes to the local minibuffer window instead when
   (let ((acked (or (plist-get snap :acked) 0))
         (now (float-time))
         (mw (tt-mirror--own-mini-window)))
+    (tt-mirror--ack-inflight-items acked)
     (tt-mirror--line-edit-reconcile snap)
     ;; Predictions the host has now read are in the snapshot itself.
     ;; The newest one confirmed says how long the host takes.
@@ -805,7 +810,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
             (unless tt-mirror--connected
               (setq tt-mirror--connected t)
               (message "tt-mirror: connected")
-              (tt-mirror--flush-queued-events)))
+              (tt-mirror--flush-pending-input)))
         (error
          (unless tt-mirror--terminal-filter-error-reported
            (setq tt-mirror--terminal-filter-error-reported t)
@@ -924,7 +929,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
         (setq tt-mirror--input-connection proc)
         (process-send-string proc (format "HELLO %s %s\n" token client-id))
         (when tt-mirror--connected
-          (run-at-time 0 nil #'tt-mirror--flush-queued-events))
+          (run-at-time 0 nil #'tt-mirror--flush-pending-input))
         proc)
     (error
      (message "tt-mirror: input channel failed: %s" (error-message-string err))
@@ -963,7 +968,7 @@ different local file.")
                      (read-number "Port: " tt-mirror-default-port)))
   (tt-mirror--cancel-line-edit)
   (setq tt-mirror--partial ""
-        tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil
+        tt-mirror--hold 0 tt-mirror--predictions nil
         tt-mirror-last-snapshot nil tt-mirror--last-snapshot-seq nil
         tt-mirror--connected nil tt-mirror--keyboard-role nil
         tt-mirror--terminal-filter-error-reported nil)
@@ -978,7 +983,9 @@ different local file.")
                     (funcall tt-mirror-token-fetch-function ssh-host port)
                   (error (delete-process proc)
                          (signal (car err) (cdr err)))))
-         (client-id (tt-mirror--new-client-id)))
+         ;; A reconnect is a new pair of sockets, not a new logical terminal.
+         ;; Reusing the id lets phoneclient deduplicate retained numbered input.
+         (client-id (or tt-mirror--client-id (tt-mirror--new-client-id))))
     (ignore-errors (set-network-process-option proc :nodelay t))
     (set-process-coding-system proc 'utf-8 'utf-8)
     (set-process-filter proc #'tt-mirror--filter)
@@ -1014,35 +1021,101 @@ different local file.")
         (progn (process-send-string tt-mirror--input-connection line) t)
       (error (tt-mirror--input-lost tt-mirror--input-connection) nil))))
 
+(defun tt-mirror--input-item-line (item)
+  "Return phoneclient's wire line for retained input ITEM."
+  (format "KEY %d %s\n" (plist-get item :n)
+          (tt-mirror--hex-bytes (plist-get item :bytes))))
+
+(defun tt-mirror--replay-inflight-items ()
+  "Replay retained numbered input in order on the current input channel.
+Phoneclient makes this idempotent for the stable logical client id."
+  (when (process-live-p tt-mirror--input-connection)
+    (catch 'stopped
+      (dolist (item tt-mirror--inflight-items)
+        (unless (tt-mirror--send-input-line
+                 (tt-mirror--input-item-line item))
+          (throw 'stopped nil))))))
+
+(defun tt-mirror--ack-inflight-items (acked)
+  "Forget retained items whose number is at most ACKED."
+  (when (integerp acked)
+    (setq tt-mirror--inflight-items
+          (seq-drop-while
+           (lambda (item) (<= (plist-get item :n) acked))
+           tt-mirror--inflight-items))))
+
+(defun tt-mirror--register-input-item (bytes &optional event)
+  "Retain encoded BYTES as the next numbered item and return it.
+EVENT is metadata for prediction and diagnostics; replay uses BYTES."
+  (let ((item (list :n (cl-incf tt-mirror--sent)
+                    :bytes bytes :event event :time (float-time))))
+    (setq tt-mirror--inflight-items
+          (nconc tt-mirror--inflight-items (list item)))
+    item))
+
 (defun tt-mirror--send-event-now (event &optional no-predict)
   "Send EVENT immediately, returning non-nil if accepted by input transport."
-  (let ((print-escape-newlines t) (print-escape-control-characters t))
-    (setq tt-mirror--sent (1+ tt-mirror--sent))
-    (if (tt-mirror--send-input-line
-         (format "KEY %d %s\n" tt-mirror--sent
-                 (tt-mirror--hex-bytes (tt-mirror-encode event))))
-        (progn
-          (if no-predict (setq tt-mirror--hold tt-mirror--sent)
-            (tt-mirror--predict event))
-          t)
-      nil)))
+  (when (process-live-p tt-mirror--input-connection)
+    (let* ((print-escape-newlines t)
+           (print-escape-control-characters t)
+           (item (tt-mirror--register-input-item
+                  (tt-mirror-encode event) event)))
+      ;; Once numbered, this item belongs to the replay substrate even if the
+      ;; socket closes while process-send-string is accepting it.
+      (tt-mirror--send-input-line (tt-mirror--input-item-line item))
+      (if no-predict (setq tt-mirror--hold tt-mirror--sent)
+        (tt-mirror--predict event))
+      t)))
 
 (defun tt-mirror--send-bytes-now (bytes)
   "Send raw unibyte terminal BYTES as one numbered input item."
-  (setq tt-mirror--sent (1+ tt-mirror--sent))
-  (if (tt-mirror--send-input-line
-       (format "KEY %d %s\n" tt-mirror--sent (tt-mirror--hex-bytes bytes)))
-      (progn (setq tt-mirror--hold tt-mirror--sent) t)
-    nil))
+  (when (process-live-p tt-mirror--input-connection)
+    (let ((item (tt-mirror--register-input-item bytes)))
+      (tt-mirror--send-input-line (tt-mirror--input-item-line item))
+      (setq tt-mirror--hold tt-mirror--sent)
+      t)))
+
+(defun tt-mirror--submit-bytes (bytes &optional line-edit)
+  "Submit encoded BYTES without blocking local editing.
+When LINE-EDIT is non-nil, a reconnect assigns its eventual number back to
+the active local edit.  Return the number, `queued', or nil."
+  (cond
+   ((and tt-mirror--connected
+         (process-live-p tt-mirror--input-connection))
+    (when (tt-mirror--send-bytes-now bytes) tt-mirror--sent))
+   (tt-mirror--want
+    (if (>= (length tt-mirror--queued-events) tt-mirror-input-queue-limit)
+        (progn (message "tt-mirror: connecting… input queue full") nil)
+      (setq tt-mirror--queued-events
+            (nconc tt-mirror--queued-events
+                   (list (list :bytes bytes :line-edit line-edit))))
+      'queued))
+   (t nil)))
+
+(defun tt-mirror--flush-pending-input ()
+  "Replay retained numbered items, then number and send newly queued events."
+  (tt-mirror--replay-inflight-items)
+  (when (process-live-p tt-mirror--input-connection)
+    (tt-mirror--flush-queued-events)))
 
 (defun tt-mirror--flush-queued-events ()
   "Send queued events in order once both authenticated channels are ready."
   (while (and tt-mirror--queued-events tt-mirror--connected
               (process-live-p tt-mirror--connection)
               (process-live-p tt-mirror--input-connection))
-    (let ((event (car tt-mirror--queued-events)))
-      (if (tt-mirror--send-event-now event)
-          (setq tt-mirror--queued-events (cdr tt-mirror--queued-events))
+    (let* ((entry (car tt-mirror--queued-events))
+           (bytes (and (listp entry) (plist-get entry :bytes)))
+           (sent (if bytes (tt-mirror--send-bytes-now bytes)
+                   (tt-mirror--send-event-now entry))))
+      (if sent
+          (progn
+            (setq tt-mirror--queued-events (cdr tt-mirror--queued-events))
+            (when (and bytes (plist-get entry :line-edit)
+                       tt-mirror--line-edit
+                       (eq (plist-get tt-mirror--line-edit :commit-n) 'queued))
+              (setq tt-mirror--line-edit
+                    (plist-put tt-mirror--line-edit :commit-n
+                               tt-mirror--sent))))
         (setq tt-mirror--connected nil)))))
 
 (defun tt-mirror-send-event (event)
@@ -1135,7 +1208,8 @@ EVENT is the key just sent, number `tt-mirror--sent'."
            (acked (or (plist-get snap :acked) 0))
            (commit (plist-get tt-mirror--line-edit :commit-n)))
       (cond
-       ((and commit (>= acked commit)) (tt-mirror--cancel-line-edit))
+       ((and (integerp commit) (>= acked commit))
+        (tt-mirror--cancel-line-edit))
        ;; The host can publish the committed text before phoneclient's ack file
        ;; advances.  Once that authoritative text matches, retaining and
        ;; reapplying the local copy at the host's new cursor duplicates it.
@@ -1293,14 +1367,20 @@ authoritative snapshot; reset the replacement origin and painted text from it."
     (setq tt-mirror--line-edit-timer nil)
     ;; Delete the old input from its end instead of C-k: replacing a prompt
     ;; must not overwrite the host's kill ring with an implementation detail.
-    (let ((events (append (list ?\C-e)
-                          (make-list (length (plist-get tt-mirror--line-edit :base))
-                                     (aref (kbd "DEL") 0))
-                          (string-to-list (plist-get tt-mirror--line-edit :text))
-                          (and submit (list ?\C-m)))))
-      (dolist (event events) (tt-mirror--send-event-now event t))
-      (setq tt-mirror--line-edit
-            (plist-put tt-mirror--line-edit :commit-n tt-mirror--sent)))))
+    (let* ((events (append
+                    (list ?\C-e)
+                    (make-list (length (plist-get tt-mirror--line-edit :base))
+                               (aref (kbd "DEL") 0))
+                    (string-to-list (plist-get tt-mirror--line-edit :text))
+                    (and submit (list ?\C-m))))
+           ;; phoneclient writes one KEY payload completely before publishing
+           ;; its number.  A whole replacement is therefore one atomic,
+           ;; replayable item rather than a synchronous loop of key sends.
+           (bytes (apply #'concat (mapcar #'tt-mirror-encode events)))
+           (commit (tt-mirror--submit-bytes bytes t)))
+      (when commit
+        (setq tt-mirror--line-edit
+              (plist-put tt-mirror--line-edit :commit-n commit))))))
 
 (defun tt-mirror--line-edit-event (event)
   "Handle EVENT locally in an advertised prompt; return non-nil if owned."
@@ -1663,7 +1743,10 @@ on, and reconnects whenever the transport or connection drops."
         tt-mirror--port (or port tt-mirror-default-port)
         tt-mirror--tunnel-failure-reported nil
         tt-mirror--connected nil
-        tt-mirror--queued-events nil)
+        tt-mirror--queued-events nil
+        tt-mirror--inflight-items nil
+        tt-mirror--client-id (tt-mirror--new-client-id)
+        tt-mirror--sent 0)
   (message "tt-mirror: connecting…")
   (when (and tt-mirror-hide-menu-bar (null tt-mirror--saved-menu-bar))
     (setq tt-mirror--saved-menu-bar
@@ -1705,7 +1788,8 @@ screen read as still being attached (2026-12-14)."
   (setq tt-mirror--want nil tt-mirror--connected nil
         tt-mirror--keyboard-role nil
         tt-mirror--queued-events nil tt-mirror-last-snapshot nil
-        tt-mirror--last-snapshot-seq nil)
+        tt-mirror--inflight-items nil tt-mirror--client-id nil
+        tt-mirror--sent 0 tt-mirror--last-snapshot-seq nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
   (setq tt-mirror--retry-timer nil)
   (tt-mirror--close-input)

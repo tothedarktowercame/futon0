@@ -221,8 +221,12 @@ local, so `extra-keys.el`
   to this socket and sends numbered encoded keys directly; the host reads the ack
   file after complete commands for exact local echo. If direct input fails, the
   paired snapshot connection is closed and both channels reconnect; keys typed
-  meanwhile report "not connected" and are not sent. Old terminals' `(:key ...)`
-  snapshot messages are ignored.
+  meanwhile are queued.  One logical client id and monotonically increasing key
+  numbers survive socket reconnects.  The terminal retains encoded input until
+  a snapshot acknowledges its number, then replays anything still unacknowledged
+  before new queued keys.  `phoneclient` discards a replay already written (or
+  still in its pty queue), so acknowledgement loss cannot duplicate input. Old
+  terminals' `(:key ...)` snapshot messages are ignored.
 - **Agency transport reductions.** Agency frames carry the two byte streams as
   base64 JSON.  Decoding preserves their bytes and order within each WebSocket,
   but not the sender's original read/write chunk boundaries; the line protocols
@@ -445,9 +449,11 @@ and revision reconciliation.  Printable characters, DEL, RET, character motion
 and beginning/end-of-line update the local input region first.  By default the
 draft remains entirely phone-local until RET; unlike experimental line mode, a
 thinking pause does not begin a handover that can block the next character.
-`tt-native-relay-idle-handover` non-nil restores idle submission.  RET flushes
-through the authenticated, numbered phoneclient input channel.  There is no
-second transport or event side-channel.
+`tt-native-relay-idle-handover` non-nil restores idle submission.  RET encodes
+the complete prompt replacement and submission as one atomic numbered
+phoneclient item.  It can remain queued across a disconnect; once sent, its
+exact bytes and number remain retained until the host snapshot acknowledges
+execution.  There is no second transport or event side-channel.
 
 `tt-native-relay-type-text` drives a reproducible comparison at a requested
 words-per-minute (five characters per word).  Its `native`, `mirror` and `relay`

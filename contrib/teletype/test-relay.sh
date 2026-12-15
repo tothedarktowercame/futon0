@@ -664,6 +664,24 @@ check "reconnects after the host drops it"   '1' "$(emacsclient -s "$H" -e '(len
 send '?\C-x ?b ?n ?o ?t ?e ?s (quote return) (quote end) ?!' 0.8
 check "typing works after reconnecting"      'yes' "$(case "$(hostbuf notes)" in *'!"') echo yes;; *) echo no;; esac)"
 
+# Model the acknowledgement-loss edge precisely: the helper has already
+# written r, but the terminal retains its numbered bytes as though the ack was
+# lost with the socket.  Reconnect must reuse the logical client id, replay the
+# same number without a second r, then accept the next numbered y.
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer "*scratch*") (erase-buffer))' >/dev/null
+send '?r' 0.8
+REPLAY_N=$(emacsclient -s "$T" -e 'tt-mirror--sent')
+REPLAY_ID=$(emacsclient -s "$T" -e 'tt-mirror--client-id')
+emacsclient -s "$T" -e '(setq tt-mirror--inflight-items (list (list :n tt-mirror--sent :bytes (tt-mirror-encode ?r) :event ?r)))' >/dev/null
+emacsclient -s "$T" -e '(delete-process tt-mirror--input-connection)' >/dev/null
+sleep 3.5
+send '?y' 0.8
+check "unacknowledged replay types exactly once after reconnect" '"ry"' \
+  "$(hostbuf '*scratch*')"
+check "reconnect preserves identity, numbering, and clears the acked item" \
+  "($REPLAY_ID $((REPLAY_N + 1)) 0)" \
+  "$(emacsclient -s "$T" -e '(list tt-mirror--client-id tt-mirror--sent (length tt-mirror--inflight-items))')"
+
 # A client that authenticates and then never reads must neither fill the
 # host's socket buffer nor linger.  Give it a tiny receive buffer, make a
 # large frame change rapidly, and keep the check bounded so a regression
