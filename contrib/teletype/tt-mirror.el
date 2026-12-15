@@ -386,6 +386,16 @@ wider line on the terminal, where the tab stops would fall elsewhere."
         (setq i (1+ i)))
       (apply #'concat (nreverse parts)))))
 
+(defun tt-mirror--row-prefix (pos continuation)
+  "Return the displayed string prefix at POS for this visual row.
+CONTINUATION chooses `wrap-prefix'; otherwise use `line-prefix'."
+  (let* ((property (if continuation 'wrap-prefix 'line-prefix))
+         (value (or (get-char-property pos property)
+                    (symbol-value property))))
+    (if (stringp value)
+        (tt-mirror--one-line (car (tt-mirror--displayed-faces value)))
+      "")))
+
 (defun tt-mirror--rows (w)
   "Return W's screen rows as a list of strings, and where point is.
 The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH).
@@ -411,20 +421,25 @@ the host wraps them."
                     (not (and rows (eobp))))
           (let* ((b (point))
                  (start-col (current-column))
+                 (continuation (/= b (line-beginning-position)))
+                 (prefix (tt-mirror--row-prefix b continuation))
                  (moved (vertical-motion 1 w))
                  (e (point))
                  (eol (and (> e b) (eq (char-before e) ?\n)))
                  (text-end (if eol (1- e) e))
                  (displayed (tt-mirror--displayed-region b text-end pt w))
-                 (row (tt-mirror--expand-tabs (car displayed) start-col)))
+                 (row (concat prefix
+                              (tt-mirror--expand-tabs (car displayed)
+                                                      start-col))))
             (when (and (null point-row) (<= b pt)
                        (or (< pt e) (= moved 0) (and (= pt e) (eobp))))
               (setq point-row (length rows)
                     point-col
-                    (string-width
-                     (tt-mirror--expand-tabs
-                      (substring (car displayed) 0 (cadr displayed))
-                      start-col))))
+                    (+ (string-width prefix)
+                       (string-width
+                        (tt-mirror--expand-tabs
+                         (substring (car displayed) 0 (cadr displayed))
+                         start-col)))))
             (push b row-positions)
             (push (if (or eol (= moved 0) (= e b)) row (concat row "\\")) rows)
             (when (or (= moved 0) (= e b)) (goto-char (1+ end)))))

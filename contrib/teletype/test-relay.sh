@@ -205,6 +205,16 @@ check "plain invisible text is omitted" '"abcd"' \
 check "cursor column follows invisible text" '4' \
   "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
 
+# Display prefixes occupy real host columns but are not buffer text.
+emacsclient -s "$H" -e '(progn (tt-mirror--resize 20 12) (with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "prefix-test")) (erase-buffer) (insert (make-string 45 ?x)) (setq-local line-prefix (propertize "> " (quote face) (quote bold)) wrap-prefix (propertize "| " (quote face) (quote italic))) (goto-char 5)))' >/dev/null; sleep 0.6
+check "line-prefix and wrap-prefix occupy their host rows" '(t t)' \
+  "$(emacsclient -s "$T" -e '(let ((rows (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows))) (list (string-prefix-p "> " (nth 0 rows)) (string-prefix-p "| " (nth 1 rows))))')"
+check "row prefixes retain their faces" '(bold italic)' \
+  "$(emacsclient -s "$T" -e '(let ((rows (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows))) (list (get-text-property 0 (quote face) (nth 0 rows)) (get-text-property 0 (quote face) (nth 1 rows))))')"
+check "cursor column includes the line prefix" '6' \
+  "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
+emacsclient -s "$H" -e '(tt-mirror--resize 70 14)' >/dev/null; sleep 0.4
+
 # Tty line numbers consume `line-number-display-width' plus Emacs's two
 # padding columns.  They precede text but continuation rows keep that gutter
 # blank, while vertical-motion still chooses the host's exact wrap points.
