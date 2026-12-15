@@ -37,6 +37,30 @@
       (when (timerp tt-mirror--line-edit-timer)
         (cancel-timer tt-mirror--line-edit-timer)))))
 
+(ert-deftest tt-native-relay-local-edit-does-not-touch-failed-transport ()
+  "Insertion and deletion stay local even when every transport send fails."
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-mirror-last-snapshot
+         '(:input-region (:kind comint :text "" :point 0 :revision "r"))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-min))
+          (cl-letf (((symbol-function 'tt-mirror-send-event)
+                     (lambda (&rest _) (error "transport must not be touched")))
+                    ((symbol-function 'tt-mirror--send-event-now)
+                     (lambda (&rest _) (error "transport must not be touched")))
+                    ((symbol-function 'tt-native-relay--sync-point) #'ignore))
+            (tt-native-relay--edit-event ?H)
+            (should (equal (buffer-string) "H"))
+            (tt-native-relay--edit-event (aref (kbd "DEL") 0))
+            (should (equal (buffer-string) ""))))
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-matching-host-text-ends-handover-before-ack ()
   (let ((tt-mirror--line-edit
          '(:text "complete" :revision "old" :commit-n 12))
