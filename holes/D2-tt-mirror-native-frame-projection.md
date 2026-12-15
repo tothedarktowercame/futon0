@@ -1,0 +1,310 @@
+# D2: project a remote Emacs frame as native local windows
+
+Date: 2026-12-15.  Design discovery following the first Android-native relay
+excursion.  This note proposes a data model and migration sequence; it does not
+authorize implementation or change the current deployed mirror.
+
+## Conclusion
+
+The current terminal renderer uses one local buffer, `*tt-mirror*`, as a
+backing store for every visible row of a Zone frame.  That was a useful first
+transport, but it is the wrong long-term object model.  It flattens Zone's
+frame, window tree, displayed buffers, mode lines, and minibuffer into one text
+object and then reconstructs their distinctions with coordinates.  The
+recurring doubled mode lines, sideways scrolling, window-command ambiguity,
+and minibuffer-message leak are consequences of that flattening.
+
+The next renderer should project a Zone frame into an actual Android Emacs
+window tree.  Each remote leaf window is represented by one local projection
+buffer shown in one real Android window.  The Android minibuffer represents
+the Zone frame's minibuffer/echo area.  `*tt-mirror*` may remain as a controller
+or compatibility buffer, but it must no longer pretend to be a frame.
+
+Zone remains authoritative.  Android projection buffers are render replicas,
+not migrated Zone buffers.  This packet does not move processes, Lisp state,
+or buffer objects between Emacsen.
+
+## 1. Correspondence contract
+
+### Unit crossing the boundary
+
+The transmitted unit is a versioned observation of one Zone frame:
+
+```text
+RemoteFrame {
+  frame-id, sequence, dimensions, selected-window-id,
+  window-tree, minibuffer
+}
+```
+
+The observation is complete enough to reproduce the frame's visible structure
+and route input, but it is not the frame object and does not claim Lisp object
+identity across processes.
+
+### What must be preserved
+
+For a complete snapshot at sequence `s`, the Android projection preserves:
+
+1. the parent/child split topology and ordering of the Zone window tree;
+2. each leaf's stable remote window identity and displayed buffer identity;
+3. its edges, viewport, visible rows, point, and selected status;
+4. tab line, header line, mode line, faces, cursor and other supported visible
+   chrome as properties of that leaf;
+5. the frame minibuffer/echo state as a distinct bottom-area object;
+6. the safe editable-region descriptor and acknowledgement state needed for
+   local prediction or native editing;
+7. which remote window receives a relayed command.
+
+The correspondence holds after a complete snapshot has been applied, or after
+all deltas through `s` have been applied in order.  During an unacknowledged
+local edit, the affected projection buffer may temporarily contain a local
+draft over the last authoritative revision; that divergence must be explicit
+in its state and confined to that remote window.
+
+### Declared reductions
+
+The projection does **not** preserve:
+
+- Zone frame, window, buffer, marker, overlay, process or keymap object
+  identity;
+- undisplayed portions of a Zone buffer unless separately synchronized;
+- arbitrary window parameters or display specifications not in the protocol;
+- execution of Zone Lisp in Android, or Android Lisp in Zone;
+- pixel identity where fonts, glyph metrics or graphical capabilities differ;
+- concurrent local mutation of a projection buffer as if it were the Zone
+  buffer.
+
+Agreement is visual and interactive at the declared protocol boundary, not an
+illusion that two Emacs processes share a heap.
+
+## 2. Native local representation
+
+```text
+LocalProjection {
+  remote-frame-id,
+  applied-sequence,
+  selected-remote-window-id,
+  remote-window-id -> ProjectionLeaf,
+  pending-edits
+}
+
+ProjectionLeaf {
+  remote-window-id,
+  remote-buffer-id,
+  android-window,
+  projection-buffer,
+  viewport-revision,
+  input-region-revision
+}
+```
+
+The renderer owns a dedicated projection root on an Android frame.  It applies
+the remote split tree with ordinary `split-window`/`delete-window` operations
+and shows one projection buffer in each leaf.  It does not insert divider,
+mode-line, header-line or minibuffer rows into another buffer.  Native Emacs
+windows draw their own dividers and allocate their own mode/header/tab lines.
+
+Initially, two Zone windows showing the same Zone buffer should use distinct
+projection buffers.  That deliberately gives up local buffer-object identity
+in exchange for independent viewport, display properties, cursor and draft
+state.  Sharing one local backing buffer can be considered later only if three
+real cases demonstrate that it is needed and safe.
+
+The phone frame may also contain Android-local windows such as `eww`.  Such
+windows are outside the projection root and are never mentioned in a Zone
+snapshot.  A dedicated projection frame would make ownership simplest; a
+projection subtree inside a mixed phone frame is possible, but requires an
+explicit root-window boundary and is a later choice.
+
+## 3. Commands and authority
+
+Routing is by target object, not by broad categories such as "navigation" or
+"layout":
+
+- A key issued while a projection leaf has focus targets its corresponding
+  Zone window unless bound to an explicit Android-local command.
+- `M-x list-buffers`, `C-x b`, and ordinary editing remain Zone commands.
+- Zone window commands change the remote window tree; the next snapshot makes
+  the Android projection tree match it.  Thus codex-24 and codex-23 can appear
+  side by side exactly as they do on F7.
+- Android-local window operations use an explicit local prefix or mode and
+  operate outside the remote projection contract.
+- Selecting a projection leaf sends or queues a remote-window selection before
+  a following host command when the remote selection differs.
+
+The existing hard-coded `C-x 0/1/2/3` phone carve-out should not be carried
+unchanged into this model.  Nor should it simply be reversed.  The migration
+packet must define and test an explicit Android-local target mechanism.
+
+## 4. Snapshot and delta schema
+
+The current flat `:windows` list already contains useful leaf observations,
+but `:edges` alone is not the authority for topology.  D2 should introduce a
+stable tree schema, for example:
+
+```elisp
+(:frame-id "..." :seq 42 :size (80 . 30)
+ :tree (:split vertical :ratio 0.5
+        :children ((:leaf "w17") (:leaf "w23")))
+ :windows ((:id "w17" :buffer-id "b9" ...)
+           (:id "w23" :buffer-id "b12" ...))
+ :selected "w23"
+ :minibuffer (...))
+```
+
+Window and buffer ids are connection-stable opaque values.  Deltas refer to
+those ids, not list indices.  A topology delta is applied atomically; an
+unknown id or base sequence requests a full snapshot.  Row deltas stay local
+to one `window-id`.
+
+The host must never infer identity from buffer names: buffers can be renamed,
+two indirect buffers can share text, and multiple windows can show one buffer.
+Likewise, window edges are geometry, not identity.
+
+## 5. Minibuffer and echo area
+
+The Zone frame's minibuffer is not a leaf in the ordinary window tree.  Its
+snapshot has its own active/selected/message state, displayed text, cursor,
+height and optional safe input descriptor.  Android renders it through its
+actual minibuffer window.
+
+The 2026-12-15 Dramaturge incident is the negative acceptance example: a
+multirow Zone message began at the bottom of `*tt-mirror*` and continued in the
+Android minibuffer.  In D2, no projection buffer may ever contain minibuffer or
+echo text.  A multirow message changes only the Android minibuffer height and
+the available projection-root geometry.
+
+## 6. State transitions
+
+Applying a snapshot is a transaction:
+
+1. validate frame id, sequence, tree references and leaf payloads;
+2. create missing projection buffers without displaying partial state;
+3. construct or modify the Android window tree;
+4. install each leaf's content, chrome, viewport and point;
+5. select the mapped leaf;
+6. update the real minibuffer projection;
+7. publish `applied-sequence`; and
+8. retire leaves no longer referenced.
+
+On failure, retain the previous complete projection and request resynchrony.
+Do not leave a half-applied split tree on screen.
+
+Local drafts are keyed by `(remote-window-id, input-region-revision)`.  A
+topology change does not discard a draft merely because its Android window was
+reconstructed.  Removal of the corresponding remote window makes the conflict
+explicit and stops submission until reconciled.
+
+## 7. Executable model tests before UI migration
+
+Build a pure model/apply layer and test these fixtures before it calls live
+window functions:
+
+1. one Zone leaf -> one projection leaf;
+2. two side-by-side leaves -> two distinct projection leaves in order;
+3. two leaves showing the same `buffer-id` at different viewports -> distinct
+   viewport state without cross-talk;
+4. nested horizontal/vertical splits -> the same ordered tree;
+5. selected-window change -> selection only, no buffer reconstruction;
+6. topology replacement -> atomic old-tree/new-tree boundary;
+7. row delta addressed to one window -> no mutation of another leaf;
+8. unknown id or wrong base -> no partial apply and a resync request;
+9. growing/shrinking minibuffer -> no projection-buffer content change;
+10. a pending draft survives a topology rebuild retaining its remote id;
+11. removal of a drafted leaf -> explicit conflict, never silent loss;
+12. Zone `list-buffers`, buffer switch and split-window sequences -> changes
+    appear in the intended remote leaf/tree;
+13. Android-local `eww` window -> absent from remote state and unaffected by a
+    remote topology update.
+
+Then run the same cases against real private Android/Zone Emacsen with
+Dramaturge screenshots and structured observations.  The two-window and
+minibuffer cases are mandatory working demos, not merely shell assertions.
+
+## 8. Migration packets
+
+Keep the current renderer available until the native projection passes each
+gate.  Do not combine these packets:
+
+### D2a -- pure identities and tree model
+
+Add protocol structs/plists, validation, full-snapshot application to a pure
+state value, and fixtures 1--8.  No visible renderer changes.
+
+### D2b -- native leaf renderer in a private frame
+
+Render one and then multiple leaves as real windows with per-leaf projection
+buffers.  Pin viewport, point, chrome and same-buffer/different-viewport cases.
+No input routing change.
+
+### D2c -- topology deltas and transactional rollback
+
+Apply splits, closures and selection changes by stable id.  Prove failed or
+out-of-base updates leave the last complete projection intact.
+
+### D2d -- real minibuffer projection
+
+Move prompt/message rendering entirely to the Android minibuffer, including
+growth, shrinkage, completion overlays and safe password behavior.  Retain the
+2026-12-15 leak capture as the negative witness.
+
+### D2e -- explicit local/remote command targets
+
+Route ordinary commands by selected projection leaf; introduce a distinct
+Android-local command target for phone windows.  Demonstrate Zone codex-24 and
+codex-23 side by side and an independent phone-local `eww` window.
+
+### D2f -- native draft reconciliation per leaf
+
+Move the current local editing experiment onto `(window-id, region-revision)`
+state.  Demonstrate insertion, deletion, motion, RET, delayed acknowledgement,
+reconnect and topology changes without lost or duplicated text.
+
+### D2g -- cutover and compatibility removal
+
+Run the full suites and prolonged phone2 inhabitation, make native projection
+the default, retain an explicit rollback switch for one release, and only then
+remove the monolithic frame-buffer renderer.
+
+## 9. Risks and open decisions
+
+- Rebuilding a live window tree can trigger hooks and alter selected windows;
+  mutations need inhibition and transactional cleanup.
+- Android graphical and Zone tty window metrics differ.  The protocol must
+  decide whether Zone geometry follows the phone projection or the phone fits
+  the authoritative Zone dimensions, and avoid resize feedback loops.
+- A dedicated projection frame is structurally clean but may fit Android task
+  behavior poorly; a subtree permits mixed local/remote windows but needs a
+  stable ownership boundary.
+- Projection buffers must be read-only outside controlled local draft regions.
+- Buffer text larger than the visible viewport should remain out of scope
+  until a concrete local operation needs it; otherwise D2 quietly becomes a
+  general replicated-buffer protocol.
+- Completion UI may use child frames or graphical overlays that have no tty
+  analogue.  Preserve declared semantics, not pixel identity.
+
+## 10. The accidental Emacs OS horizon (explicitly out of scope)
+
+Once frames, windows, buffers, input regions and acknowledgements have stable
+cross-Emacs identities, it becomes tempting to move or re-home processes as
+well.  At that point teletype begins to resemble the mythical Emacs operating
+system discovered by surprise: Emacs shells whose visible sessions and process
+attachments can move between machines.
+
+That is not D2.  A process has file descriptors, environment, cwd, credentials,
+kernel state and failure semantics that a buffer projection does not preserve.
+No process-migration abstraction should be lifted from this one instance.
+Wait for at least three written, aligned cases with their reductions and
+failures before proposing a shared cross-Emacs process model.
+
+## Done signal for this design phase
+
+D2 design is ready for implementation review when Joe has accepted:
+
+1. frame observation as the crossing unit;
+2. real Android windows plus one projection buffer per remote leaf;
+3. Zone authority and the declared reductions;
+4. a dedicated projection frame versus an owned subtree; and
+5. the D2a--D2g packet sequence.
+
+Acceptance of this note is not acceptance of an implementation.
