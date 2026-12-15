@@ -544,3 +544,23 @@ cannot access the app-private server socket), and retain Dramaturge plus
 structured observations for two windows, minibuffer, native draft editing,
 reconnect and exact detach restoration.  Do not stop the autorunner before
 that serving-process witness.
+
+Live-gate progress, 21:24 UTC: Zone now serves the pinned `828dfc03` host and
+helper on 7097; readback reports `tt-mirror-live-deployment` = `"828dfc03"`,
+host mode active, a live 70x17 frame, the helper path under that pinned
+directory and a fresh token.  The matching phone sources and an idempotent
+receipt-writing loader are staged in Phone2's shared
+`Download/tt-mirror-d2g/`; their SHA-256 values match the pinned copies.
+
+The serving-process seam is now identified rather than guessed.  Phone2 is
+the Pixel 8 Pro behind reverse SSH port 2223.  Its existing Termux ADB identity
+is authorised against the device's localhost:5555 adbd, so Zone can inspect
+and drive Android through `ssh -> phone adb`; no new trust was granted.  The
+GNU Emacs Android file-open wrapper initially failed because the Android Emacs
+server was not running.  Bringing the Emacs activity forward and injecting
+`M-x server-start` made a subsequent file-open return successfully to
+EmacsActivity.  At that point both the built-in display and LG-TV display were
+physically OFF; Android reports no focused Emacs input window, and the built-in
+display is stopped at `AlternateBouncerView`.  Consequently no injected
+`eval-buffer` can reach Emacs and no deployment receipt exists yet.  This is
+an external lock/display gate, not evidence that the loader ran or failed.
