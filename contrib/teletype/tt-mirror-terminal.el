@@ -1292,6 +1292,8 @@ authoritative snapshot; reset the replacement origin and painted text from it."
   (cond
    ((and (characterp event) (>= event 32) (/= event 127)) (cons :insert event))
    ((memq event (list (aref (kbd "DEL") 0) ?\C-h)) :delete-backward)
+   ((memq event (list ?\C-d 'delete)) :delete-forward)
+   ((eq event ?\C-k) :kill-line)
    ((memq event (list ?\C-b 'left)) :backward)
    ((memq event (list ?\C-f 'right)) :forward)
    ((eq event ?\C-a) :beginning)
@@ -1338,6 +1340,14 @@ authoritative snapshot; reset the replacement origin and painted text from it."
          (setq text (concat (substring text 0 (1- point))
                             (substring text point))
                point (1- point))))
+      (:delete-forward
+       (when (< point (length text))
+         (setq text (concat (substring text 0 point)
+                            (substring text (1+ point))))))
+      (:kill-line
+       (when (< point (length text))
+         (kill-new (substring text point))
+         (setq text (substring text 0 point))))
       (:backward (setq point (max 0 (1- point))))
       (:forward (setq point (min (length text) (1+ point))))
       (:beginning (setq point 0))

@@ -205,6 +205,10 @@ whole draft for an ordinary insertion, deletion, or motion."
             (`(:insert . ,char) (insert (char-to-string char)))
             (:delete-backward
              (when (> (point) start) (delete-region (1- (point)) (point))))
+            (:delete-forward
+             (when (< (point) end) (delete-region (point) (1+ (point)))))
+            (:kill-line
+             (when (< (point) end) (kill-region (point) end)))
             (:backward (when (> (point) start) (backward-char 1)))
             (:forward (when (< (point) end) (forward-char 1)))
             (:beginning (goto-char start))
@@ -272,6 +276,17 @@ whole draft for an ordinary insertion, deletion, or motion."
   (dotimes (_ count)
     (tt-native-relay--edit-event (aref (kbd "DEL") 0))))
 
+(defun tt-native-relay-delete-forward (count)
+  "Delete COUNT local characters forward."
+  (interactive "p")
+  (dotimes (_ count)
+    (tt-native-relay--edit-event ?\C-d)))
+
+(defun tt-native-relay-kill-line ()
+  "Kill from point to the end of the local draft."
+  (interactive)
+  (tt-native-relay--edit-event ?\C-k))
+
 (defun tt-native-relay-return ()
   "Insert a local newline and relay RET."
   (interactive)
@@ -327,6 +342,7 @@ COMMAND is retained in the call shape for compatibility with the prototype."
 
 (defconst tt-native-relay--local-commands
   '(tt-native-relay-self-insert tt-native-relay-delete-backward
+    tt-native-relay-delete-forward tt-native-relay-kill-line
     tt-native-relay-return tt-native-relay-backward-char
     tt-native-relay-forward-char tt-native-relay-backward-word
     tt-native-relay-forward-word tt-native-relay-delete-backward-word
@@ -371,6 +387,9 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   '(("<remap> <self-insert-command>" . tt-native-relay-self-insert)
     ("DEL" . tt-native-relay-delete-backward)
     ("<backspace>" . tt-native-relay-delete-backward)
+    ("<delete>" . tt-native-relay-delete-forward)
+    ("C-d" . tt-native-relay-delete-forward)
+    ("C-k" . tt-native-relay-kill-line)
     ("RET" . tt-native-relay-return)
     ("C-m" . tt-native-relay-return)
     ("C-b" . tt-native-relay-backward-char)

@@ -188,3 +188,13 @@ and one idempotent installer, invoked both at file load and mode activation.
 The retained regression first removes `M-b` and `M-f` from the persistent map,
 then proves installation repairs them and that all four motions edit locally
 while any transport call is an error.
+
+## Post-closure repair: deletion commands share local authority
+
+The serving Android trace showed `C-k` resolving to ordinary `kill-line` and
+`C-d` to `delete-char`; the authority router therefore sent them to Zone while
+the draft remained local.  `C-k`, `C-d`, and the GUI Delete key now use the
+same local operation engine as Backspace and word deletion.  A retained test
+performs `C-a`, forward deletion, `C-k`, and subsequent insertion with every
+transport call made fatal, and the idempotent binding table pins all three
+physical bindings.
