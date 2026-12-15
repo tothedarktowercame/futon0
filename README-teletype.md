@@ -137,14 +137,16 @@ its own fonts. Nothing is shared or synced except what is on screen; that is wha
 separates this from buffer-sharing tools (Rudel, crdt.el), where each Emacs runs its
 own commands and only edits travel.
 
-Code: `contrib/teletype/tt-mirror.el` (one file, both sides).
+Code: `contrib/teletype/tt-mirror-host.el` on the stateful Emacs and
+`tt-mirror-terminal.el` on the phone. `tt-mirror.el` remains the combined
+compatibility entry point for old configurations.
 
 ### Use
 
 On the host (any Emacs with a server running):
 
 ```elisp
-(load "~/code/futon0/contrib/teletype/tt-mirror.el")
+(load "~/code/futon0/contrib/teletype/tt-mirror-host.el")
 (tt-mirror-host-start 7097)      ; makes the mirrored frame and serves it on localhost:7097
 ;; M-x tt-mirror-host-stop removes the frame and stops serving
 ```
@@ -157,7 +159,7 @@ use a fresh private directory and never write this one).
 On the terminal (e.g. Emacs on phone2, which runs Termux's ssh):
 
 ```elisp
-(load ".../tt-mirror.el")
+(load ".../tt-mirror-terminal.el")
 (setq tt-mirror-ssh-host "zone")
 (tt-mirror-start)                ; port 7097, reconnecting on its own
 ```

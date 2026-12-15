@@ -1,0 +1,1512 @@
+;;; tt-mirror-host.el --- Show one Emacs frame inside another Emacs  -*- lexical-binding: t -*-
+
+;; SPIKE, 2026-12-14 (claude-29, for Joe).  Part of the teletype terminal
+;; model (README-teletype.md, "Teletype as a terminal"): one Emacs holds all
+;; the state; another Emacs is a terminal onto it.  This file is the OUTPUT
+;; half only: a read-only mirror.  Input relay is the next step.
+;;
+;; Host side (the Emacs with the state, e.g. a daemon on Zone):
+;;
+;;   (tt-mirror-serve FRAME 7097)
+;;
+;; The host writes a per-run token under ~/.cache/tt-mirror/.  A terminal
+;; must send (:hello "TOKEN" :client "ID") as its first line (the old
+;; two-field hello remains compatible); only then does the host send snapshots
+;; or accept input.  Every `tt-mirror-interval' seconds the host
+;; takes a snapshot of FRAME: its
+;; windows (buffer, visible text with faces, point, mode line) and its
+;; minibuffer/echo area.  When the snapshot changed, it is sent to every
+;; connected terminal as one line of printed Lisp.
+;;
+;; Terminal side (e.g. Emacs on a phone, with `ssh -L 7097:localhost:7097 zone'):
+;;
+;;   (tt-mirror-connect "localhost" 7097)
+;;
+;; draws the snapshots into the buffer *tt-mirror*.
+;;
+;; The transport is a plain TCP socket on localhost, reached through ssh.  In
+;; the stack, the canonical seam would be the Agency WS; it carries
+;; `peripheral_event' frames server -> client only, so a terminal <-> host
+;; relay there needs server work.  The snapshot format does not depend on the
+;; transport.
+;;
+;; Faces travel by name, so a face the terminal does not define shows as
+;; default text.  Margins, image display values and multiline local line-mode
+;; editing remain outside the protocol.
+
+;;; Code:
+
+(require 'cl-lib)
+(require 'face-remap)
+(require 'seq)
+
+(declare-function turn-on-xterm-mouse-tracking-on-terminal "xt-mouse"
+                  (&optional terminal))
+(declare-function turn-off-xterm-mouse-tracking-on-terminal "xt-mouse"
+                  (terminal))
+
+(defgroup tt-mirror nil
+  "Show one Emacs frame inside another Emacs."
+  :group 'convenience)
+
+(defvar tt-mirror-default-port 7097
+  "Default TCP port used by both the mirror host and terminal.")
+
+;;;; Host side
+
+(defvar tt-mirror-interval 0.1
+  "Seconds between snapshot checks on the host.")
+
+(defvar tt-mirror--server nil "The listening process.")
+(defvar tt-mirror-host-mode nil "Non-nil while host mirror resources are owned.")
+(defvar tt-mirror--clients nil "Connected terminal processes.")
+(defvar tt-mirror--frame nil "The frame being mirrored.")
+(defvar tt-mirror--timer nil)
+(defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
+(defvar tt-mirror--seq 0)
+(defvar tt-mirror-client-timeout 5
+  "Seconds to wait for a terminal to acknowledge an outstanding message.")
+(defvar tt-mirror-hello-timeout 5
+  "Seconds a new connection may wait without authenticating.")
+(defvar tt-mirror-cache-directory
+  (or (getenv "TT_MIRROR_CACHE_DIRECTORY") "~/.cache/tt-mirror")
+  "Directory for host-side tt-mirror tokens, sockets, and ack state.")
+(defvar tt-mirror-heartbeat-interval 1
+  "Idle seconds before sending a heartbeat to a terminal.")
+(defvar tt-mirror-tick-error-limit 20
+  "Consecutive snapshot tick errors before the host timer is cancelled.")
+(defvar tt-mirror--tick-errors 0)
+(defvar tt-mirror--tick-error-reported nil)
+(defvar tt-mirror--host-filter-error-reported nil)
+(defvar tt-mirror--terminal-filter-error-reported nil)
+(defvar tt-mirror--tick-soon nil "Timer for a snapshot right after a command.")
+(defvar tt-mirror--token nil "Current host authentication token.")
+(defvar tt-mirror--token-file nil "File holding the current host token.")
+(defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
+(defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
+(defvar tt-mirror--keyboard-owner nil "Client id holding the input lease.")
+(defvar tt-mirror--keyboard-requests nil "Viewer client ids awaiting a grant.")
+
+(defun tt-mirror--publish-keyboard-owner ()
+  "Publish the current keyboard owner to phoneclient and snapshot clients."
+  (when (and tt-mirror--keyboard-owner
+             (process-live-p tt-mirror--phoneclient-control))
+    (process-send-string tt-mirror--phoneclient-control
+                         (format "OWNER %s\n" tt-mirror--keyboard-owner)))
+  (dolist (client tt-mirror--clients)
+    (when (and (process-live-p client)
+               (process-get client 'tt-mirror-authenticated))
+      (let ((role (if (equal (process-get client 'tt-mirror-client-id)
+                             tt-mirror--keyboard-owner)
+                      'keyboard 'viewer)))
+        (process-put client 'tt-mirror-role role)
+        (ignore-errors
+          (process-send-string client (format "(:role %S)\n" role)))))))
+
+(defun tt-mirror-grant-keyboard (client-id)
+  "Grant the direct input lease to authenticated CLIENT-ID."
+  (interactive
+   (list (completing-read "Grant keyboard to client: "
+                          tt-mirror--keyboard-requests nil t)))
+  (unless (seq-some (lambda (client)
+                      (and (process-live-p client)
+                           (equal (process-get client 'tt-mirror-client-id)
+                                  client-id)))
+                    tt-mirror--clients)
+    (user-error "No authenticated tt-mirror client %s" client-id))
+  (setq tt-mirror--keyboard-owner client-id
+        tt-mirror--keyboard-requests
+        (delete client-id tt-mirror--keyboard-requests))
+  (tt-mirror--publish-keyboard-owner)
+  (message "tt-mirror: keyboard granted to %s" client-id))
+(defvar tt-mirror-record-directory "~/storage/tt-mirror-recordings"
+  "Directory in which explicit host snapshot recordings are created.")
+(defvar tt-mirror--record-file nil "Active snapshot recording file, or nil.")
+(defvar tt-mirror--record-last-time nil "Time of the previous recorded snapshot.")
+
+(defun tt-mirror-record-start (&optional file)
+  "Begin recording changed full snapshots to FILE.
+Recording is explicit and stores the already display-sanitized snapshot, never
+transport tokens or raw buffer text hidden by display/invisibility handling."
+  (interactive)
+  (let* ((directory (file-name-as-directory
+                     (expand-file-name tt-mirror-record-directory)))
+         (file (or file
+                   (expand-file-name
+                    (format-time-string "tt-mirror-%Y%m%dT%H%M%S.record")
+                    directory))))
+    (make-directory (file-name-directory (expand-file-name file)) t)
+    (set-file-modes (file-name-directory (expand-file-name file)) #o700)
+    (write-region ";; tt-mirror recording v1\n" nil file nil 'silent)
+    (set-file-modes file #o600)
+    (setq tt-mirror--record-file file tt-mirror--record-last-time nil)
+    file))
+
+(defun tt-mirror-record-stop ()
+  "Stop recording snapshots and return the file that was active."
+  (interactive)
+  (prog1 tt-mirror--record-file
+    (setq tt-mirror--record-file nil tt-mirror--record-last-time nil)))
+
+(defun tt-mirror--record-snapshot (snapshot)
+  "Append display-sanitized full SNAPSHOT to the active recording."
+  (when tt-mirror--record-file
+    (let ((print-length nil) (print-level nil)
+          (print-escape-newlines t) (print-escape-control-characters t)
+          (now (float-time)))
+      (write-region
+       (concat (prin1-to-string
+                (list :after (if tt-mirror--record-last-time
+                                 (- now tt-mirror--record-last-time) 0.0)
+                      :snapshot snapshot))
+               "\n")
+       nil tt-mirror--record-file t 'silent)
+      (setq tt-mirror--record-last-time now))))
+
+(defun tt-mirror-token-file (port)
+  "Return the token file name for PORT."
+  (expand-file-name (format "%d.token" port)
+                    (file-name-as-directory tt-mirror-cache-directory)))
+
+(defun tt-mirror--new-token ()
+  "Return a fresh 128-bit token encoded as 32 hexadecimal characters."
+  (with-temp-buffer
+    (unless (zerop (call-process "openssl" nil t nil "rand" "-hex" "16"))
+      (error "tt-mirror: openssl could not generate an authentication token"))
+    (string-trim (buffer-string))))
+
+(defun tt-mirror--new-client-id ()
+  "Return a random 32-hex-digit connection id, with no external program.
+Unlike the token it is not a secret (the token still guards every channel),
+and the terminal side may have no openssl: Android Emacs does not, and a
+client id made with `tt-mirror--new-token' failed there after the snapshot
+connection had opened, leaving it open with no hello on every retry."
+  (substring (secure-hash 'sha256
+                          (format "%S %S %S %S" (random t) (float-time)
+                                  (emacs-pid) (random most-positive-fixnum)))
+             0 32))
+
+(defun tt-mirror--same-token-p (a b)
+  "Return non-nil if strings A and B are equal, comparing all their bytes."
+  (when (and (stringp a) (stringp b) (= (length a) (length b)))
+    (let ((different 0))
+      (dotimes (i (length a))
+        (setq different (logior different (logxor (aref a i) (aref b i)))))
+      (zerop different))))
+
+(defun tt-mirror--write-token (port)
+  "Generate and securely store the host token for PORT."
+  (let* ((name (expand-file-name (tt-mirror-token-file port)))
+         (dir (file-name-directory name))
+         (token (tt-mirror--new-token))
+         temp)
+    (make-directory dir t)
+    (set-file-modes dir #o700)
+    (unwind-protect
+        (progn
+          ;; `make-temp-file' creates mode 600; rename it atomically so the
+          ;; token is never briefly readable with a broader default mode.
+          (setq temp (make-temp-file (expand-file-name ".token-" dir)))
+          (write-region token nil temp nil 'silent)
+          (set-file-modes temp #o600)
+          (rename-file temp name t)
+          (setq temp nil))
+      (when temp (ignore-errors (delete-file temp))))
+    (setq tt-mirror--token token tt-mirror--token-file name)))
+
+(defun tt-mirror--faces-only (string)
+  "Return a copy of STRING keeping only its `face' property."
+  (let ((out (substring-no-properties string))
+        (pos 0)
+        (len (length string)))
+    (while (< pos len)
+      (let ((next (next-single-property-change pos 'face string len))
+            (face (get-text-property pos 'face string)))
+        (when face
+          (put-text-property pos next 'face face out))
+        (setq pos next)))
+    out))
+
+(defun tt-mirror--displayed-string (string &optional point depth)
+  "Return (DISPLAYED MAPPED-POINT) for STRING.
+Each run whose `display' property is an eq-identical string is replaced
+once by that string.  POINT, when non-nil, is a character offset in
+STRING and is mapped to the corresponding offset in DISPLAYED."
+  (let ((pos 0) (len (length string)) (out "") mapped
+        (depth (or depth 0)))
+    (while (< pos len)
+      (let* ((display (get-text-property pos 'display string))
+             (next (next-single-property-change pos 'display string len)))
+        ;; Be explicit about Emacs's one replacement for an eq-identical run.
+        (while (and (< next len)
+                    (eq (get-text-property next 'display string) display))
+          (setq next (next-single-property-change next 'display string len)))
+        (let* ((replacement
+                (if (and (stringp display) (< depth 8))
+                    (car (tt-mirror--displayed-string display nil (1+ depth)))
+                  (substring string pos next)))
+               (face (get-text-property pos 'face string))
+               (out-start (length out)))
+          ;; A replacement keeps its own faces; inherit the covered text's
+          ;; face only when the replacement supplies none.
+          (when (and face (> (length replacement) 0)
+                     (not (text-property-not-all
+                           0 (length replacement) 'face nil replacement)))
+            (setq replacement (copy-sequence replacement))
+            (put-text-property 0 (length replacement) 'face face replacement))
+          (when (and point (null mapped))
+            (cond
+             ((<= point pos) (setq mapped out-start))
+             ((<= point next)
+              (setq mapped (+ out-start (length replacement))))))
+          (setq out (concat out replacement)
+                pos next))))
+    (list out (and point (or mapped (length out))))))
+
+(defun tt-mirror--displayed-faces (string &optional point)
+  "Apply string-valued display properties in STRING, retaining faces.
+Return (STRING MAPPED-POINT); see `tt-mirror--displayed-string'."
+  (pcase-let ((`(,shown ,mapped) (tt-mirror--displayed-string string point)))
+    (list (tt-mirror--faces-only shown) mapped)))
+
+(defun tt-mirror--one-line (string)
+  "Return STRING with embedded newlines replaced by spaces.
+A snapshot row is a wire-protocol row even when a `display' string is
+malformed for that use, so it must never contain a literal newline."
+  (let ((out (copy-sequence string))
+        (pos 0))
+    (while (setq pos (string-search "\n" out pos))
+      (aset out pos ?\s)
+      (setq pos (1+ pos)))
+    out))
+
+(defun tt-mirror--face-at (pos window &optional region-point)
+  "Return the effective face at buffer POS as displayed in WINDOW."
+  (let ((faces nil)
+        (base (get-text-property pos 'face)))
+    (dolist (ov (overlays-at pos))
+      (let ((face (overlay-get ov 'face)) (ow (overlay-get ov 'window)))
+        (when (and face (or (null ow) (eq ow window)))
+          (push face faces))))
+    (when base (setq faces (append (nreverse faces) (list base))))
+    (when (and window (eq window (frame-selected-window (window-frame window)))
+               region-point transient-mark-mode mark-active (mark t)
+               (<= (min region-point (mark t)) pos)
+               (< pos (max region-point (mark t))))
+      (push 'region faces))
+    (pcase faces (`nil nil) (`(,one) one) (_ faces))))
+
+(defun tt-mirror--region-with-faces (begin end window region-point)
+  "Return buffer text BEGIN through END with effective WINDOW faces."
+  (let ((out (buffer-substring-no-properties begin end)) (pos begin))
+    (while (< pos end)
+      (let* ((region-boundaries
+              (and window region-point transient-mark-mode mark-active (mark t)
+                   (seq-filter (lambda (p) (> p pos))
+                               (list region-point (mark t)))))
+             (next (min end (next-single-char-property-change
+                             pos 'face nil end)
+                        (if region-boundaries
+                            (apply #'min region-boundaries) end)))
+             (face (tt-mirror--face-at pos window region-point)))
+        (when face (put-text-property (- pos begin) (- next begin)
+                                      'face face out))
+        (setq pos next)))
+    out))
+
+(defun tt-mirror--next-boundary (pos end)
+  "The next position after POS, at most END, where display may change.
+This counts invisibility, display strings and faces from text or overlays."
+  (min (next-single-char-property-change pos 'invisible nil end)
+       (next-single-char-property-change pos 'display nil end)
+       (next-single-char-property-change pos 'face nil end)))
+
+(defun tt-mirror--displayed-region (begin end &optional point window)
+  "Return (DISPLAYED MAPPED-POINT) for buffer text BEGIN through END.
+This applies string-valued `display' properties and buffer invisibility
+in one pass.  Invisible runs whose `invisible-p' value is 2 become one
+ellipsis; other invisible runs disappear.  Character properties are
+read from buffer positions so overlay invisibility is honored."
+  (let ((pos begin) (out "") mapped)
+    (while (< pos end)
+      (let* ((invisible (invisible-p pos))
+             (ellipsis (eq invisible 2))
+             (display (and (not invisible)
+                           (get-char-property pos 'display)))
+             (next (tt-mirror--next-boundary pos end)))
+        ;; A display string is drawn once over its eq-identical run.  Likewise
+        ;; one contiguous invisible run contributes at most one ellipsis.
+        ;; Step between property boundaries, not characters: a folded
+        ;; section can hide hundreds of kilobytes inside one row.
+        (while (and (< next end)
+                    (if invisible
+                        (let ((next-invisible (invisible-p next)))
+                          (when (eq next-invisible 2) (setq ellipsis t))
+                          next-invisible)
+                      (and (not (invisible-p next))
+                           (eq (get-char-property next 'display) display))))
+          (setq next (tt-mirror--next-boundary next end)))
+        (let* ((replacement
+                (cond
+                 (ellipsis "...")
+                 (invisible "")
+                 ((stringp display)
+                  (car (tt-mirror--displayed-faces display)))
+                 (t (tt-mirror--region-with-faces pos next window point))))
+               (replacement (tt-mirror--one-line replacement))
+               ;; Only a display replacement borrows the covered text's
+               ;; face; plain runs keep their own text-property faces.
+               ;; (A run can span several faces, and overlay faces such
+               ;; as the region are not mirrored yet.)
+               (face (and (not invisible) (stringp display)
+                          (tt-mirror--face-at pos window point)))
+               (out-start (length out)))
+          (when (and face (> (length replacement) 0)
+                     (not (text-property-not-all
+                           0 (length replacement) 'face nil replacement)))
+            (setq replacement (copy-sequence replacement))
+            (put-text-property 0 (length replacement) 'face face replacement))
+          (when (and point (null mapped))
+            (cond
+             ((<= point pos) (setq mapped out-start))
+             ((<= point next)
+              (setq mapped
+                    (if (or invisible (stringp display))
+                        (+ out-start (length replacement))
+                      (+ out-start (- point pos)))))))
+          (setq out (concat out replacement)
+                pos next))))
+    (list out (and point (or mapped (length out))))))
+
+(defun tt-mirror--overlay-affix (overlay property)
+  "Return OVERLAY's string PROPERTY ready for a snapshot, or nil.
+String display properties and faces on the affix are retained.  When the
+string has no face of its own, inherit OVERLAY's face."
+  (let ((string (overlay-get overlay property)))
+    (when (stringp string)
+      (setq string (car (tt-mirror--displayed-faces string)))
+      (let ((face (overlay-get overlay 'face)))
+        (when (and face (> (length string) 0)
+                   (not (text-property-not-all
+                         0 (length string) 'face nil string)))
+          (setq string (copy-sequence string))
+          (put-text-property 0 (length string) 'face face string)))
+      string)))
+
+(defun tt-mirror--minibuffer-displayed (window &optional point)
+  "Return WINDOW's displayed minibuffer text and mapped POINT.
+Unlike ordinary buffer rows, the minibuffer includes string-valued overlay
+`before-string' and `after-string' affixes.  Completion UIs use those strings
+for their candidate rows."
+  (with-current-buffer (window-buffer window)
+    (let* ((begin (point-min)) (end (point-max))
+           (overlays (delete-dups
+                      (append (car (overlay-lists)) (cdr (overlay-lists)))))
+           (overlays
+            (seq-filter
+             (lambda (ov)
+               (and (overlay-buffer ov)
+                    (let ((ow (overlay-get ov 'window)))
+                      (or (null ow) (eq ow window)))
+                    (or (and (tt-mirror--overlay-affix ov 'before-string)
+                             (<= begin (overlay-start ov) end))
+                        (and (tt-mirror--overlay-affix ov 'after-string)
+                             (<= begin (overlay-end ov) end)))))
+             overlays))
+           (boundaries
+            (sort (delete-dups
+                   (append (list begin end)
+                           (mapcar #'overlay-start overlays)
+                           (mapcar #'overlay-end overlays)))
+                  #'<))
+           (out "") mapped)
+      (while boundaries
+        (let* ((pos (pop boundaries))
+               (next (car boundaries))
+               (ending (seq-filter (lambda (ov) (= (overlay-end ov) pos))
+                                   overlays))
+               (starting (seq-filter (lambda (ov) (= (overlay-start ov) pos))
+                                     overlays)))
+          ;; Point at an overlay's end precedes its after-string.
+          (when (and point (= point pos) (null mapped))
+            (setq mapped (length out)))
+          (dolist (ov ending)
+            (let ((string (tt-mirror--overlay-affix ov 'after-string)))
+              (when string (setq out (concat out string)))))
+          ;; Point at an overlay's start follows its before-string.
+          (dolist (ov starting)
+            (let ((string (tt-mirror--overlay-affix ov 'before-string)))
+              (when string (setq out (concat out string)))))
+          (when (and point (= point pos) starting)
+            (setq mapped (length out)))
+          (when next
+            (pcase-let ((`(,shown ,segment-point)
+                         (tt-mirror--displayed-region
+                          pos next (and point (> point pos) (< point next)
+                                        point)
+                          window)))
+              (when segment-point
+                (setq mapped (+ (length out) segment-point)))
+              (setq out (concat out shown))))))
+      (list out (and point (or mapped (length out)))))))
+
+(defun tt-mirror--expand-tabs (row start-col)
+  "Return ROW with tabs replaced by spaces, as if it began at START-COL.
+Faces are kept.  Needed because a window's rows are drawn inside a
+wider line on the terminal, where the tab stops would fall elsewhere."
+  (if (not (string-search "\t" row))
+      row
+    (let ((col start-col) (parts nil) (i 0) (len (length row)))
+      (while (< i len)
+        (let ((c (aref row i)))
+          (if (eq c ?\t)
+              (let ((n (- tab-width (% col tab-width))))
+                (push (propertize (make-string n ?\s)
+                                  'face (get-text-property i 'face row))
+                      parts)
+                (setq col (+ col n)))
+            (push (substring row i (1+ i)) parts)
+            (setq col (+ col (char-width c)))))
+        (setq i (1+ i)))
+      (apply #'concat (nreverse parts)))))
+
+(defun tt-mirror--row-prefix (pos continuation)
+  "Return the displayed string prefix at POS for this visual row.
+CONTINUATION chooses `wrap-prefix'; otherwise use `line-prefix'."
+  (let* ((property (if continuation 'wrap-prefix 'line-prefix))
+         (value (or (get-char-property pos property)
+                    (symbol-value property))))
+    (if (stringp value)
+        (tt-mirror--one-line (car (tt-mirror--displayed-faces value)))
+      "")))
+
+(defun tt-mirror--rows (w)
+  "Return W's screen rows as a list of strings, and where point is.
+The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH).
+POINT-COL is in buffer-text display columns.  Each LINE-NUMBERS entry
+is (NUMBER . CURRENT), or nil for a continuation row.
+A row that continues on the next one ends in a backslash, as a tty
+draws it.  Rows come from `vertical-motion', so they wrap exactly where
+the host wraps them."
+  (with-current-buffer (window-buffer w)
+    (save-excursion
+      (let* ((body (window-body-height w))
+             (end (or (window-end w t) (point-max)))
+             (pt (window-point w))
+             (numbers-on display-line-numbers)
+             (number-width
+              (and numbers-on
+                   (+ 2 (with-selected-window w
+                          (line-number-display-width)))))
+             (current-number (and numbers-on (line-number-at-pos pt t)))
+             rows row-positions point-row point-col)
+        (goto-char (window-start w))
+        (while (and (< (length rows) body) (<= (point) end)
+                    (not (and rows (eobp))))
+          (let* ((b (point))
+                 (start-col (current-column))
+                 (continuation (/= b (line-beginning-position)))
+                 (prefix (tt-mirror--row-prefix b continuation))
+                 (moved (vertical-motion 1 w))
+                 (e (point))
+                 (eol (and (> e b) (eq (char-before e) ?\n)))
+                 (text-end (if eol (1- e) e))
+                 (displayed (tt-mirror--displayed-region b text-end pt w))
+                 (row (concat prefix
+                              (tt-mirror--expand-tabs (car displayed)
+                                                      start-col))))
+            (when (and (null point-row) (<= b pt)
+                       (or (< pt e) (= moved 0) (and (= pt e) (eobp))))
+              (setq point-row (length rows)
+                    point-col
+                    (+ (string-width prefix)
+                       (string-width
+                        (tt-mirror--expand-tabs
+                         (substring (car displayed) 0 (cadr displayed))
+                         start-col)))))
+            (push b row-positions)
+            (push (if (or eol (= moved 0) (= e b)) row (concat row "\\")) rows)
+            (when (or (= moved 0) (= e b)) (goto-char (1+ end)))))
+        (setq rows (nreverse rows) row-positions (nreverse row-positions))
+        (let ((i 0) numbers)
+          (dolist (pos row-positions)
+            (let* ((continuation (/= pos (save-excursion
+                                            (goto-char pos)
+                                            (line-beginning-position))))
+                   (line (and numbers-on (not continuation)
+                              (line-number-at-pos pos t)))
+                   (current (and line (= line current-number)))
+                   (number
+                    (and line
+                         (pcase display-line-numbers
+                           ('relative
+                            (if current
+                                (if display-line-numbers-current-absolute line 0)
+                              (abs (- line current-number))))
+                           ('visual
+                            (if current
+                                (if display-line-numbers-current-absolute line 0)
+                              (abs (- i (or point-row 0)))))
+                           (_ line)))))
+              (push (and number (cons number current)) numbers)
+              (setq i (1+ i))))
+          (list rows point-row point-col
+                (and numbers-on (nreverse numbers)) number-width))))))
+
+(defun tt-mirror--window (w)
+  "Snapshot of window W."
+  (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width)
+               (tt-mirror--rows w)))
+    (with-current-buffer (window-buffer w)
+      (let ((tab (and (> (window-tab-line-height w) 0)
+                      tab-line-format))
+            (header (and (> (window-header-line-height w) 0)
+                         header-line-format))
+            (mode (> (window-mode-line-height w) 0)))
+        (list :buffer (buffer-name)
+              :edges (window-edges w)
+              ;; Long lines are cut, not wrapped: by `truncate-lines', or
+              ;; because the window is narrow (`truncate-partial-width-windows').
+              :truncate (or truncate-lines
+                            (truncated-partial-width-window-p w))
+              :tab-line (and tab (tt-mirror--faces-only
+                                  (format-mode-line tab 'tab-line w)))
+              :header-line (and header (tt-mirror--faces-only
+                                        (format-mode-line header
+                                                          'header-line w)))
+              :rows rows
+              :line-numbers line-numbers
+              :line-number-width line-number-width
+              :point-row prow
+              :point-col pcol
+              :mode-line-present mode
+              :mode-line (and mode (tt-mirror--faces-only
+                                    (format-mode-line mode-line-format nil w))))))))
+
+(defun tt-mirror--input-region ()
+  "Describe the editable prompt region at point in the current buffer.
+The returned :point is relative to :start.  Password minibuffers are never
+eligible: their underlying text must remain host-only even though P7 masks it
+in ordinary snapshots."
+  (unless (or buffer-read-only (bound-and-true-p read-passwd-mode))
+    (let (kind start)
+      (cond
+       ((minibufferp)
+        (setq kind 'minibuffer
+              start (condition-case nil (minibuffer-prompt-end) (error nil))))
+       ((and (boundp 'agent-chat--input-start)
+             (markerp agent-chat--input-start)
+             (eq (marker-buffer agent-chat--input-start) (current-buffer)))
+        (setq kind 'agent-chat start (marker-position agent-chat--input-start)))
+       ((derived-mode-p 'comint-mode)
+        (let ((process (get-buffer-process (current-buffer))))
+          (when (process-live-p process)
+            (setq kind 'comint start (marker-position (process-mark process)))))))
+      (let ((end (point-max)) (position (point)))
+        (when (and kind (integer-or-marker-p start)
+                   (<= (point-min) start position end))
+          (let ((text (buffer-substring-no-properties start end)))
+            (list :kind kind :prompt t :start start :end end
+                  :point (- position start) :text text
+                  :revision (secure-hash 'sha1 text))))))))
+
+(defun tt-mirror--window-input-region (window)
+  "Return the prompt input descriptor at WINDOW's point, if eligible."
+  (with-current-buffer (window-buffer window)
+    (save-excursion
+      (goto-char (window-point window))
+      (tt-mirror--input-region))))
+
+(defconst tt-mirror--predictable-bindings
+  `((,(aref (kbd "DEL") 0) :backward-delete
+     backward-delete-char-untabify backward-delete-char delete-backward-char)
+    (,(aref (kbd "C-b") 0) :backward-char backward-char)
+    (,(aref (kbd "<left>") 0) :backward-char backward-char)
+    (,(aref (kbd "C-f") 0) :forward-char forward-char)
+    (,(aref (kbd "<right>") 0) :forward-char forward-char)
+    (,(aref (kbd "C-a") 0) :beginning-of-line move-beginning-of-line)
+    (,(aref (kbd "C-e") 0) :end-of-line move-end-of-line)
+    (,(aref (kbd "M-b") 0) :backward-word backward-word)
+    (,(aref (kbd "M-f") 0) :forward-word forward-word))
+  "Events, prediction operations, and host commands safe to predict.")
+
+(defun tt-mirror--predictable-keys (window in-key-sequence)
+  "Return safe (EVENT . OPERATION) predictions for WINDOW."
+  (unless in-key-sequence
+    (with-current-buffer (window-buffer window)
+      (let ((position (window-point window)) result)
+        (dolist (spec tt-mirror--predictable-bindings)
+          (let ((event (nth 0 spec)) (operation (nth 1 spec)))
+            (when (and (or (not (eq operation :backward-delete))
+                           (not buffer-read-only))
+                       (memq (key-binding (vector event) nil nil position)
+                             (cddr spec)))
+              (push (cons event operation) result))))
+        ;; xterm turns the arrow bytes into terminal events, but their safe
+        ;; semantics here are the same C-b/C-f bindings just verified.
+        (when (assq ?\C-b result) (push (cons 'left :backward-char) result))
+        (when (assq ?\C-f result) (push (cons 'right :forward-char) result))
+        (nreverse result)))))
+
+(defmacro tt-mirror--minibuffer-stays (&rest body)
+  "Run BODY without letting a frame switch move an active minibuffer.
+`format-mode-line' on another frame's window selects that frame on the
+way out.  With `minibuffer-follows-selected-frame' t, each such switch
+carried the minibuffer open in another frame (the desk's C-x b) over to
+the mirrored frame and back, and the mirrored frame's minibuffer window
+grew a line and pushed its mode line up (2026-12-14, emacs-graph with
+vertico).  Emacs reads the variable's top-level value, so `let' does
+not reach it."
+  (declare (indent 0))
+  `(let ((old (default-toplevel-value 'minibuffer-follows-selected-frame)))
+     (unwind-protect
+         (progn (set-default-toplevel-value 'minibuffer-follows-selected-frame nil)
+                ,@body)
+       (set-default-toplevel-value 'minibuffer-follows-selected-frame old))))
+
+(defun tt-mirror-snapshot (frame)
+  "Return a snapshot of FRAME as a plist."
+  (tt-mirror--minibuffer-stays (tt-mirror--snapshot-1 frame)))
+
+(defun tt-mirror--snapshot-1 (frame)
+  "The body of `tt-mirror-snapshot'."
+  (let* ((mini (minibuffer-window frame))
+         (selected (frame-selected-window frame))
+         (mini-display
+          (tt-mirror--minibuffer-displayed mini (window-point mini)))
+         (in-key-sequence (and (eq (selected-frame) frame)
+                               (> (length (this-command-keys-vector)) 0)))
+         (windows (sort (window-list frame 'no-minibuf)
+                        (lambda (a b)
+                          (let ((ea (window-edges a)) (eb (window-edges b)))
+                            (or (< (nth 1 ea) (nth 1 eb))
+                                (and (= (nth 1 ea) (nth 1 eb))
+                                     (< (nth 0 ea) (nth 0 eb)))))))))
+    (list :size (cons (frame-width frame) (frame-height frame))
+          :windows (mapcar (lambda (w)
+                             (append (tt-mirror--window w)
+                                     (list :selected (eq w selected)
+                                           :input-region
+                                           (and (eq w selected)
+                                                (tt-mirror--window-input-region w)))))
+                           windows)
+          :minibuffer (car mini-display)
+          :minibuffer-active (minibuffer-window-active-p mini)
+          ;; How many lines the bottom area has: a long message makes the
+          ;; minibuffer window grow (`resize-mini-windows').
+          :mini-rows (window-height mini)
+          :minibuffer-selected (eq selected mini)
+          :minibuffer-point (cadr mini-display)
+          :input-region (and (eq selected mini)
+                             (with-current-buffer (window-buffer mini)
+                               (save-excursion
+                                 (goto-char (window-point mini))
+                                 (tt-mirror--input-region))))
+          :predict-keys (tt-mirror--predictable-keys selected in-key-sequence)
+          ;; The echo area is one for the whole Emacs.  Show it only when
+          ;; the last input came from this frame, as a terminal of its own
+          ;; would; otherwise the desk's "Quit" turns up on the phone.
+          :echo (if (eq last-event-frame frame) (or (current-message) "") "")
+          ;; Whether a printable key would just insert itself where the
+          ;; cursor is; the terminal echoes such keys before the host
+          ;; answers (see `tt-mirror--predict').
+          :self-insert (with-current-buffer (window-buffer selected)
+                         (and (not in-key-sequence)
+                              (not buffer-read-only)
+                              ;; Never echo plaintext where the host masks
+                              ;; it (read-passwd, or any display string
+                              ;; at point): the local guess would show the
+                              ;; password until the host's answer came.
+                              (not (bound-and-true-p read-passwd-mode))
+                              (let ((pt (window-point selected)))
+                                (not (or (get-char-property pt 'display)
+                                         (and (> pt (point-min))
+                                              (get-char-property
+                                               (1- pt) 'display)))))
+                              (eq (key-binding "a") 'self-insert-command))))))
+
+(defun tt-mirror--client-snapshot (proc snapshot)
+  "Return SNAPSHOT with PROC's executed key number."
+  (append snapshot (list :acked (or (process-get proc 'tt-mirror-key-acked) 0))))
+
+(defun tt-mirror--plist-delta (old new &optional rows)
+  "Return changed properties from plist OLD to NEW.
+When ROWS is non-nil, encode a same-length :rows value as indexed changes."
+  (let (changes tail)
+    (setq tail new)
+    (while tail
+      (let* ((key (pop tail)) (value (pop tail)) (before (plist-get old key)))
+        (unless (equal-including-properties before value)
+          (setq changes
+                (append changes
+                        (list key
+                              (if (and rows (eq key :rows)
+                                       (listp before) (listp value)
+                                       (= (length before) (length value)))
+                                  (cl-loop for a in before for b in value
+                                           for i from 0
+                                           unless (equal-including-properties a b)
+                                           collect (list i b) into edits
+                                           finally return (cons :patch edits))
+                                value)))))))
+    changes))
+
+(defun tt-mirror--snapshot-delta (old new)
+  "Return a row-oriented delta which changes full snapshot OLD into NEW."
+  (let ((old-windows (plist-get old :windows))
+        (new-windows (plist-get new :windows))
+        window-changes)
+    (if (/= (length old-windows) (length new-windows))
+        (list :changes (tt-mirror--plist-delta old new) :windows nil)
+      (cl-loop for a in old-windows for b in new-windows for i from 0
+               for change = (tt-mirror--plist-delta a b t)
+               when change do (push (cons i change) window-changes))
+      (list :changes (tt-mirror--plist-delta
+                      (let ((copy (copy-sequence old)))
+                        (plist-put copy :windows nil))
+                      (let ((copy (copy-sequence new)))
+                        (plist-put copy :windows nil)))
+            :windows (nreverse window-changes)))))
+
+(defun tt-mirror--apply-plist-delta (old changes &optional rows)
+  "Apply plist CHANGES to a copy of OLD.
+When ROWS is non-nil, an indexed :rows value patches the old row list."
+  (let ((result (copy-tree old)) tail)
+    (setq tail changes)
+    (while tail
+      (let ((key (pop tail)) (value (pop tail)))
+        (when (and rows (eq key :rows) (eq (car-safe value) :patch))
+          (let ((patched (copy-tree (plist-get result :rows))))
+            (dolist (entry (cdr value))
+              (setf (nth (car entry) patched) (cadr entry)))
+            (setq value patched)))
+        (setq result (plist-put result key value))))
+    result))
+
+(defun tt-mirror--apply-snapshot-delta (old delta)
+  "Reconstruct a full snapshot by applying DELTA to OLD."
+  (let ((result (tt-mirror--apply-plist-delta old (plist-get delta :changes))))
+    (dolist (entry (plist-get delta :windows))
+      (let* ((i (car entry))
+             (windows (copy-tree (plist-get result :windows))))
+        (setf (nth i windows)
+              (tt-mirror--apply-plist-delta (nth i windows) (cdr entry) t))
+        (setq result (plist-put result :windows windows))))
+    result))
+
+(defun tt-mirror--send (proc snapshot)
+  "Send SNAPSHOT to PROC as its single outstanding numbered message."
+  (let ((print-escape-newlines t)
+        (print-escape-control-characters t)
+        (print-length nil)
+        (print-level nil)
+        (seq (1+ (or (process-get proc 'tt-mirror-next-seq) 0))))
+    (process-put proc 'tt-mirror-next-seq seq)
+    ;; A snapshot may overtake an unanswered heartbeat (see
+    ;; `tt-mirror--slot-free-p'); keep the older time so a dead terminal
+    ;; is still dropped on schedule.
+    (unless (process-get proc 'tt-mirror-outstanding)
+      (process-put proc 'tt-mirror-outstanding-at (float-time)))
+    (process-put proc 'tt-mirror-outstanding seq)
+    (process-put proc 'tt-mirror-heartbeat-outstanding nil)
+    (process-put proc 'tt-mirror-last-send (float-time))
+    (process-put proc 'tt-mirror-last-snapshot snapshot)
+    (process-put proc 'tt-mirror-sent-snapshot snapshot)
+    (process-put proc 'tt-mirror-sent-seq seq)
+    (let* ((full (append (list :seq seq) snapshot))
+           (base (process-get proc 'tt-mirror-acked-snapshot))
+           (base-seq (process-get proc 'tt-mirror-acked-snapshot-seq))
+           (delta (and base base-seq (tt-mirror--snapshot-delta base snapshot)))
+           (delta-message (and delta (append (list :seq seq :base base-seq :delta t)
+                                             delta)))
+           (message (if (and delta-message
+                             (< (length (prin1-to-string delta-message))
+                                (length (prin1-to-string full))))
+                        delta-message full))
+           (wire (concat (prin1-to-string message) "\n")))
+      (process-put proc 'tt-mirror-last-wire-kind
+                   (if (plist-get message :delta) 'delta 'full))
+      (process-put proc 'tt-mirror-last-wire-size (string-bytes wire))
+      (process-put proc 'tt-mirror-last-full-wire-size
+                   (1+ (string-bytes (prin1-to-string full))))
+      (process-send-string proc wire))))
+
+(defun tt-mirror--send-heartbeat (proc)
+  "Send a numbered heartbeat to idle PROC."
+  (let ((seq (1+ (or (process-get proc 'tt-mirror-next-seq) 0))))
+    (process-put proc 'tt-mirror-next-seq seq)
+    (process-put proc 'tt-mirror-outstanding seq)
+    (process-put proc 'tt-mirror-heartbeat-outstanding t)
+    (process-put proc 'tt-mirror-outstanding-at (float-time))
+    (process-put proc 'tt-mirror-last-send (float-time))
+    (process-send-string proc (format "(:heartbeat %d)\n" seq))))
+
+(defun tt-mirror--slot-free-p (proc)
+  "Non-nil if PROC may be sent a snapshot now.
+Only a snapshot occupies the slot.  An unanswered heartbeat does not, or
+the first key typed after an idle second would wait a whole round trip
+for the heartbeat's answer before its snapshot could go."
+  (or (not (process-get proc 'tt-mirror-outstanding))
+      (process-get proc 'tt-mirror-heartbeat-outstanding)))
+
+(defun tt-mirror--offer (proc snapshot)
+  "Send latest SNAPSHOT to PROC if its one-message slot is free."
+  (let ((snapshot (tt-mirror--client-snapshot proc snapshot)))
+    (when (and (process-live-p proc)
+               (tt-mirror--slot-free-p proc)
+               (not (equal-including-properties
+                     snapshot (process-get proc 'tt-mirror-last-snapshot))))
+      (tt-mirror--send proc snapshot))))
+
+(defun tt-mirror--tick ()
+  "Run one protected host tick, cancelling its timer after repeated errors."
+  (condition-case err
+      (prog1 (tt-mirror--tick-1)
+        (setq tt-mirror--tick-errors 0
+              tt-mirror--tick-error-reported nil))
+    (error
+     (setq tt-mirror--tick-errors (1+ tt-mirror--tick-errors))
+     (unless tt-mirror--tick-error-reported
+       (setq tt-mirror--tick-error-reported t)
+       (message "tt-mirror: tick failed: %s" (error-message-string err)))
+     (when (>= tt-mirror--tick-errors tt-mirror-tick-error-limit)
+       ;; Stop serving altogether: with no snapshots the terminals would
+       ;; show a frozen picture while their keys still ran here unseen.
+       ;; `tt-mirror-stop' sends (:bye), so they detach and say so.
+       (message "tt-mirror: %d tick failures in a row; stopped mirroring"
+                tt-mirror--tick-errors)
+       (tt-mirror-stop))
+     nil)))
+
+(defun tt-mirror--tick-1 ()
+  "Offer the latest snapshot to clients and enforce client liveness."
+  (when (and tt-mirror--clients (frame-live-p tt-mirror--frame))
+    ;; phoneclient publishes only after write(2) completes; a very fast Emacs
+    ;; command can reach post-command-hook just before the atomic rename.  The
+    ;; delayed tick closes that race, under the same complete-input guard.
+    (when (and (or (eq (selected-frame) tt-mirror--frame)
+                   (eq last-event-frame tt-mirror--frame))
+               (not (input-pending-p))
+               (= (length (this-command-keys-vector)) 0))
+      (tt-mirror--refresh-client-acks))
+    (let ((snap (tt-mirror-snapshot tt-mirror--frame))
+          (now (float-time)))
+      (unless (equal-including-properties snap tt-mirror--last)
+        (setq tt-mirror--last snap
+              tt-mirror--seq (1+ tt-mirror--seq))
+        (tt-mirror--record-snapshot snap))
+      (dolist (c (copy-sequence tt-mirror--clients))
+        (cond
+         ((not (process-live-p c))
+          (setq tt-mirror--clients (delq c tt-mirror--clients)))
+         ((and (process-get c 'tt-mirror-outstanding)
+               (> (- now (process-get c 'tt-mirror-outstanding-at))
+                  tt-mirror-client-timeout))
+          (delete-process c)
+          (setq tt-mirror--clients (delq c tt-mirror--clients)))
+         ((tt-mirror--slot-free-p c)
+          (let ((client-snap (tt-mirror--client-snapshot c snap)))
+            (cond
+             ((not (equal-including-properties
+                    client-snap (process-get c 'tt-mirror-last-snapshot)))
+              (tt-mirror--send c client-snap))
+             ((and (not (process-get c 'tt-mirror-outstanding))
+                   (> (- now (or (process-get c 'tt-mirror-last-send) 0))
+                      tt-mirror-heartbeat-interval))
+              (tt-mirror--send-heartbeat c))))))))))
+
+(defun tt-mirror--read-phoneclient-acks ()
+  "Return phoneclient's tiny acknowledgement file as an id-to-number table."
+  (let ((table (make-hash-table :test #'equal))
+        (file tt-mirror--phoneclient-acks-file))
+    (when (and file (file-readable-p file))
+      (condition-case nil
+          (with-temp-buffer
+            (insert-file-contents file)
+            (goto-char (point-min))
+            (while (re-search-forward
+                    "^\\([[:xdigit:]]\\{32\\}\\) \\([0-9]+\\)$" nil t)
+              (puthash (downcase (match-string 1))
+                       (string-to-number (match-string 2)) table)))
+        (file-error nil)))
+    table))
+
+(defun tt-mirror--refresh-client-acks ()
+  "Advance client acknowledgements from phoneclient's input state."
+  (let ((acks (tt-mirror--read-phoneclient-acks)))
+    (dolist (c tt-mirror--clients)
+      (let* ((client-id (process-get c 'tt-mirror-client-id))
+             (direct (and client-id (gethash client-id acks))))
+        (process-put c 'tt-mirror-key-acked
+                     (max (or (process-get c 'tt-mirror-key-acked) 0)
+                          (or direct 0)))))))
+
+(defun tt-mirror--after-command ()
+  "After a command in the mirrored frame, send a snapshot without waiting.
+The snapshot is taken from a timer so that redisplay, which moves
+`window-start', has run first: `read_char' runs zero-delay timers before
+it redisplays, so the delay is not zero."
+  (when (and tt-mirror--clients
+             (or (eq (selected-frame) tt-mirror--frame)
+                 (eq last-event-frame tt-mirror--frame)))
+    ;; This hook runs only after a complete command, never while Emacs is
+    ;; waiting for the rest of a prefix key sequence.
+    ;; If several messages were written before the command loop caught up,
+    ;; do not acknowledge their highest number after only the first command.
+    (unless (input-pending-p)
+      (tt-mirror--refresh-client-acks))
+    (when (and (timerp tt-mirror--timer) (not tt-mirror--tick-soon))
+      (setq tt-mirror--tick-soon
+            (run-at-time 0.005 nil
+                         (lambda ()
+                           (setq tt-mirror--tick-soon nil)
+                           (tt-mirror--tick)))))))
+
+(defun tt-mirror--accept (proc _msg)
+  "Sentinel for the server: track new and closed connections."
+  (if (process-live-p proc)
+      (progn
+        (set-process-query-on-exit-flag proc nil)
+        ;; Keys and snapshots are small; Nagle would hold them back.
+        (ignore-errors (set-network-process-option proc :nodelay t))
+        (process-put proc 'tt-mirror-authenticated nil)
+        (process-put
+         proc 'tt-mirror-hello-timer
+         (run-at-time
+          tt-mirror-hello-timeout nil
+          (lambda (client)
+            (when (and (process-live-p client)
+                       (not (process-get client 'tt-mirror-authenticated)))
+              (delete-process client)))
+          proc)))
+    (let ((timer (process-get proc 'tt-mirror-hello-timer)))
+      (when (timerp timer) (cancel-timer timer)))
+    (when (equal (process-get proc 'tt-mirror-client-id)
+                 tt-mirror--keyboard-owner)
+      (setq tt-mirror--keyboard-owner nil)
+      (message "tt-mirror: keyboard owner disconnected; grant a viewer explicitly"))
+    (setq tt-mirror--clients (delq proc tt-mirror--clients))))
+
+(defun tt-mirror--kill-terminal (original &rest args)
+  "Stop mirroring from the mirrored frame; otherwise call ORIGINAL with ARGS."
+  (if (eq (selected-frame) tt-mirror--frame)
+      (tt-mirror-stop)
+    (apply original args)))
+
+(defun tt-mirror--suspend (original &rest args)
+  "Refuse to suspend the mirror frame; otherwise call ORIGINAL with ARGS."
+  (if (eq (selected-frame) tt-mirror--frame)
+      (message "C-z: the mirror frame cannot be suspended")
+    (apply original args)))
+
+(defvar tt-mirror-browse-url-max-length 8192
+  "Largest URL the host will hand to a mirror terminal.")
+
+(defun tt-mirror--browse-url (original url &rest args)
+  "Hand URL from the mirror frame to terminals; otherwise call ORIGINAL.
+ARGS are the ordinary optional arguments to `browse-url'."
+  (if (not (eq last-event-frame tt-mirror--frame))
+      (apply original url args)
+    (unless (and (stringp url)
+                 (<= (length url) tt-mirror-browse-url-max-length))
+      (user-error "tt-mirror: URL is not a bounded string"))
+    (let ((wire (concat (prin1-to-string (list :browse url)) "\n")) sent)
+      (dolist (client tt-mirror--clients)
+        (when (and (process-live-p client)
+                   (process-get client 'tt-mirror-authenticated))
+          (condition-case nil
+              (progn (process-send-string client wire) (setq sent t))
+            (error nil))))
+      (if sent
+          (progn (message "tt-mirror: opening URL on the phone") url)
+        (message "tt-mirror: no authenticated terminal to open URL")
+        nil))))
+
+(defun tt-mirror-serve (frame port)
+  "Mirror FRAME to terminals connecting on localhost PORT."
+  (tt-mirror--stop-serving)
+  (tt-mirror--write-token port)
+  ;; The tty menu bar line is not mirrored; drop it so the frame's lines
+  ;; match what the terminal shows.
+  (set-frame-parameter frame 'menu-bar-lines 0)
+  (setq tt-mirror--frame frame
+        tt-mirror--last nil
+        tt-mirror--tick-errors 0
+        tt-mirror--tick-error-reported nil
+        tt-mirror--host-filter-error-reported nil
+        tt-mirror--server
+        (make-network-process :name "tt-mirror" :server t
+                              :host 'local :service port
+                              :family 'ipv4 :noquery t :coding 'utf-8
+                              :sentinel #'tt-mirror--accept
+                              :filter #'tt-mirror--host-filter)
+        tt-mirror--timer (run-at-time 0 tt-mirror-interval #'tt-mirror--tick))
+  (advice-add 'save-buffers-kill-terminal :around #'tt-mirror--kill-terminal)
+  (advice-add 'suspend-frame :around #'tt-mirror--suspend)
+  (advice-add 'browse-url :around #'tt-mirror--browse-url)
+  (when (fboundp 'suspend-tty)
+    (advice-add 'suspend-tty :around #'tt-mirror--suspend))
+  (add-hook 'post-command-hook #'tt-mirror--after-command)
+  (setq tt-mirror-host-mode t)
+  tt-mirror--server)
+
+(define-minor-mode tt-mirror-host-mode
+  "Globally own one mirrored host frame and all of its resources.
+Disabling the mode is the public reversible boundary: it removes hooks and
+advice, detaches viewers, deletes the frame, and stops phoneclient."
+  :global t :lighter nil
+  (unless tt-mirror-host-mode (tt-mirror-stop)))
+
+(defun tt-mirror--stop-serving ()
+  "Stop the snapshot service and detach all terminals."
+  (tt-mirror-record-stop)
+  (when tt-mirror--timer (cancel-timer tt-mirror--timer))
+  (advice-remove 'save-buffers-kill-terminal #'tt-mirror--kill-terminal)
+  (advice-remove 'suspend-frame #'tt-mirror--suspend)
+  (advice-remove 'browse-url #'tt-mirror--browse-url)
+  (when (fboundp 'suspend-tty)
+    (advice-remove 'suspend-tty #'tt-mirror--suspend))
+  (remove-hook 'post-command-hook #'tt-mirror--after-command)
+  ;; Tell each terminal this is deliberate, so it detaches instead of
+  ;; reconnecting to nothing (2026-12-14: run from the phone itself, the
+  ;; stop left the phone retrying with its keys going nowhere).
+  (dolist (c tt-mirror--clients)
+    (ignore-errors (process-send-string c "(:bye)\n"))
+    (ignore-errors (delete-process c)))
+  (when tt-mirror--server (delete-process tt-mirror--server))
+  (when tt-mirror--token-file
+    (ignore-errors (delete-file tt-mirror--token-file)))
+  (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
+        tt-mirror--token nil tt-mirror--token-file nil
+        tt-mirror--keyboard-owner nil tt-mirror--keyboard-requests nil))
+
+(defun tt-mirror-stop ()
+  "Stop serving and stop an owned `phoneclient', if any."
+  (interactive)
+  (tt-mirror--stop-serving)
+  (tt-mirror--stop-phoneclient)
+  (setq tt-mirror-host-mode nil))
+
+;;;; Host side: a frame with its own terminal
+;;;
+;;; `tt-mirror-host-start' makes the mirrored frame itself, on a
+;;; pseudo-terminal owned and drained by `phoneclient'.  The terminal sends
+;;; encoded xterm bytes directly to that helper's authenticated input socket,
+;;; so the frame's own command loop reads them without a Lisp filter selecting
+;;; a frame.  Prompts, prefix keys and recursive edits behave as on a real tty.
+;;; Modifiers a tty
+;;; cannot encode (Super, Hyper, Alt, Shift on non-letters, Control on
+;;; non-ASCII) go through Emacs's own `C-x @' prefixes, which
+;;; `function-key-map' turns back into modifiers.
+
+(defconst tt-mirror--phoneclient-program
+  (expand-file-name "phoneclient"
+                    (file-name-directory (or load-file-name
+                                             buffer-file-name)))
+  "The packaged helper that owns and drains the mirror pty.")
+
+(defvar tt-mirror--phoneclient nil "The pty-owning helper process.")
+(defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
+(defvar tt-mirror--phoneclient-socket nil "Its Unix control socket path.")
+(defvar tt-mirror--phoneclient-input-socket nil "Its authenticated input socket.")
+(defvar tt-mirror--phoneclient-slave nil "Slave tty published at startup.")
+(defvar tt-mirror--phoneclient-ready nil "Non-nil after it loads the host token.")
+(defvar tt-mirror--phoneclient-starting nil)
+(defvar tt-mirror--phoneclient-stopping nil)
+(defvar tt-mirror--pty nil
+  "Compatibility alias for `tt-mirror--phoneclient'.")
+(defvar tt-mirror--mouse-terminal nil
+  "Mirror tty terminal on which xterm mouse decoding was installed.")
+
+(defun tt-mirror-phoneclient-socket (port)
+  "Return the private `phoneclient' control socket for PORT."
+  (expand-file-name (format "%d.ctl" port)
+                    (file-name-as-directory tt-mirror-cache-directory)))
+
+(defun tt-mirror-phoneclient-input-socket (port)
+  "Return the authenticated `phoneclient' input socket for PORT."
+  (expand-file-name (format "%d.input.sock" port)
+                    (file-name-as-directory tt-mirror-cache-directory)))
+
+(defun tt-mirror-phoneclient-acks-file (port)
+  "Return the `phoneclient' written-key state file for PORT."
+  (expand-file-name (format "%d.acks" port)
+                    (file-name-as-directory tt-mirror-cache-directory)))
+
+(defun tt-mirror--phoneclient-filter (proc string)
+  "Read the slave tty name and readiness lines published by PROC."
+  (let ((text (concat (or (process-get proc 'partial) "") string)))
+    (while (string-match "\\`\\([^\n]+\\)\n" text)
+      (let ((line (match-string 1 text)))
+        (if tt-mirror--phoneclient-slave
+            (when (equal line "READY") (setq tt-mirror--phoneclient-ready t))
+          (setq tt-mirror--phoneclient-slave line)))
+      (setq text (substring text (match-end 0))))
+    (process-put proc 'partial text)))
+
+(defun tt-mirror--phoneclient-sentinel (proc event)
+  "Tear down the mirror when its pty owner PROC exits unexpectedly."
+  (when (and (eq proc tt-mirror--phoneclient)
+             (not (process-live-p proc))
+             (not tt-mirror--phoneclient-stopping)
+             (not tt-mirror--phoneclient-starting))
+    (message "tt-mirror: phoneclient exited (%s); stopped mirroring"
+             (string-trim event))
+    (tt-mirror-stop)))
+
+(defun tt-mirror--control-sentinel (proc event)
+  "Stop mirroring when the control connection PROC to `phoneclient' closes.
+Otherwise keys would be dropped without a word while snapshots go on;
+phoneclient closes it when its bounded key queue overflows."
+  (when (and (eq proc tt-mirror--phoneclient-control)
+             (not (process-live-p proc))
+             (not tt-mirror--phoneclient-stopping)
+             (not tt-mirror--phoneclient-starting))
+    (message "tt-mirror: phoneclient closed the key channel (%s); stopped mirroring"
+             (string-trim event))
+    (tt-mirror-stop)))
+
+(defun tt-mirror--stop-phoneclient ()
+  "Stop exactly the owned helper and remove its frame and socket."
+  (let ((proc tt-mirror--phoneclient)
+        (control tt-mirror--phoneclient-control)
+        (socket tt-mirror--phoneclient-socket)
+        (input-socket tt-mirror--phoneclient-input-socket)
+        (acks-file tt-mirror--phoneclient-acks-file)
+        (tt-mirror--phoneclient-stopping t))
+    (when tt-mirror--mouse-terminal
+      (ignore-errors
+        (require 'xt-mouse)
+        (turn-off-xterm-mouse-tracking-on-terminal tt-mirror--mouse-terminal))
+      (setq tt-mirror--mouse-terminal nil))
+    (when (frame-live-p tt-mirror--frame)
+      (ignore-errors (delete-frame tt-mirror--frame t)))
+    (when (process-live-p control)
+      (ignore-errors (delete-process control)))
+    ;; EOF is the helper's normal lifetime signal.  Kill only this recorded
+    ;; child if it does not finish its cleanup promptly.
+    (when (process-live-p proc)
+      (ignore-errors (process-send-eof proc))
+      (let ((until (+ (float-time) 1.0)))
+        (while (and (process-live-p proc) (< (float-time) until))
+          (accept-process-output proc 0.05)))
+      (when (process-live-p proc)
+        (ignore-errors (delete-process proc))))
+    (when socket (ignore-errors (delete-file socket)))
+    (when input-socket (ignore-errors (delete-file input-socket)))
+    (when acks-file (ignore-errors (delete-file acks-file)))
+    (setq tt-mirror--frame nil
+          tt-mirror--phoneclient nil tt-mirror--pty nil
+          tt-mirror--phoneclient-control nil
+          tt-mirror--phoneclient-socket nil
+          tt-mirror--phoneclient-input-socket nil
+          tt-mirror--phoneclient-acks-file nil
+          tt-mirror--phoneclient-slave nil
+          tt-mirror--phoneclient-ready nil)))
+
+(defconst tt-mirror--xterm-keys
+  '((up . "A") (down . "B") (right . "C") (left . "D")
+    (home . "H") (end . "F")
+    (insert . "2~") (delete . "3~") (deletechar . "3~")
+    (prior . "5~") (next . "6~")
+    (f1 . "P") (f2 . "Q") (f3 . "R") (f4 . "S")
+    (f5 . "15~") (f6 . "17~") (f7 . "18~") (f8 . "19~")
+    (f9 . "20~") (f10 . "21~") (f11 . "23~") (f12 . "24~"))
+  "xterm CSI suffixes for function keys.")
+
+(defconst tt-mirror--plain-keys
+  '((return . "\r") (tab . "\t") (backspace . "\177") (escape . "\e")
+    (linefeed . "\n"))
+  "Function keys that a tty sends as one control character.")
+
+(defun tt-mirror--modifier-prefixes (mods)
+  "The `C-x @' prefix sequences for MODS."
+  (mapconcat (lambda (m)
+               (concat "\C-x@" (cdr (assq m '((super . "s") (hyper . "h")
+                                              (alt . "a") (shift . "S")
+                                              (control . "c") (meta . "m"))))))
+             mods ""))
+
+(defun tt-mirror-encode (event)
+  "Return the bytes a terminal would send for EVENT, as a unibyte string."
+  (let* ((mods (event-modifiers event))
+         (base (event-basic-type event))
+         (mods (cl-remove-if (lambda (m) (memq m '(click down drag double triple)))
+                             mods)))
+    (encode-coding-string
+     (cond
+      ;; Characters.
+      ((integerp base)
+       (let* ((c (if (and (memq 'shift mods) (<= ?a base ?z)) (upcase base) base))
+              (mods (if (and (memq 'shift mods) (<= ?a base ?z))
+                        (remq 'shift mods) mods))
+              (ctrl (memq 'control mods))
+              (ctrl-char (and ctrl (cond ((= c ?\s) 0)
+                                         ((= c ??) 127)
+                                         ((<= ?@ (upcase c) ?_)
+                                          (logand (upcase c) 31)))))
+              (modify-other (and ctrl (not ctrl-char)))
+              (xterm-mods (and modify-other
+                               (+ 1 (if (memq 'shift mods) 1 0)
+                                  (if (memq 'meta mods) 2 0) 4)))
+              (rest (cl-set-difference
+                     mods (if modify-other '(shift meta control)
+                            (if ctrl-char '(control meta) '(meta)))))
+              (meta (memq 'meta mods)))
+         (concat (tt-mirror--modifier-prefixes rest)
+                 (cond (modify-other
+                        (format "\e[27;%d;%d~" xterm-mods c))
+                       (t (concat (if meta "\e" "")
+                                  (string (or ctrl-char c))))))))
+      ;; Function keys with an xterm sequence; Shift, Meta and Control go in
+      ;; the CSI modifier parameter, the rest through `C-x @'.
+      ((assq base tt-mirror--xterm-keys)
+       (let* ((suffix (cdr (assq base tt-mirror--xterm-keys)))
+              (code (+ 1 (if (memq 'shift mods) 1 0) (if (memq 'meta mods) 2 0)
+                       (if (memq 'control mods) 4 0)))
+              (rest (cl-set-difference mods '(shift meta control)))
+              (ss3 (and (memq base '(f1 f2 f3 f4)) (= code 1))))
+         (concat (tt-mirror--modifier-prefixes rest)
+                 (cond (ss3 (concat "\eO" suffix))
+                       ((string-suffix-p "~" suffix)
+                        (if (= code 1) (concat "\e[" suffix)
+                          (format "\e[%s;%d~" (substring suffix 0 -1) code)))
+                       ((memq base '(f1 f2 f3 f4))
+                        (format "\e[1;%d%s" code suffix))
+                       ;; Unmodified Home and End are SS3 in xterm.el.
+                       ((and (= code 1) (memq base '(home end)))
+                        (concat "\eO" suffix))
+                       ((= code 1) (concat "\e[" suffix))
+                       (t (format "\e[1;%d%s" code suffix))))))
+      ((assq base tt-mirror--plain-keys)
+       (let ((meta (memq 'meta mods)))
+         (concat (tt-mirror--modifier-prefixes (remq 'meta mods))
+                 (if meta "\e" "")
+                 (cdr (assq base tt-mirror--plain-keys)))))
+      (t ""))
+     'utf-8)))
+
+(defun tt-mirror--valid-event-p (event)
+  "Return non-nil when EVENT has a supported shape and can be encoded."
+  (and (or (integerp event) (and (symbolp event) event))
+       (condition-case nil
+           (> (length (tt-mirror-encode event)) 0)
+         (error nil))))
+
+(defun tt-mirror--hex-bytes (string)
+  "Return the bytes in unibyte STRING as lowercase hexadecimal."
+  (mapconcat (lambda (byte) (format "%02x" byte)) string ""))
+
+(defun tt-mirror--host-line (proc line)
+  "Validate and dispatch one complete LINE received from PROC."
+  (let* ((parsed (ignore-errors (read-from-string line)))
+         (msg (car-safe parsed))
+         (complete (and parsed
+                        (string-match-p "\\`[[:space:]]*\\'"
+                                        (substring line (cdr parsed))))))
+    (if (not (process-get proc 'tt-mirror-authenticated))
+        (if (and complete (proper-list-p msg)
+                 (or (= (length msg) 2)
+                     (and (= (length msg) 4)
+                          (eq (nth 2 msg) :client)
+                          (stringp (nth 3 msg))
+                          (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'"
+                                          (nth 3 msg))))
+                 (eq (car msg) :hello)
+                 (tt-mirror--same-token-p (cadr msg) tt-mirror--token))
+            (progn
+              (process-put proc 'tt-mirror-authenticated t)
+              (let ((timer (process-get proc 'tt-mirror-hello-timer)))
+                (when (timerp timer) (cancel-timer timer))
+                (process-put proc 'tt-mirror-hello-timer nil))
+              (process-put proc 'tt-mirror-client-id
+                           (and (= (length msg) 4) (downcase (nth 3 msg))))
+              (process-put proc 'tt-mirror-next-seq 0)
+              (process-put proc 'tt-mirror-outstanding nil)
+              (process-put proc 'tt-mirror-last-snapshot nil)
+              (process-put proc 'tt-mirror-acked-snapshot nil)
+              (process-put proc 'tt-mirror-acked-snapshot-seq nil)
+              (process-put proc 'tt-mirror-last-send (float-time))
+              (process-put proc 'tt-mirror-key-acked 0)
+              (push proc tt-mirror--clients)
+              (when (and (not tt-mirror--keyboard-owner)
+                         (process-get proc 'tt-mirror-client-id))
+                (setq tt-mirror--keyboard-owner
+                      (process-get proc 'tt-mirror-client-id)))
+              (tt-mirror--publish-keyboard-owner)
+              (when (frame-live-p tt-mirror--frame)
+                (tt-mirror--offer proc (tt-mirror-snapshot tt-mirror--frame))))
+          (delete-process proc))
+      (when (and complete (proper-list-p msg))
+        (pcase (car-safe msg)
+          (:got
+           (when (and (= (length msg) 2) (integerp (cadr msg))
+                      (process-get proc 'tt-mirror-outstanding)
+                      (= (cadr msg) (process-get proc 'tt-mirror-outstanding)))
+             (when (and (= (cadr msg) (or (process-get proc 'tt-mirror-sent-seq) -1))
+                        (process-get proc 'tt-mirror-sent-snapshot))
+               (process-put proc 'tt-mirror-acked-snapshot
+                            (process-get proc 'tt-mirror-sent-snapshot))
+               (process-put proc 'tt-mirror-acked-snapshot-seq (cadr msg)))
+             (process-put proc 'tt-mirror-outstanding nil)
+             (process-put proc 'tt-mirror-heartbeat-outstanding nil)
+             (process-put proc 'tt-mirror-outstanding-at nil)
+             (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
+          (:resync
+           (when (and (= (length msg) 2) (integerp (cadr msg)))
+             (process-put proc 'tt-mirror-outstanding nil)
+             (process-put proc 'tt-mirror-outstanding-at nil)
+             (process-put proc 'tt-mirror-acked-snapshot nil)
+             (process-put proc 'tt-mirror-acked-snapshot-seq nil)
+             (process-put proc 'tt-mirror-last-snapshot nil)
+             (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
+          ;; Pre-D1d terminals sent keys on the snapshot connection.  Ignore
+          ;; them: accepting them would put frame selection back in this
+          ;; network filter and make unrelated running Lisp change frames.
+          (:key nil)
+          (:ping
+           (when (and (= (length msg) 2) (numberp (cadr msg)))
+             (process-send-string proc (format "(:pong %S)\n" (cadr msg)))))
+          (:request-keyboard
+           (let ((id (process-get proc 'tt-mirror-client-id)))
+             (when (and (= (length msg) 1) id
+                        (not (equal id tt-mirror--keyboard-owner)))
+               (cl-pushnew id tt-mirror--keyboard-requests :test #'equal)
+               (message "tt-mirror: viewer %s requests the keyboard; run M-x tt-mirror-grant-keyboard"
+                        id))))
+          (:size
+           (let ((cols (plist-get msg :cols)) (lines (plist-get msg :lines)))
+             (when (and (= (length msg) 6) (integerp cols) (integerp lines)
+                        (<= 1 cols 1000) (<= 1 lines 1000))
+               (tt-mirror--resize cols lines)))))))))
+
+(defun tt-mirror--host-filter (proc string)
+  "Commit complete lines from STRING, then safely dispatch each one."
+  (let ((buf (concat (or (process-get proc 'partial) "") string)) lines)
+    (while (string-match "\n" buf)
+      (push (substring buf 0 (match-beginning 0)) lines)
+      (setq buf (substring buf (match-end 0))))
+    ;; Preserve the remainder before a handler can signal.
+    (when (process-live-p proc) (process-put proc 'partial buf))
+    (dolist (line (nreverse lines))
+      (when (process-live-p proc)
+        (condition-case err
+            (tt-mirror--host-line proc line)
+          (error
+           (unless tt-mirror--host-filter-error-reported
+             (setq tt-mirror--host-filter-error-reported t)
+             (message "tt-mirror: host input failed: %s"
+                      (error-message-string err)))))))))
+
+(defun tt-mirror-host-start (port &optional cols lines)
+  "Make a frame on a pseudo-terminal owned by `phoneclient' and mirror it.
+The frame is COLS by LINES (default 80 by 30) and is not selected.
+
+The helper continuously drains frame output so a busy redisplay cannot
+fill the pty.  The frame is made with `make-frame' on the helper's slave
+tty rather than with `emacsclient -t', which would select it on arrival."
+  (interactive (list (read-number "Port: " tt-mirror-default-port)))
+  (tt-mirror-host-stop)
+  (let* ((cols (or cols 80)) (lines (or lines 30))
+         (socket (tt-mirror-phoneclient-socket port))
+         (input-socket (tt-mirror-phoneclient-input-socket port))
+         (acks-file (tt-mirror-phoneclient-acks-file port))
+         (token-file (expand-file-name (tt-mirror-token-file port)))
+         (proc nil) (frame nil) (stage "phoneclient executable")
+         (tt-mirror--phoneclient-starting t))
+    (condition-case err
+        (progn
+          (unless (file-executable-p tt-mirror--phoneclient-program)
+            (error "not executable: %s" tt-mirror--phoneclient-program))
+          (setq stage "phoneclient launch")
+          (setq tt-mirror--phoneclient-slave nil
+                tt-mirror--phoneclient-ready nil
+                tt-mirror--phoneclient-socket socket
+                tt-mirror--phoneclient-input-socket input-socket
+                tt-mirror--phoneclient-acks-file acks-file
+                proc (make-process
+                      :name "tt-mirror-phoneclient"
+                      :command (list tt-mirror--phoneclient-program
+                                     "--socket" socket
+                                     "--input-socket" input-socket
+                                     "--acks" acks-file
+                                     "--token-file" token-file
+                                     "--cols" (number-to-string cols)
+                                     "--lines" (number-to-string lines)
+                                     "--emacs-pid" (number-to-string (emacs-pid))
+                                     "--hello-timeout"
+                                     (number-to-string tt-mirror-hello-timeout))
+                      :connection-type 'pipe :coding 'binary :noquery t
+                      :filter #'tt-mirror--phoneclient-filter
+                      :sentinel #'tt-mirror--phoneclient-sentinel)
+                tt-mirror--phoneclient proc tt-mirror--pty proc)
+          (setq stage "slave tty publication")
+          (let ((until (+ (float-time) 5.0)))
+            (while (and (process-live-p proc)
+                        (not tt-mirror--phoneclient-slave)
+                        (< (float-time) until))
+              (accept-process-output proc 0.05)))
+          (unless (and (process-live-p proc) tt-mirror--phoneclient-slave)
+            (error "phoneclient did not publish a slave tty"))
+          (let ((default-minibuffer-frame nil))
+            (setq stage "tty frame creation")
+            (setq frame (make-frame `((window-system . nil)
+                                      (tty . ,tt-mirror--phoneclient-slave)
+                                      (tty-type . "xterm-256color")
+                                      (name . "tt-mirror")))))
+          (setq stage "tty mouse decoding")
+          (require 'xt-mouse)
+          ;; Install the decoder only on the private mirror terminal.  The
+          ;; global minor mode would also change Joe's desk terminals.
+          (let ((xterm-mouse-mode t))
+            (turn-on-xterm-mouse-tracking-on-terminal (frame-terminal frame)))
+          (setq tt-mirror--mouse-terminal (frame-terminal frame))
+          (setq stage "control socket connection")
+          (setq tt-mirror--phoneclient-control
+                (make-network-process
+                 :name "tt-mirror-phoneclient-control"
+                 :family 'local :service socket :coding 'binary :noquery t
+                 :sentinel #'tt-mirror--control-sentinel))
+          (set-process-query-on-exit-flag tt-mirror--phoneclient-control nil)
+          (setq stage "snapshot port listen")
+          (tt-mirror-serve frame port)
+          ;; `tt-mirror-serve' has now created the token file atomically.
+          (setq stage "token handoff")
+          (process-send-string proc "READY\n")
+          (let ((until (+ (float-time) 5.0)))
+            (while (and (process-live-p proc)
+                        (not tt-mirror--phoneclient-ready)
+                        (< (float-time) until))
+              (accept-process-output proc 0.05)))
+          (unless (and (process-live-p proc) tt-mirror--phoneclient-ready)
+            (error "phoneclient did not load the mirror token"))
+          (setq stage "input socket publication")
+          (let ((probe (make-network-process
+                        :name "tt-mirror-phoneclient-input-probe"
+                        :family 'local :service input-socket
+                        :coding 'binary :noquery t)))
+            (delete-process probe))
+          (setq tt-mirror--phoneclient-starting nil)
+          frame)
+      (error
+       (setq tt-mirror--phoneclient-starting nil)
+       (tt-mirror-host-stop)
+       (error "tt-mirror host start failed at %s: %s"
+              stage (error-message-string err))))))
+
+(defun tt-mirror--resize (cols lines)
+  "Make the host frame COLS by LINES.
+The pty owner applies TIOCSWINSZ and sends SIGWINCH back to Emacs."
+  (when (process-live-p tt-mirror--phoneclient-control)
+    (process-send-string tt-mirror--phoneclient-control
+                         (format "SIZE %d %d\n" cols lines))))
+
+(defun tt-mirror-host-stop ()
+  "Stop serving and delete the host frame and its `phoneclient'."
+  (interactive)
+  (tt-mirror-stop))
+
+
+(provide 'tt-mirror-host)
+
+;;; tt-mirror-host.el ends here

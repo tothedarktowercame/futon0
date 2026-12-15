@@ -47,6 +47,12 @@ emacs -Q --daemon="$H" -l "$HERE/tt-mirror.el" \
 emacsclient -s "$H" -e "(tt-mirror-host-start $PORT 70 14)" >/dev/null; sleep 0.5
 emacsclient -s "$H" -e '(with-current-buffer "*scratch*" (erase-buffer))' >/dev/null
 
+check "terminal-only package defines no host server entry points" '(t nil nil)' \
+  "$(emacs --batch -Q -L "$HERE" -l tt-mirror-terminal.el --eval '(prin1 (list (fboundp (quote tt-mirror-connect)) (fboundp (quote tt-mirror-host-start)) (featurep (quote tt-mirror-host))))' 2>/dev/null || echo missing)"
+check "host-only package defines no terminal connection entry points" '(t nil nil)' \
+  "$(emacs --batch -Q -L "$HERE" -l tt-mirror-host.el --eval '(prin1 (list (fboundp (quote tt-mirror-host-start)) (fboundp (quote tt-mirror-connect)) (featurep (quote tt-mirror-terminal))))' 2>/dev/null || echo missing)"
+check "serving is owned by a reversible host minor mode" 't' "$(emacsclient -s "$H" -e 'tt-mirror-host-mode')"
+
 # A connection must authenticate before it can type or receive a snapshot.
 curl -sS --max-time 1 -X POST --data-binary $'(:key 112)\n(:key 119)\n(:key 110)\n' \
   "http://127.0.0.1:$PORT/" >/dev/null 2>&1
@@ -720,6 +726,7 @@ CLEAN_TOKEN=$(emacsclient -s "$H" -e 'tt-mirror--token-file' | tr -d '"')
 send '?\C-x ?\C-c ?y' 1.5
 check "C-x C-c leaves the host daemon alive"      'alive' "$(timeout 3 emacsclient -s "$H" -e '(emacs-pid)' >/dev/null 2>&1 && echo alive || echo dead)"
 check "host stopped serving"                       'nil' "$(timeout 3 emacsclient -s "$H" -e 'tt-mirror--server' || echo dead)"
+check "host minor mode is off after its resources stop" 'nil' "$(emacsclient -s "$H" -e 'tt-mirror-host-mode')"
 check "kill-terminal advice is removed on stop"   'nil' "$(emacsclient -s "$H" -e '(advice-member-p (function tt-mirror--kill-terminal) (quote save-buffers-kill-terminal))')"
 check "suspend advice is removed on stop"         '(nil nil)' "$(emacsclient -s "$H" -e '(list (advice-member-p (function tt-mirror--suspend) (quote suspend-frame)) (and (fboundp (quote suspend-tty)) (advice-member-p (function tt-mirror--suspend) (quote suspend-tty))))')"
 check "mirror-terminal mouse decoding is released on stop" 'nil' "$(emacsclient -s "$H" -e 'tt-mirror--mouse-terminal')"
