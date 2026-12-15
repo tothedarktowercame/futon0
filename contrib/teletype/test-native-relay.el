@@ -293,14 +293,17 @@
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
 (ert-deftest tt-native-relay-script-events ()
-  (let (edited)
+  (let (edited returned)
     (cl-letf (((symbol-function 'tt-native-relay--edit-event)
-               (lambda (event) (push event edited))))
+               (lambda (event) (push event edited)))
+              ((symbol-function 'tt-native-relay-return)
+               (lambda () (setq returned t) (push 'return edited))))
       (with-temp-buffer
         (setq tt-native-relay--typing-queue (string-to-list "ab\bc\n")
               tt-native-relay--typing-mode 'relay)
         (while tt-native-relay--typing-queue
           (tt-native-relay--type-next))
+        (should returned)
         (should (equal (nreverse edited) '(97 98 127 99 return)))))))
 
 (ert-deftest tt-native-relay-routes-repl-submit-and-keeps-window-carveout ()

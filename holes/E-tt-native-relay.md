@@ -103,3 +103,22 @@ Bell-back: pending
   Agency 6/6; parens and warning-free byte compilation also pass.  This closes
   the known per-RET local-latency gap, but not the required phone Dramaturge
   witness or an independently changed host-prompt conflict UI.
+- 2026-12-15, Android serving-process witness: the current branch was loaded
+  into phone2's native Android Emacs and exercised against a private Comint
+  buffer on Zone.  Before RET, phone2 held `local draft` while Zone still held
+  only `qa> `, directly proving local ownership rather than fast remote echo.
+  A 1,000-insert + 500-delete Android run took 0.480 s including 0.335 s of GC
+  (about 0.097 ms per operation outside GC), while Zone remained unchanged.
+  The scripted driver now invokes the real RET command, so multiline WPM runs
+  exercise immediate next-draft creation rather than its lower-level helper.
+- 2026-12-15, real reconnect witness: Dramaturge bundle
+  `20261215T011849` in phone2's shared `dramaturge-captures` directory records
+  46 PNGs.  The input socket was deliberately deleted after typing a local
+  draft and reconnect was delayed.  Frames 0 and 10 show exactly
+  `qa> offline words survive` with `tt-mirror: connecting…`, no underline and
+  no multiplication.  Frame 45 shows the same line once with
+  `tt-mirror: connected`.  Zone contains the line once; item 380 is acked,
+  retained input is empty, and the redraw barrier clears.  The diagnostic
+  observer fix that captures the explicit Android frame is futon4 commit
+  `ee2462b`; local copies of the key frames and event log are under
+  `/tmp/tt-native-qa/20261215T011849/`.

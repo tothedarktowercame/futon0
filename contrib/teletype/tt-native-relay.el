@@ -483,7 +483,10 @@ typing and returns that buffer to ordinary local Emacs editing."
                 (?\n (newline))
                 (_ (insert char))))
             (when remote (tt-native-relay--send event))
-            (when relay (tt-native-relay--edit-event event)))))
+            (when relay
+              (if (eq event 'return)
+                  (tt-native-relay-return)
+                (tt-native-relay--edit-event event))))))
     (error
      (tt-native-relay-stop-typing)
      (message "tt-native-relay: typing stopped: %s"
