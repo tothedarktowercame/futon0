@@ -564,3 +564,13 @@ physically OFF; Android reports no focused Emacs input window, and the built-in
 display is stopped at `AlternateBouncerView`.  Consequently no injected
 `eval-buffer` can reach Emacs and no deployment receipt exists yet.  This is
 an external lock/display gate, not evidence that the loader ran or failed.
+
+Live-gate observation, 22:30 UTC: a retained PNG from Android's built-in
+physical display shows Phone2 at its fingerprint-secured lock screen.  A
+single non-credentialed swipe did not unlock it and left the display asleep.
+Authoritative Android readback then reported `showing=true`,
+`mKeyguardOccluded=false`, system wakefulness `Dozing`, no focused input
+window, and no `Download/tt-mirror-d2g/receipt.el`.  The staged loader therefore
+has still not executed.  No credential was guessed or bypassed, and the
+autorunner remains active: D2g cannot be marked DONE until Phone2 is unlocked
+and the serving-process/Dramaturge witness has run.
