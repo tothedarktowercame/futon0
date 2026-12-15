@@ -71,6 +71,28 @@ sleep 0.6
 check "authenticated raw keys and size reach the frame" '("abc" 77 19 384)' \
   "$(emacsclient -s "$H" -e '(list (with-current-buffer "*scratch*" (buffer-string)) (frame-width tt-mirror--frame) (frame-height tt-mirror--frame) (file-modes tt-mirror--phoneclient-input-socket))')"
 
+# A reconnecting terminal deliberately reuses its logical client id and key
+# number until the corresponding host ack reaches it.  Replaying an item that
+# phoneclient has already written must not type it twice; the next number must
+# still be accepted on the new connection.
+REPLAY_ID=99999999999999999999999999999999
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "*scratch*" (erase-buffer)))' >/dev/null
+python3 - "$INPUT" "$TOKEN" "$REPLAY_ID" <<'PY'
+import socket, sys, time
+path, token, cid = sys.argv[1:]
+s=socket.socket(socket.AF_UNIX); s.connect(path)
+s.sendall(f"HELLO {token} {cid}\nKEY 1 78\n".encode()); time.sleep(.3); s.close()
+time.sleep(.2)
+s=socket.socket(socket.AF_UNIX); s.connect(path)
+s.sendall(f"HELLO {token} {cid}\nKEY 1 78\nKEY 2 79\n".encode())
+time.sleep(.3); s.close()
+PY
+sleep 0.4
+check "replayed acknowledged input is exact-once across reconnect" '("xy" 2)' \
+  "$(emacsclient -s "$H" -e '(list (with-current-buffer "*scratch*" (buffer-substring-no-properties (point-min) (point-max))) (with-temp-buffer (insert-file-contents tt-mirror--phoneclient-acks-file) (if (re-search-forward "99999999999999999999999999999999 \\([0-9]+\\)" nil t) (string-to-number (match-string 1)) 0)))')"
+
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "*scratch*" (erase-buffer) (insert "abc")))' >/dev/null
+
 # Every bad connection must close.  The repeated number follows a harmless
 # C-x prefix, so neither its rejected printable byte nor the prefix inserts.
 BAD_RESULT=missing

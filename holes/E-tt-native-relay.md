@@ -54,3 +54,12 @@ Bell-back: pending
 - Gap: local journaling, acknowledgement-based replay, and impairment witnesses
   are not yet implemented.  Passing the existing protocol suites is necessary
   but not sufficient for this Excursion.
+
+## Progress
+
+- 2026-12-15, exact-once receiver seam: phoneclient now treats a numbered item
+  replayed by the same logical client after reconnect as idempotent when that
+  item is already fully written or remains in its bounded pty queue.  A repeat
+  on one live connection is still malformed.  The raw helper gate proves `x`,
+  reconnect + replay `x`, then `y` produces exactly `xy` with ack 2; all 10
+  phoneclient checks pass.  Terminal-side retention and replay remain next.

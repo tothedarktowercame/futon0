@@ -312,6 +312,24 @@ def main():
                                             r"(?:[0-9a-fA-F]{2})+", encoded)):
                                     close_client = True
                                     continue
+                                # A terminal retains numbered input until the
+                                # host publishes its ack.  After reconnect it
+                                # may therefore replay an item whose previous
+                                # connection reached us but whose ack did not
+                                # reach the terminal.  Treat an item already
+                                # written, or still in this helper's bounded
+                                # queue, as an idempotent replay.  Repeating a
+                                # number on the same connection remains an
+                                # error through state["last_n"] above.
+                                already_written = number <= acks.get(
+                                    state["client_id"], 0)
+                                already_queued = any(
+                                    entry["client_id"] == state["client_id"]
+                                    and entry["number"] == number
+                                    for entry in queue)
+                                if already_written or already_queued:
+                                    state["last_n"] = number
+                                    continue
                                 payload = bytes.fromhex(encoded)
                                 owner = state["queue_key"]
                                 if (queued_bytes + len(payload) > MAX_QUEUE
