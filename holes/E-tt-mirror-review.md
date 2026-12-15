@@ -10,6 +10,23 @@ similar.
 
 ## INSTANTIATE: recorded handoffs
 
+Handoff: Q7-terminal-line-mode
+Spec: Edit an advertised single-line prompt locally on the terminal; hand the
+whole line to the host after idle or on RET, retain it until exact ack, and let
+an external host revision win before handover.
+Acceptance: Insertion/motion/deletion/yank/undo repaint locally without early
+host input, idle and RET use numbered tty input, conflicts reconcile, and all
+prior gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q7
+Bell-back: 1095a8b5 implemented Q7. Verdict: accepted after all four pre-fix
+line-mode checks failed and the post-fix gates passed relay 183/183, mirror
+7/7, phoneclient 9/9, check-parens and warning-free byte compilation. Host
+handover deletes backward from input end, preserving the host kill ring.
+Reviewer continuity exception: codex-24 is completing Joe's transferred
+Excursion after claude-29 exhausted usage. The commit carries
+`Mission: E-tt-mirror-review`.
+
 Handoff: Q6-host-prompt-regions
 Spec: Describe the selected editable agent-chat, comint or minibuffer input in
 snapshots, with authoritative bounds, text, relative point and revision; never
@@ -79,6 +96,14 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q7 done: 1095a8b5. On an advertised single-line prompt the terminal edits a
+  local copy with insert, DEL, character/word/line motion, yank and undo. After
+  0.6 seconds idle, or immediately on RET, it sends C-e, one DEL per old input
+  character, the replacement and optional RET through the numbered phoneclient
+  path; the local picture stays until the final exact ack. An external host
+  revision cancels an uncommitted edit, and multiline inputs retain ordinary
+  per-key mirroring. All four initial checks failed on 1839cbeb. After: relay
+  183/183, mirror 7/7, phoneclient 9/9; parens and compilation clean.
 - Q6 done: d9859dea. The selected writable prompt advertises exact host bounds,
   underlying text, relative point and a SHA-1 content revision. Agent-chat uses
   `agent-chat--input-start`, live comint uses its process mark, and an active
