@@ -61,6 +61,37 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-punctuation-and-word-deletion-stay-local ()
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-mirror-last-snapshot
+         '(:input-region (:kind agent-chat :text "" :point 0 :revision "r"))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-min))
+          (tt-native-relay-mode 1)
+          (should (eq (lookup-key tt-native-relay-mode-map [backspace])
+                      #'tt-native-relay-delete-backward))
+          (should (eq (lookup-key tt-native-relay-mode-map
+                                  (kbd "M-<backspace>"))
+                      #'tt-native-relay-delete-backward-word))
+          (cl-letf (((symbol-function 'tt-mirror-send-event)
+                     (lambda (&rest _) (error "correction left local path"))))
+            (mapc #'tt-native-relay--edit-event (string-to-list "be, "))
+            (tt-native-relay-delete-backward 2)
+            (mapc #'tt-native-relay--edit-event (string-to-list "!  "))
+            (tt-native-relay-delete-backward 5)
+            (tt-native-relay--edit-event ?.)
+            (should (equal (plist-get tt-mirror--line-edit :text) "."))
+            (mapc #'tt-native-relay--edit-event (string-to-list " somewhat"))
+            (tt-native-relay-delete-backward-word 1)
+            (should (equal (plist-get tt-mirror--line-edit :text) ". "))))
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-long-draft-does-not-repaint-per-character ()
   (let ((buffer (get-buffer-create "*tt-mirror*"))
         (tt-native-relay-idle-handover nil)

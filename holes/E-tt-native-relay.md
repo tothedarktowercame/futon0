@@ -153,3 +153,15 @@ post-command hook and therefore cannot be acknowledged early.  The retained
 regression sends `C-x b`, a complete buffer name, and RET as one numbered item;
 both the buffer switch and idle acknowledgement pass.  Relay, mirror, and
 phoneclient suites pass in full, as do parens and warning-free compilation.
+
+## Post-closure repair: correction commands share local authority
+
+Joe's punctuation correction trace contained ordinary Backspace and
+`M-Backspace`.  Ordinary Backspace was already locally bound and reproduced
+correctly.  `M-Backspace`, however, resolved to `backward-kill-word`; the
+command router sent it immediately to Zone while the surrounding draft still
+belonged to Android.  Word deletion now mutates the same local draft as
+punctuation, character deletion, insertion, and motion.  A retained regression
+performs the observed punctuation/backspace sequence and a word deletion while
+making any transport call an error.  Focused native tests pass 24/24; relay and
+mirror suites, parens, and warning-free compilation pass.

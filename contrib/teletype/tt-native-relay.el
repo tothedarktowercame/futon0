@@ -215,6 +215,10 @@ whole draft for an ordinary insertion, deletion, or motion."
             (:forward-word
              (goto-char (+ start (tt-mirror--line-edit-move-word
                                   (- (point) start) 1 old-text))))
+            (:delete-backward-word
+             (let ((before (tt-mirror--line-edit-move-word
+                            (- (point) start) -1 old-text)))
+               (delete-region (+ start before) (point))))
             (:yank (insert (condition-case nil (current-kill 0 t) (error ""))))
             (:undo
              (let ((prior (car (plist-get tt-mirror--line-edit :undo))))
@@ -300,6 +304,12 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   (interactive "p")
   (dotimes (_ count) (tt-native-relay--edit-event (aref (kbd "M-f") 0))))
 
+(defun tt-native-relay-delete-backward-word (count)
+  "Delete COUNT words backward in the local draft."
+  (interactive "p")
+  (dotimes (_ count)
+    (tt-native-relay--edit-event (aref (kbd "M-DEL") 0))))
+
 (defun tt-native-relay-yank ()
   "Yank into the local draft without contacting Zone."
   (interactive)
@@ -319,7 +329,8 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   '(tt-native-relay-self-insert tt-native-relay-delete-backward
     tt-native-relay-return tt-native-relay-backward-char
     tt-native-relay-forward-char tt-native-relay-backward-word
-    tt-native-relay-forward-word tt-native-relay-beginning-of-line
+    tt-native-relay-forward-word tt-native-relay-delete-backward-word
+    tt-native-relay-beginning-of-line
     tt-native-relay-end-of-line tt-native-relay-yank tt-native-relay-undo
     tt-native-relay-send-key-sequence tt-mirror-local-delete-window
     tt-mirror-local-delete-other-windows tt-mirror-local-split-window-below
@@ -376,6 +387,10 @@ COMMAND is retained in the call shape for compatibility with the prototype."
 ;; routing: ordinary key sequences go to Zone, while C-x window operations,
 ;; C-], menu/tool bars and the other explicit carve-outs stay on Android.
 (set-keymap-parent tt-native-relay-mode-map tt-mirror-input-mode-map)
+(keymap-set tt-native-relay-mode-map "M-DEL"
+            #'tt-native-relay-delete-backward-word)
+(keymap-set tt-native-relay-mode-map "M-<backspace>"
+            #'tt-native-relay-delete-backward-word)
 
 ;; `C-c' is a local prefix in most major modes, so the parent's catch-all does
 ;; not override its second event.  The REPL submit convention must explicitly

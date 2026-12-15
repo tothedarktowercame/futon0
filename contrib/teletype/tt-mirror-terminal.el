@@ -1298,6 +1298,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
    ((eq event ?\C-e) :end)
    ((equal event (aref (kbd "M-b") 0)) :backward-word)
    ((equal event (aref (kbd "M-f") 0)) :forward-word)
+   ((equal event (aref (kbd "M-DEL") 0)) :delete-backward-word)
    ((eq event ?\C-y) :yank)
    ((memq event (list ?\C-_ ?\C-/)) :undo)
    ((memq event (list ?\C-m 'return)) :return)))
@@ -1343,6 +1344,11 @@ authoritative snapshot; reset the replacement origin and painted text from it."
       (:end (setq point (length text)))
       (:backward-word (setq point (tt-mirror--line-edit-move-word point -1 text)))
       (:forward-word (setq point (tt-mirror--line-edit-move-word point 1 text)))
+      (:delete-backward-word
+       (let ((before (tt-mirror--line-edit-move-word point -1 text)))
+         (setq text (concat (substring text 0 before)
+                            (substring text point))
+               point before)))
       (:yank
        (let ((yank (condition-case nil (current-kill 0 t) (error ""))))
          (setq text (concat (substring text 0 point) yank (substring text point))
