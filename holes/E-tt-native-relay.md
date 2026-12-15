@@ -176,3 +176,15 @@ exist; when the mirror already owns the sole phone window, it sends `C-x 1` to
 Zone, whose window layout is the visible owner.  Both branches have retained
 tests.  Focused native tests pass 25/25, and the full relay suite, parens, and
 warning-free compilation pass.
+
+## Post-closure repair: native navigation bindings survive hot reload
+
+Joe's live test found that `C-a`, `C-e`, `M-b`, and `M-f` did not consistently
+own the Android-local draft.  The serving map confirmed the recurrence
+mechanism: `defvar-keymap` preserves a map created by an older loaded version,
+so later source bindings can be absent even though the file was hot-loaded.
+All native editing and navigation keys now have one declarative binding table
+and one idempotent installer, invoked both at file load and mode activation.
+The retained regression first removes `M-b` and `M-f` from the persistent map,
+then proves installation repairs them and that all four motions edit locally
+while any transport call is an error.

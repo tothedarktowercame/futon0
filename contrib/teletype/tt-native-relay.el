@@ -365,44 +365,52 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   (tt-native-relay--edit-event ?\C-e))
 
 (defvar-keymap tt-native-relay-mode-map
-  :doc "Keymap for `tt-native-relay-mode'."
-  "<remap> <self-insert-command>" #'tt-native-relay-self-insert
-  "DEL" #'tt-native-relay-delete-backward
-  "<backspace>" #'tt-native-relay-delete-backward
-  "RET" #'tt-native-relay-return
-  "C-m" #'tt-native-relay-return
-  "C-b" #'tt-native-relay-backward-char
-  "<left>" #'tt-native-relay-backward-char
-  "C-f" #'tt-native-relay-forward-char
-  "<right>" #'tt-native-relay-forward-char
-  "M-b" #'tt-native-relay-backward-word
-  "M-f" #'tt-native-relay-forward-word
-  "C-a" #'tt-native-relay-beginning-of-line
-  "C-e" #'tt-native-relay-end-of-line
-  "C-y" #'tt-native-relay-yank
-  "C-/" #'tt-native-relay-undo
-  "C-_" #'tt-native-relay-undo)
+  :doc "Keymap for `tt-native-relay-mode'.")
+
+(defconst tt-native-relay--bindings
+  '(("<remap> <self-insert-command>" . tt-native-relay-self-insert)
+    ("DEL" . tt-native-relay-delete-backward)
+    ("<backspace>" . tt-native-relay-delete-backward)
+    ("RET" . tt-native-relay-return)
+    ("C-m" . tt-native-relay-return)
+    ("C-b" . tt-native-relay-backward-char)
+    ("<left>" . tt-native-relay-backward-char)
+    ("C-f" . tt-native-relay-forward-char)
+    ("<right>" . tt-native-relay-forward-char)
+    ("M-b" . tt-native-relay-backward-word)
+    ("M-f" . tt-native-relay-forward-word)
+    ("M-DEL" . tt-native-relay-delete-backward-word)
+    ("M-<backspace>" . tt-native-relay-delete-backward-word)
+    ("C-a" . tt-native-relay-beginning-of-line)
+    ("C-e" . tt-native-relay-end-of-line)
+    ("C-y" . tt-native-relay-yank)
+    ("C-/" . tt-native-relay-undo)
+    ("C-_" . tt-native-relay-undo)
+    ("C-c C-c" . tt-native-relay-send-key-sequence))
+  "Bindings owned by Android while native relay is active.")
+
+(defun tt-native-relay--install-bindings ()
+  "Install all native relay bindings, including into an existing live map.
+
+`defvar-keymap' deliberately preserves an already-bound map, which means that
+adding a binding in a hot-loaded version does not update Android's live map.
+This installer is the single idempotent activation path for the whole set."
+  (set-keymap-parent tt-native-relay-mode-map tt-mirror-input-mode-map)
+  (dolist (binding tt-native-relay--bindings)
+    (keymap-set tt-native-relay-mode-map (car binding) (cdr binding))))
 
 ;; Commands not owned by the native draft retain tt-mirror's established
 ;; routing: ordinary key sequences go to Zone, while C-x window operations,
 ;; C-], menu/tool bars and the other explicit carve-outs stay on Android.
-(set-keymap-parent tt-native-relay-mode-map tt-mirror-input-mode-map)
-(keymap-set tt-native-relay-mode-map "M-DEL"
-            #'tt-native-relay-delete-backward-word)
-(keymap-set tt-native-relay-mode-map "M-<backspace>"
-            #'tt-native-relay-delete-backward-word)
-
-;; `C-c' is a local prefix in most major modes, so the parent's catch-all does
-;; not override its second event.  The REPL submit convention must explicitly
-;; cross the authority boundary as the complete two-key sequence.
-(keymap-set tt-native-relay-mode-map "C-c C-c"
-            #'tt-native-relay-send-key-sequence)
+(tt-native-relay--install-bindings)
 
 ;;;###autoload
 (define-minor-mode tt-native-relay-mode
   "Edit this phone-local buffer and relay supported commands to tt-mirror."
   :lighter " Native→Zone"
-  :keymap tt-native-relay-mode-map)
+  :keymap tt-native-relay-mode-map
+  (when tt-native-relay-mode
+    (tt-native-relay--install-bindings)))
 
 (defun tt-native-relay--disable-buffer-mode ()
   "Disable the buffer-local relay embodiment if its buffer exists."

@@ -92,6 +92,46 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-navigation-bindings-install-and-stay-local ()
+  "Navigation is native and a hot reload repairs every live binding."
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-mirror-last-snapshot
+         '(:input-region (:kind agent-chat :text "" :point 0 :revision "r"))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-min))
+          ;; Model the persistent keymap left behind by a previously loaded
+          ;; version, then exercise the same installer used by mode activation.
+          (keymap-unset tt-native-relay-mode-map "M-b" t)
+          (keymap-unset tt-native-relay-mode-map "M-f" t)
+          (tt-native-relay--install-bindings)
+          (dolist (binding '(("C-a" . tt-native-relay-beginning-of-line)
+                             ("C-e" . tt-native-relay-end-of-line)
+                             ("M-b" . tt-native-relay-backward-word)
+                             ("M-f" . tt-native-relay-forward-word)))
+            (should (eq (lookup-key tt-native-relay-mode-map
+                                    (kbd (car binding)))
+                        (cdr binding))))
+          (cl-letf (((symbol-function 'tt-mirror-send-event)
+                     (lambda (&rest _) (error "navigation left local path"))))
+            (mapc #'tt-native-relay--edit-event (string-to-list "one two"))
+            (tt-native-relay-beginning-of-line)
+            (tt-native-relay--edit-event ?X)
+            (tt-native-relay-end-of-line)
+            (tt-native-relay--edit-event ?Y)
+            (tt-native-relay-backward-word 1)
+            (should (= (plist-get tt-mirror--line-edit :point) 5))
+            (tt-native-relay-forward-word 1)
+            (should (= (plist-get tt-mirror--line-edit :point) 9))
+            (should (equal (plist-get tt-mirror--line-edit :text)
+                           "Xone twoY"))))
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-long-draft-does-not-repaint-per-character ()
   (let ((buffer (get-buffer-create "*tt-mirror*"))
         (tt-native-relay-idle-handover nil)
