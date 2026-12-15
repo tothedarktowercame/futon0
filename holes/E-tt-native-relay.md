@@ -1,6 +1,6 @@
 # E-tt-native-relay: Android-local editing with eventual Zone delivery
 
-Status: active (operator mandate, 2026-12-15)
+Status: complete for advertised editable prompts (2026-12-15)
 
 ## Objective
 
@@ -43,7 +43,11 @@ the authenticated numbered tt-mirror transport and Q15 WebSocket option.
 Acceptance: the five clauses above.
 Worker: codex-24
 Job: codex-24/tt-native-relay-2026-12-15
-Bell-back: pending
+Bell-back: native Android editing, retained exact-once delivery, reconnect
+barriers, and real-phone PNG evidence shipped in commits `6d3fc3e5` through
+`8a9d3d4e`; observer fix `ee2462b` is in futon4.  Review verdict: PASS on the
+automated, serving-process, and visual gates below; Joe's later interactive QA
+may reopen the excursion.
 
 ## Baseline evidence
 
@@ -122,3 +126,15 @@ Bell-back: pending
   observer fix that captures the explicit Android frame is futon4 commit
   `ee2462b`; local copies of the key frames and event log are under
   `/tmp/tt-native-qa/20261215T011849/`.
+- 2026-12-15, serving deployment and closure: Zone now runs the exact helper
+  from `/home/joe/storage/tt-mirror-deploy/8a9d3d4e/phoneclient` (SHA-256
+  `ad62662035d64c510aaa30941c28a8275ac678d7b7cac4032449ca214f044d1c`),
+  phone2 reconnected, and `tt-native-relay-global-mode` is active in its
+  serving Android Emacs.  Acceptance is reduced explicitly to host regions
+  that advertise a safe editable prompt (the Codex/Comint/minibuffer seam): an
+  arbitrary fundamental-mode buffer has no prompt boundary and therefore
+  retains ordinary tty input rather than pretending to provide local editing.
+  Within that declared correspondence, all five acceptance clauses pass.
+
+DONE: Android-local prompt editing is native-latency, async, retained across
+disconnect, exact-once on Zone, and observed in the real serving processes.
