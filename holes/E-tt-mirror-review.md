@@ -40,7 +40,15 @@ leaves the daemon alive; start/stop, rollback, busy C-g, parent death and all
 prior gates pass.
 Worker: codex-24
 Job: codex-24-takeover-2026-12-15/Q10a
-Bell-back: pending implementation commit and review verdict.
+Bell-back: f99cf7a2 implemented Q10a. Verdict: accepted after the pre-change
+ordinary-client and no-advice assertions failed, the first integration run
+exposed and fixed client-close notification, selected-frame restoration and
+asynchronous rollback sampling, and the final gates passed relay 196/196,
+mirror 7/7, phoneclient 9/9, check-parens on all three Elisp files,
+warning-free byte compilation and Python compilation. Reviewer continuity
+exception: codex-24 is completing Joe's transferred Excursion after claude-29
+exhausted usage. The implementation commit carries
+`Mission: E-tt-mirror-review`.
 
 Handoff: Q11-split-host-terminal-packages
 Spec: Give host and phone independent packages, keep the old name as a
@@ -225,7 +233,7 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
   inside a concurrent waiting eval. Recommendation: adopt it in a separate
   lifecycle packet, then remove P3's kill-terminal interception after the
   existing C-x C-c/busy-C-g/parent-death gates pass unchanged.
-- Q10a done (implementation pending commit): `phoneclient` starts and owns an
+- Q10a done (f99cf7a2): `phoneclient` starts and owns an
   `emacsclient -t` child on its pty slave. Host startup is a timer transaction
   so nested startup also works from `emacsclient --eval`; it restores the
   previously selected frame after discovering the client-owned tty frame.
