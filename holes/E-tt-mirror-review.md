@@ -10,6 +10,21 @@ similar.
 
 ## INSTANTIATE: recorded handoffs
 
+Handoff: Q11-split-host-terminal-packages
+Spec: Give host and phone independent packages, keep the old name as a
+compatibility loader, and make all host resources belong to a reversible minor
+mode.
+Acceptance: Each package lacks the other side's entry points, disabling host
+mode tears down resources, compatibility and all prior gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q11
+Bell-back: d4f23172 implemented Q11. Verdict: accepted after the split checks
+were absent/failing on the prior tree and post-fix gates passed relay 196/196,
+mirror 7/7, phoneclient 9/9, check-parens and warning-free compilation of all
+three Elisp entry files. Reviewer continuity exception: codex-24 is completing
+Joe's transferred Excursion after claude-29 exhausted usage. The commit carries
+`Mission: E-tt-mirror-review`.
+
 Handoff: Q13-single-keyboard-viewers
 Spec: Let several authenticated terminals view snapshots while phoneclient
 accepts KEY/SIZE from exactly one leased client id; requests require an explicit
@@ -150,6 +165,13 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q11 done: d4f23172. `tt-mirror-host.el` owns snapshots, server, pty helper and
+  their reversible global minor mode; `tt-mirror-terminal.el` owns rendering,
+  transport and phone UX, with only the small shared protocol helpers copied.
+  Loading either leaves the other side's entry points undefined. The old
+  `tt-mirror.el` is a compatibility loader. Disabling host mode runs the same
+  complete detach/frame/helper cleanup as explicit stop. After: relay 196/196,
+  mirror 7/7, phoneclient 9/9; all three files pass parens and compilation.
 - Q13 done: 3f3734bd. The first client id gets the keyboard lease; all clients
   still receive snapshots, but phoneclient itself rejects KEY and SIZE from a
   viewer. `tt-mirror-request-keyboard` records a request and
