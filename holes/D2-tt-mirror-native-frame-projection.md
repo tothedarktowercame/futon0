@@ -393,4 +393,4 @@ remote selection and reversible restoration to the original single local
 window.  Relay passed 209/209, mirror 7/7, phoneclient 10/10, check-parens and
 warning-fatal byte compilation passed for all four Lisp files.
 
-DONE: D2b commit to be recorded in the commit carrying this entry.
+DONE: D2b `524ce4f6c1185768dbc068cc9d7f2da9d43a012f`.
