@@ -10,6 +10,21 @@ similar.
 
 ## INSTANTIATE: recorded handoffs
 
+Handoff: Q13-single-keyboard-viewers
+Spec: Let several authenticated terminals view snapshots while phoneclient
+accepts KEY/SIZE from exactly one leased client id; requests require an explicit
+host grant.
+Acceptance: A viewer receives pictures but cannot type or resize, requesting
+does not transfer control, granting does, and all prior gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q13
+Bell-back: 3f3734bd implemented Q13. Verdict: accepted after all four pre-fix
+checks failed and post-fix gates passed relay 192/192, mirror 7/7,
+phoneclient 9/9, check-parens, warning-free byte compilation and Python
+compilation. Reviewer continuity exception: codex-24 is completing Joe's
+transferred Excursion after claude-29 exhausted usage. The commit carries
+`Mission: E-tt-mirror-review`.
+
 Handoff: Q12-snapshot-recording-replay
 Spec: Explicitly record display-sanitized full snapshots in private files and
 replay them through the ordinary terminal renderer, without tokens or hidden
@@ -135,6 +150,13 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q13 done: 3f3734bd. The first client id gets the keyboard lease; all clients
+  still receive snapshots, but phoneclient itself rejects KEY and SIZE from a
+  viewer. `tt-mirror-request-keyboard` records a request and
+  `tt-mirror-grant-keyboard` is the explicit host consent edge; transfer purges
+  queued bytes from the former owner. A disconnected owner is not silently
+  replaced. All four initial checks failed on 8752b5cd. After: relay 192/192,
+  mirror 7/7, phoneclient 9/9; parens and both compilations clean.
 - Q12 done: 7f1064c0. Explicit `tt-mirror-record-start` writes changed full
   display-sanitized snapshots and relative timings to a mode-600 file under
   `~/storage/tt-mirror-recordings`; stop-serving ends an active recording.
