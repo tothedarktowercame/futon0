@@ -472,3 +472,39 @@ projection contract.  Relay passed 214/214, mirror 7/7, phoneclient 10/10,
 check-parens and warning-fatal byte compilation passed.
 
 DONE: D2e `da4007c21a9b6e2b7471f15f07ff0c1a1b47b776`.
+
+### D2f -- native draft reconciliation per leaf
+
+Status: **DONE**, 2026-12-15.
+
+Editable native leaves now keep draft state in a table keyed by
+`(remote-window-id . input-region-revision)`, rather than in the former single
+`*tt-mirror*` line-edit slot.  Insertion, deletion, character/word/line motion,
+yank and undo mutate only that Android projection buffer in place.  RET turns
+the complete replacement plus submission into one numbered phoneclient item.
+An unacknowledged draft is reapplied after authoritative redraw and topology
+reconstruction; it retires only when its exact number is acknowledged or Zone
+already displays the submitted text.  A queued submission receives its durable
+number when the authenticated input channel reconnects.
+
+Draft identity survives reconstruction of a retained remote leaf.  A changed
+input revision or removal of the remote leaf records and reports an explicit
+conflict while retaining the draft table entry; it is never silently discarded
+or submitted against a different Zone object.  `tt-mirror-quit` clears the
+table deliberately.
+
+The repeated-topology gate also exposed two renderer defects hidden by earlier
+one-shot fixtures: an internal root combination window was passed where Emacs
+requires a live leaf, and frame-selection restoration could retain a deleted
+selected-window token.  Topology now collapses through a live leaf, reacquires
+the root, and persists selection by stable remote window id rather than an
+ephemeral local window object.  No frame selection is needed during apply.
+
+The focused witness performs insertion, `C-a`, forward deletion, `C-e`, DEL,
+a one-to-two-leaf topology change, atomic RET, ack 6 versus ack 7, revision
+conflict, leaf-removal conflict and queued reconnect numbering.  Relay passed
+217/217, mirror 7/7, phoneclient 10/10, check-parens and warning-fatal byte
+compilation passed.  Three ignored stale `.elc` test artifacts were explicitly
+removed so the gates resolve current source.
+
+DONE: D2f commit to be recorded in the commit carrying this entry.

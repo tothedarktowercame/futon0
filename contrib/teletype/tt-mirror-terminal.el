@@ -416,6 +416,12 @@ ordinary exact numbered key delivery and single-key prediction remain active."
   "Terminal-local prompt edit state, or nil.")
 (defvar tt-mirror--line-edit-timer nil
   "Timer which flushes `tt-mirror--line-edit' to the host.")
+(defvar tt-mirror-native--drafts (make-hash-table :test #'equal)
+  "Native leaf drafts keyed by (REMOTE-WINDOW-ID . REVISION).")
+(defvar-local tt-mirror-native--payload nil
+  "Last authoritative payload embodied by this native projection buffer.")
+(defvar-local tt-mirror-native--draft-key nil
+  "Key of the draft currently embodied by this native projection buffer.")
 
 (defvar-local tt-mirror--shown nil
   "Vector of the lines last drawn, for redrawing only what changed.")
@@ -1138,7 +1144,10 @@ the active local edit.  Return the number, `queued', or nil."
                        (eq (plist-get tt-mirror--line-edit :commit-n) 'queued))
               (setq tt-mirror--line-edit
                     (plist-put tt-mirror--line-edit :commit-n
-                               tt-mirror--sent))))
+                               tt-mirror--sent)))
+            (when (and bytes (listp (plist-get entry :line-edit)))
+              (tt-mirror-native--number-queued-draft
+               (plist-get entry :line-edit) tt-mirror--sent)))
         (setq tt-mirror--connected nil)))))
 
 (defun tt-mirror-send-event (event)
@@ -1328,6 +1337,171 @@ authoritative snapshot; reset the replacement origin and painted text from it."
    ((memq event (list ?\C-_ ?\C-/)) :undo)
    ((memq event (list ?\C-m 'return)) :return)))
 
+(defun tt-mirror-native--draft-for-window (window-id)
+  "Return (KEY . DRAFT) for WINDOW-ID, if one is retained."
+  (let (found)
+    (maphash (lambda (key draft)
+               (when (and (not found) (equal (car key) window-id))
+                 (setq found (cons key draft))))
+             tt-mirror-native--drafts)
+    found))
+
+(defun tt-mirror-native--mark-conflict (key draft reason)
+  "Retain DRAFT at KEY as a conflict with REASON."
+  (unless (plist-get draft :conflict)
+    (message "tt-mirror: native draft conflict in %s: %s" (car key) reason))
+  (puthash key (plist-put draft :conflict reason) tt-mirror-native--drafts))
+
+(defun tt-mirror-native-drafts-reconcile (snapshot)
+  "Reconcile keyed native drafts against authoritative SNAPSHOT."
+  (let ((acked (or (plist-get snapshot :acked) 0)) removals conflicts)
+    (maphash
+     (lambda (key draft)
+       (let* ((payload
+               (seq-find (lambda (candidate)
+                           (equal (plist-get candidate :id) (car key)))
+                         (plist-get snapshot :windows)))
+              (region (and payload (plist-get payload :input-region)))
+              (commit (plist-get draft :commit-n)))
+         (cond
+          ((not payload)
+           (push (list key draft "remote window was removed") conflicts))
+          ((and (integerp commit) (>= acked commit)) (push key removals))
+          ((and commit region
+                (equal (plist-get region :text) (plist-get draft :text)))
+           (push key removals))
+          ((and (not commit) region
+                (not (equal (plist-get region :revision) (cdr key))))
+           (push (list key draft "input revision changed on Zone") conflicts)))))
+     tt-mirror-native--drafts)
+    (dolist (key removals) (remhash key tt-mirror-native--drafts))
+    (dolist (conflict conflicts)
+      (apply #'tt-mirror-native--mark-conflict conflict))))
+
+(defun tt-mirror-native--restore-draft (buffer payload window)
+  "Reapply BUFFER's retained draft over authoritative PAYLOAD in WINDOW."
+  (when-let* ((entry (tt-mirror-native--draft-for-window
+                      (plist-get payload :id)))
+              (key (car entry))
+              (draft (cdr entry)))
+    (with-current-buffer buffer
+      (let* ((region (plist-get payload :input-region))
+             (start (or (and region
+                             (- (window-point window)
+                                (or (plist-get region :point) 0)))
+                        (plist-get draft :buffer-start)))
+             (painted (or (and region (plist-get region :text))
+                          (plist-get draft :base) ""))
+             (end (and start (+ start (length painted)))))
+        (when (and start end (<= (point-min) start end (point-max)))
+          (let ((inhibit-read-only t))
+            (delete-region start end)
+            (goto-char start)
+            (insert (plist-get draft :text))
+            (goto-char (+ start (min (plist-get draft :point)
+                                     (length (plist-get draft :text)))))
+            (set-window-point window (point))
+            (setq tt-mirror-native--draft-key key)
+            (puthash key (plist-put draft :buffer-start start)
+                     tt-mirror-native--drafts)))))))
+
+(defun tt-mirror-native--start-draft ()
+  "Start a keyed draft in the current native projection leaf."
+  (let* ((payload tt-mirror-native--payload)
+         (region (and payload (plist-get payload :input-region)))
+         (key (and region
+                   (cons (plist-get payload :id)
+                         (plist-get region :revision)))))
+    (when (and key (stringp (plist-get region :text))
+               (not (string-match-p "\n" (plist-get region :text))))
+      (let ((draft (list :text (plist-get region :text)
+                         :base (plist-get region :text)
+                         :point (plist-get region :point)
+                         :buffer-start (- (point) (plist-get region :point))
+                         :undo nil)))
+        (puthash key draft tt-mirror-native--drafts)
+        (setq tt-mirror-native--draft-key key)
+        draft))))
+
+(defun tt-mirror-native--submit-draft (key draft)
+  "Atomically submit DRAFT at KEY, returning non-nil when accepted."
+  (let* ((events (append
+                  (list ?\C-e)
+                  (make-list (length (plist-get draft :base))
+                             (aref (kbd "DEL") 0))
+                  (string-to-list (plist-get draft :text)) (list ?\C-m)))
+         (bytes (apply #'concat (mapcar #'tt-mirror-encode events)))
+         (commit (tt-mirror--submit-bytes bytes key)))
+    (when commit
+      (puthash key (plist-put draft :commit-n commit) tt-mirror-native--drafts)
+      t)))
+
+(defun tt-mirror-native--apply-draft-operation (operation)
+  "Apply local draft OPERATION in the current native leaf buffer."
+  (let* ((key (or tt-mirror-native--draft-key
+                  (progn (tt-mirror-native--start-draft)
+                         tt-mirror-native--draft-key)))
+         (draft (and key (gethash key tt-mirror-native--drafts))))
+    (when (and draft (not (plist-get draft :conflict))
+               (not (plist-get draft :commit-n)))
+      (if (eq operation :return)
+          (tt-mirror-native--submit-draft key draft)
+        (let* ((start (plist-get draft :buffer-start))
+               (old-text (plist-get draft :text))
+               (old-point (plist-get draft :point))
+               (end (+ start (length old-text)))
+               (before-size (buffer-size))
+               (undo (cons (cons old-text old-point) (plist-get draft :undo)))
+               (inhibit-read-only t))
+          (goto-char (+ start old-point))
+          (pcase operation
+            (`(:insert . ,char) (insert (char-to-string char)))
+            (:delete-backward
+             (when (> (point) start) (delete-region (1- (point)) (point))))
+            (:delete-forward
+             (when (< (point) end) (delete-region (point) (1+ (point)))))
+            (:kill-line (when (< (point) end) (kill-region (point) end)))
+            (:backward (when (> (point) start) (backward-char 1)))
+            (:forward (when (< (point) end) (forward-char 1)))
+            (:beginning (goto-char start))
+            (:end (goto-char end))
+            (:backward-word
+             (goto-char (+ start (tt-mirror--line-edit-move-word
+                                  old-point -1 old-text))))
+            (:forward-word
+             (goto-char (+ start (tt-mirror--line-edit-move-word
+                                  old-point 1 old-text))))
+            (:delete-backward-word
+             (let ((before (tt-mirror--line-edit-move-word
+                            old-point -1 old-text)))
+               (delete-region (+ start before) (point))))
+            (:yank (insert (condition-case nil (current-kill 0 t) (error ""))))
+            (:undo
+             (when-let* ((prior (car (plist-get draft :undo))))
+               (delete-region start end)
+               (goto-char start) (insert (car prior))
+               (goto-char (+ start (cdr prior)))
+               (setq undo (cdr (plist-get draft :undo))))))
+          (let* ((new-end (+ end (- (buffer-size) before-size)))
+                 (new-text (buffer-substring-no-properties start new-end)))
+            (setq draft (plist-put draft :text new-text)
+                  draft (plist-put draft :point (- (point) start))
+                  draft (plist-put draft :undo undo))
+            (puthash key draft tt-mirror-native--drafts)
+            t))))))
+
+(defun tt-mirror-native-draft-event (event)
+  "Handle EVENT in a native projection draft; return non-nil if owned."
+  (when-let* ((operation (tt-mirror--line-edit-operation event)))
+    (tt-mirror-native--apply-draft-operation operation)))
+
+(defun tt-mirror-native--number-queued-draft (key number)
+  "Assign reconnect NUMBER to the queued native draft at KEY."
+  (when-let* ((draft (gethash key tt-mirror-native--drafts)))
+    (when (eq (plist-get draft :commit-n) 'queued)
+      (puthash key (plist-put draft :commit-n number)
+               tt-mirror-native--drafts))))
+
 (defun tt-mirror--start-line-edit ()
   "Start local editing from the current snapshot prompt, if safe."
   (let* ((region (tt-mirror--snapshot-input-region))
@@ -1484,6 +1658,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
       (tt-mirror--mouse-event ev))
      ((memq (car-safe ev) '(touchscreen-begin touchscreen-update mouse-movement))
       nil)
+     ((tt-mirror-native-draft-event ev) t)
      ((tt-mirror--line-edit-event ev) t)
      (t (tt-mirror-send-event ev)))))
 
@@ -1903,6 +2078,7 @@ replaced, and kill the mirror's buffers: a picture of the host left on
 screen read as still being attached (2026-12-14)."
   (interactive)
   (tt-mirror--cancel-line-edit)
+  (clrhash tt-mirror-native--drafts)
   (let ((mirror (get-buffer "*tt-mirror*")))
     (when mirror
       (dolist (w (get-buffer-window-list mirror nil t))

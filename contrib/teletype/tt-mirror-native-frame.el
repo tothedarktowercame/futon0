@@ -62,6 +62,10 @@
         (set-window-point window (point))
         (set-window-start window (point-min) t)))
     (set-window-parameter window 'tt-mirror-remote-window-id id)
+    (with-current-buffer buffer
+      (setq-local tt-mirror-native--payload payload)
+      (when (fboundp 'tt-mirror-native--restore-draft)
+        (tt-mirror-native--restore-draft buffer payload window)))
     (when (fboundp 'tt-mirror-native-input-mode)
       (with-current-buffer buffer (tt-mirror-native-input-mode 1)))
     window))
@@ -184,11 +188,13 @@ projection-buffer changes are rolled back together if embodiment fails."
   (tt-mirror-model-validate-frame snapshot)
   (unless (frame-live-p frame) (error "tt-mirror: projection frame is dead"))
   (let* ((root (frame-root-window frame))
+         (anchor (car (window-list frame 'no-minibuf)))
          (window-checkpoint (window-state-get root t))
          (previous-selected-id
-          (window-parameter (frame-selected-window frame)
-                            'tt-mirror-remote-window-id))
-         (previous-selected-buffer (window-buffer (frame-selected-window frame)))
+          (frame-parameter frame 'tt-mirror-projection-selected-window-id))
+         (previous-selected-buffer
+          (cdr (assoc previous-selected-id
+                      (frame-parameter frame 'tt-mirror-projection-leaves))))
          (previous-saved (frame-parameter frame 'tt-mirror-saved-window-state))
          (previous-key (frame-parameter frame 'tt-mirror-projection-key))
          (minibuffer-window (minibuffer-window frame))
@@ -207,23 +213,28 @@ projection-buffer changes are rolled back together if embodiment fails."
          (buffer-checkpoints
           (mapcar (lambda (entry)
                     (tt-mirror-native--buffer-checkpoint (cdr entry)))
-                  previous-leaves)))
+                  previous-leaves))
+         selected-window)
     (condition-case error-data
         (progn
-          (with-selected-frame frame
-            (delete-other-windows root)
-            (tt-mirror-native--draw-node frame root snapshot
-                                         (plist-get snapshot :tree))
-            (let ((selected (plist-get snapshot :selected-window-id)))
-              (when selected
-                (select-window
-                 (or (seq-find
-                      (lambda (window)
-                        (equal (window-parameter
-                                window 'tt-mirror-remote-window-id)
-                               selected))
-                      (window-list frame 'no-minibuf))
-                     (error "tt-mirror: selected projection leaf is absent"))))))
+          (when (fboundp 'tt-mirror-native-drafts-reconcile)
+            (tt-mirror-native-drafts-reconcile snapshot))
+          (delete-other-windows anchor)
+          (setq root (frame-root-window frame))
+          (tt-mirror-native--draw-node frame root snapshot
+                                       (plist-get snapshot :tree))
+          (let ((selected (plist-get snapshot :selected-window-id)))
+            (when selected
+              (setq selected-window
+                    (or (seq-find
+                         (lambda (window)
+                           (equal (window-parameter
+                                   window 'tt-mirror-remote-window-id)
+                                  selected))
+                         (window-list frame 'no-minibuf))
+                        (error "tt-mirror: selected projection leaf is absent")))))
+          (when selected-window
+            (set-frame-selected-window frame selected-window 'norecord))
           (tt-mirror-native--draw-minibuffer frame snapshot)
           (unless previous-saved
             (set-frame-parameter frame 'tt-mirror-saved-window-state
@@ -234,6 +245,8 @@ projection-buffer changes are rolled back together if embodiment fails."
           (set-frame-parameter frame 'tt-mirror-projection-key
                                (cons (plist-get snapshot :host-id)
                                      (plist-get snapshot :frame-id)))
+          (set-frame-parameter frame 'tt-mirror-projection-selected-window-id
+                               (plist-get snapshot :selected-window-id))
           (tt-mirror-native--discard-stale-leaves frame previous-leaves)
           snapshot)
       (error
@@ -247,6 +260,8 @@ projection-buffer changes are rolled back together if embodiment fails."
          (set-frame-parameter frame 'tt-mirror-projection-leaves
                               previous-leaves)
          (set-frame-parameter frame 'tt-mirror-projection-key previous-key)
+         (set-frame-parameter frame 'tt-mirror-projection-selected-window-id
+                              previous-selected-id)
          (set-frame-parameter frame 'tt-mirror-saved-window-state
                               previous-saved)
          (let ((current-minibuffer
@@ -268,8 +283,9 @@ projection-buffer changes are rolled back together if embodiment fails."
                                    previous-minibuffer-height
                                    previous-minibuffer-height)
            (error nil))
-         (with-selected-frame frame
-           (delete-other-windows root)
+         (let (restored-window)
+           (delete-other-windows (car (window-list frame 'no-minibuf)))
+           (setq root (frame-root-window frame))
            (window-state-put window-checkpoint root 'safe)
            (dolist (entry previous-leaves)
              (let ((window
@@ -280,15 +296,16 @@ projection-buffer changes are rolled back together if embodiment fails."
                  (set-window-parameter window 'tt-mirror-remote-window-id
                                        (car entry)))))
            (when previous-selected-id
-             (let ((window
-                    (seq-find
-                     (lambda (candidate)
-                       (eq (window-buffer candidate) previous-selected-buffer))
-                     (window-list frame 'no-minibuf))))
-               (when window
-                 (set-window-parameter window 'tt-mirror-remote-window-id
-                                       previous-selected-id)
-                 (select-window window))))))
+             (setq restored-window
+                   (seq-find
+                    (lambda (candidate)
+                      (eq (window-buffer candidate) previous-selected-buffer))
+                    (window-list frame 'no-minibuf))))
+           (when restored-window
+             (set-window-parameter restored-window
+                                   'tt-mirror-remote-window-id
+                                   previous-selected-id)
+             (set-frame-selected-window frame restored-window 'norecord))))
        (signal (car error-data) (cdr error-data))))))
 
 (defun tt-mirror-native-detach-frame (&optional frame)
@@ -312,6 +329,7 @@ projection-buffer changes are rolled back together if embodiment fails."
     (set-frame-parameter frame 'tt-mirror-saved-window-state nil)
     (set-frame-parameter frame 'tt-mirror-projection-leaves nil)
     (set-frame-parameter frame 'tt-mirror-projection-key nil)
+    (set-frame-parameter frame 'tt-mirror-projection-selected-window-id nil)
     (set-frame-parameter frame 'tt-mirror-projection-minibuffer-buffer nil)
     (set-frame-parameter frame 'tt-mirror-saved-minibuffer-buffer nil)
     frame))
