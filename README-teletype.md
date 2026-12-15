@@ -449,6 +449,9 @@ and revision reconciliation.  Printable characters, DEL, RET, character motion
 and beginning/end-of-line update the local input region first.  By default the
 draft remains entirely phone-local until RET; unlike experimental line mode, a
 thinking pause does not begin a handover that can block the next character.
+Ordinary insertion, deletion and motion mutate the Android buffer in place;
+they do not delete and repaint the whole draft on every command.  Incoming
+authoritative snapshots remain the only path that reconciles/repaints it.
 `tt-native-relay-idle-handover` non-nil restores idle submission.  RET encodes
 the complete prompt replacement and submission as one atomic numbered
 phoneclient item.  It can remain queued across a disconnect; once sent, its

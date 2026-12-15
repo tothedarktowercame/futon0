@@ -72,3 +72,10 @@ Bell-back: pending
   RET now encodes a whole local prompt replacement as one atomic numbered item,
   including while initially disconnected.  Focused tests pass 16/16; relay,
   mirror, phoneclient and Agency gates all pass.
+- 2026-12-15, native mutation seam: insertion, DEL, character/word/line motion,
+  yank and undo now mutate the writable Android indirect buffer directly.
+  Ordinary commands no longer delete/reinsert the whole draft.  A 1,000 insert
+  + 500 delete retained workload performs zero full-draft refreshes and
+  completes in 68 ms in the batch witness; focused tests pass 17/17.  Snapshot
+  reconciliation remains deliberately separate and may repaint only when host
+  authority actually arrives.

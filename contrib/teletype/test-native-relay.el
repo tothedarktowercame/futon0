@@ -29,7 +29,7 @@
   (let ((tt-native-relay-idle-handover nil)
         (tt-mirror--line-edit-timer (run-at-time 60 nil #'ignore)))
     (unwind-protect
-        (cl-letf (((symbol-function 'tt-mirror--line-edit-event)
+        (cl-letf (((symbol-function 'tt-native-relay--native-operation)
                    (lambda (_event) t))
                   ((symbol-function 'tt-native-relay--sync-point) #'ignore))
           (tt-native-relay--edit-event ?H)
@@ -58,6 +58,32 @@
             (should (equal (buffer-string) "H"))
             (tt-native-relay--edit-event (aref (kbd "DEL") 0))
             (should (equal (buffer-string) ""))))
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
+(ert-deftest tt-native-relay-long-draft-does-not-repaint-per-character ()
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-mirror-last-snapshot
+         '(:input-region (:kind comint :text "" :point 0 :revision "r")))
+        (refreshes 0))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-min))
+          (cl-letf (((symbol-function 'tt-mirror--line-edit-refresh)
+                     (lambda (&rest _) (cl-incf refreshes)))
+                    ((symbol-function 'tt-native-relay--sync-point) #'ignore))
+            (dotimes (_ 1000) (tt-native-relay--edit-event ?x))
+            (dotimes (_ 500)
+              (tt-native-relay--edit-event (aref (kbd "DEL") 0)))
+            (should (= refreshes 0))
+            (should (= (length (buffer-string)) 500))
+            (should (equal (plist-get tt-mirror--line-edit :text)
+                           (make-string 500 ?x)))
+            (should (= (plist-get tt-mirror--line-edit :point) 500))))
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 

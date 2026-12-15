@@ -114,12 +114,72 @@ so a thinking pause cannot put the next character behind an in-flight commit."
   (when tt-native-relay-global-mode
     (tt-native-relay--sync-point)))
 
+(defun tt-native-relay--native-operation (operation)
+  "Apply line-edit OPERATION directly in the Android buffer.
+Return non-nil when the operation was owned locally.  Unlike the generic
+mirror predictor, this mutates the Emacs buffer in place and never repaints the
+whole draft for an ordinary insertion, deletion, or motion."
+  (when (and tt-mirror-line-mode-enabled operation
+             (not (eq operation :return))
+             (not (and tt-mirror--line-edit
+                       (plist-get tt-mirror--line-edit :commit-n)))
+             (or tt-mirror--line-edit (tt-mirror--start-line-edit)))
+    (let* ((start (plist-get tt-mirror--line-edit :buffer-start))
+           (old-text (plist-get tt-mirror--line-edit :text))
+           (old-point (plist-get tt-mirror--line-edit :point))
+           (end (and start (+ start (length old-text)))))
+      (when (and start end (<= (point-min) start (point) end (point-max)))
+        (let ((inhibit-read-only t)
+              (before-size (buffer-size))
+              (undo (cons (cons old-text old-point)
+                          (plist-get tt-mirror--line-edit :undo))))
+          (pcase operation
+            (`(:insert . ,char) (insert (char-to-string char)))
+            (:delete-backward
+             (when (> (point) start) (delete-region (1- (point)) (point))))
+            (:backward (when (> (point) start) (backward-char 1)))
+            (:forward (when (< (point) end) (forward-char 1)))
+            (:beginning (goto-char start))
+            (:end (goto-char end))
+            (:backward-word
+             (goto-char (+ start (tt-mirror--line-edit-move-word
+                                  (- (point) start) -1 old-text))))
+            (:forward-word
+             (goto-char (+ start (tt-mirror--line-edit-move-word
+                                  (- (point) start) 1 old-text))))
+            (:yank (insert (condition-case nil (current-kill 0 t) (error ""))))
+            (:undo
+             (let ((prior (car (plist-get tt-mirror--line-edit :undo))))
+               (when prior
+                 (delete-region start (+ start (length old-text)))
+                 (goto-char start)
+                 (insert (car prior))
+                 (goto-char (+ start (cdr prior)))
+                 (setq undo (cdr (plist-get tt-mirror--line-edit :undo)))))))
+          (let* ((new-end (+ end (- (buffer-size) before-size)))
+                 (new-text (buffer-substring-no-properties start new-end)))
+            (setq tt-mirror--line-edit
+                  (plist-put tt-mirror--line-edit :text new-text))
+            (setq tt-mirror--line-edit
+                  (plist-put tt-mirror--line-edit :painted new-text))
+            (setq tt-mirror--line-edit
+                  (plist-put tt-mirror--line-edit :point (- (point) start)))
+            (setq tt-mirror--line-edit
+                  (plist-put tt-mirror--line-edit :undo undo))
+            (tt-mirror--cursor-at (point))
+            (when tt-native-relay-idle-handover
+              (tt-mirror--line-edit-schedule))
+            t))))))
+
 (defun tt-native-relay--edit-event (event)
   "Apply EVENT through tt-mirror's authoritative local line editor."
   ;; During an idle handover the line editor intentionally refuses to start
   ;; from its still-stale snapshot.  Ordinary tt-mirror falls back to the exact
   ;; event path here; the indirect view must do the same, especially for RET.
-  (let ((owned (tt-mirror--line-edit-event event)))
+  (let* ((operation (tt-mirror--line-edit-operation event))
+         (owned (if (eq operation :return)
+                    (tt-mirror--line-edit-event event)
+                  (tt-native-relay--native-operation operation))))
     (unless owned (tt-mirror-send-event event))
     (when (and owned (not tt-native-relay-idle-handover)
                (not (memq event (list ?\C-m 'return))))
@@ -161,16 +221,14 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   (tt-native-relay--move-and-send #'forward-char ?\C-f count))
 
 (defun tt-native-relay-beginning-of-line ()
-  "Move to beginning of line locally and on the host."
+  "Move to beginning of the local draft."
   (interactive)
-  (beginning-of-line)
-  (tt-native-relay--send ?\C-a))
+  (tt-native-relay--edit-event ?\C-a))
 
 (defun tt-native-relay-end-of-line ()
-  "Move to end of line locally and on the host."
+  "Move to end of the local draft."
   (interactive)
-  (end-of-line)
-  (tt-native-relay--send ?\C-e))
+  (tt-native-relay--edit-event ?\C-e))
 
 (defvar-keymap tt-native-relay-mode-map
   :doc "Keymap for `tt-native-relay-mode'."
