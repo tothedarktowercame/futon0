@@ -86,6 +86,12 @@
 (defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
 (defvar tt-mirror--phoneclient-stopping nil
   "Non-nil while deliberately tearing down the owned helper and frame.")
+(defvar tt-mirror-agency-url nil
+  "Agency WebSocket URL for the optional Q15 relay, or nil for TCP/SSH.")
+(defvar tt-mirror-agency-room-function
+  (lambda (port) (format "tt-mirror-%d" port))
+  "Function mapping a mirror PORT to its Agency relay room name.")
+(defvar tt-mirror--agency-bridge nil "Owned host-side Agency bridge process.")
 (defvar tt-mirror--keyboard-owner nil "Client id holding the input lease.")
 (defvar tt-mirror--keyboard-requests nil "Viewer client ids awaiting a grant.")
 
@@ -1091,6 +1097,7 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
   "Stop serving and stop an owned `phoneclient', if any."
   (interactive)
   (tt-mirror--stop-serving)
+  (tt-mirror--stop-agency-bridge)
   (tt-mirror--stop-phoneclient)
   (setq tt-mirror-host-mode nil))
 
@@ -1112,6 +1119,11 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
                                              buffer-file-name)))
   "The packaged helper that owns and drains the mirror pty.")
 
+(defconst tt-mirror--agency-bridge-program
+  (expand-file-name "tt-mirror-agency"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "The packaged stdlib-only Agency stream bridge.")
+
 (defvar tt-mirror--phoneclient nil "The pty-owning helper process.")
 (defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
 (defvar tt-mirror--phoneclient-socket nil "Its Unix control socket path.")
@@ -1123,6 +1135,63 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
   "Compatibility alias for `tt-mirror--phoneclient'.")
 (defvar tt-mirror--mouse-terminal nil
   "Mirror tty terminal on which xterm mouse decoding was installed.")
+
+(defun tt-mirror--agency-bridge-filter (proc string)
+  "Notice readiness lines from host Agency bridge PROC."
+  (let ((text (concat (or (process-get proc 'partial) "") string)))
+    (while (string-match "\\`\\([^\n]+\\)\n" text)
+      (when (equal (match-string 1 text) "READY")
+        (process-put proc 'ready t))
+      (setq text (substring text (match-end 0))))
+    (process-put proc 'partial text)))
+
+(defun tt-mirror--agency-bridge-sentinel (proc event)
+  "Stop mirroring when owned Agency bridge PROC exits unexpectedly."
+  (when (and (eq proc tt-mirror--agency-bridge)
+             (not (process-live-p proc))
+             (not tt-mirror--phoneclient-starting)
+             (not tt-mirror--phoneclient-stopping))
+    (message "tt-mirror: Agency bridge exited (%s); stopped mirroring"
+             (string-trim event))
+    (setq tt-mirror--agency-bridge nil)
+    (tt-mirror-stop)))
+
+(defun tt-mirror--stop-agency-bridge ()
+  "Stop exactly the owned host Agency bridge, if any."
+  (let ((proc tt-mirror--agency-bridge))
+    (setq tt-mirror--agency-bridge nil)
+    (when (process-live-p proc)
+      (set-process-sentinel proc #'ignore)
+      (ignore-errors (process-send-eof proc))
+      (let ((until (+ (float-time) 1.0)))
+        (while (and (process-live-p proc) (< (float-time) until))
+          (accept-process-output proc 0.05)))
+      (when (process-live-p proc) (ignore-errors (delete-process proc))))))
+
+(defun tt-mirror--start-agency-bridge (port token-file input-socket)
+  "Start and await the host Agency bridge for PORT."
+  (unless (file-executable-p tt-mirror--agency-bridge-program)
+    (error "not executable: %s" tt-mirror--agency-bridge-program))
+  (let ((proc (make-process
+               :name "tt-mirror-agency-host"
+               :command (list tt-mirror--agency-bridge-program "host"
+                              "--url" tt-mirror-agency-url
+                              "--room" (funcall tt-mirror-agency-room-function port)
+                              "--token-file" token-file
+                              "--snapshot-port" (number-to-string port)
+                              "--input-socket" input-socket)
+               :connection-type 'pipe :coding 'utf-8 :noquery t
+               :stderr (get-buffer-create "*tt-agency-host*")
+               :filter #'tt-mirror--agency-bridge-filter
+               :sentinel #'tt-mirror--agency-bridge-sentinel)))
+    (setq tt-mirror--agency-bridge proc)
+    (let ((until (+ (float-time) 7.0)))
+      (while (and (process-live-p proc) (not (process-get proc 'ready))
+                  (< (float-time) until))
+        (accept-process-output proc 0.05)))
+    (unless (and (process-live-p proc) (process-get proc 'ready))
+      (error "Agency bridge did not become ready"))
+    proc))
 
 (defun tt-mirror-phoneclient-socket (port)
   "Return the private `phoneclient' control socket for PORT."
@@ -1512,6 +1581,9 @@ slave tty, so C-x C-c closes that frame without host-wide advice."
                         :family 'local :service input-socket
                         :coding 'binary :noquery t)))
             (delete-process probe))
+          (when tt-mirror-agency-url
+            (setq stage "Agency relay bridge")
+            (tt-mirror--start-agency-bridge port token-file input-socket))
           (setq tt-mirror--phoneclient-starting nil)
           frame)
       (error

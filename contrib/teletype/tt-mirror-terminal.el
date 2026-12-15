@@ -824,8 +824,31 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 (defvar tt-mirror-ssh-host "zone"
   "ssh host the tunnel and token fetch use; nil means a direct connection.")
 
+(defvar tt-mirror-agency-url nil
+  "Agency WebSocket URL for the optional Q15 relay, or nil for SSH.")
+
+(defvar tt-mirror-agency-room-function
+  (lambda (port) (format "tt-mirror-%d" port))
+  "Function mapping a mirror PORT to its Agency relay room name.")
+
+(defconst tt-mirror--agency-bridge-program
+  (expand-file-name "tt-mirror-agency"
+                    (file-name-directory (or load-file-name buffer-file-name)))
+  "The packaged stdlib-only Agency stream bridge.")
+
 (defvar tt-mirror-input-port-offset 10000
   "Offset from the snapshot port for the tunnel's local input port.")
+
+(defvar tt-mirror-agency-local-port-offset 0
+  "Offset for Agency bridge listeners, useful for same-host private tests.")
+
+(defun tt-mirror--snapshot-local-port (port)
+  "Return the local snapshot listener corresponding to logical PORT."
+  (let ((local (+ port (if tt-mirror-agency-url
+                           tt-mirror-agency-local-port-offset 0))))
+    (unless (<= 1 local 65535)
+      (error "tt-mirror: local snapshot port out of range: %d" local))
+    local))
 
 (defvar tt-mirror-remote-cache-directory "/home/joe/.cache/tt-mirror"
   "Absolute cache directory on `tt-mirror-ssh-host'.")
@@ -835,7 +858,8 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 
 (defun tt-mirror--input-local-port (port)
   "Return the local TCP port forwarding input for snapshot PORT."
-  (let ((input-port (+ port tt-mirror-input-port-offset)))
+  (let ((input-port (+ (tt-mirror--snapshot-local-port port)
+                       tt-mirror-input-port-offset)))
     (unless (<= 1 input-port 65535)
       (error "tt-mirror: input tunnel port out of range: %d" input-port))
     input-port))
@@ -847,7 +871,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 
 (defun tt-mirror--open-input-default (port)
   "Open the direct input transport for snapshot PORT."
-  (if (and tt-mirror--want tt-mirror-ssh-host)
+  (if (and tt-mirror--want (or tt-mirror-agency-url tt-mirror-ssh-host))
       (open-network-stream "tt-mirror-input" nil "localhost"
                            (tt-mirror--input-local-port port))
     (make-network-process
@@ -886,7 +910,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 (defun tt-mirror--start-input (token client-id port)
   "Open and authenticate direct input for TOKEN CLIENT-ID and PORT."
   (tt-mirror--close-input)
-  (condition-case nil
+  (condition-case err
       (let ((proc (funcall tt-mirror-input-open-function port)))
         (set-process-coding-system proc 'binary 'binary)
         (set-process-query-on-exit-flag proc nil)
@@ -896,7 +920,10 @@ it as `browse-url' to follow the phone's normal browser configuration.")
         (when tt-mirror--connected
           (run-at-time 0 nil #'tt-mirror--flush-queued-events))
         proc)
-    (error (tt-mirror--input-lost) nil)))
+    (error
+     (message "tt-mirror: input channel failed: %s" (error-message-string err))
+     (tt-mirror--input-lost)
+     nil)))
 
 (defvar tt-mirror-token-fetch-function #'tt-mirror--fetch-token
   "Function called with SSH-HOST and PORT to obtain the current token.
@@ -939,7 +966,8 @@ different local file.")
   ;; the tunnel is down, while the (blocking) fetch would wait on the network
   ;; at every retry.
   (let* ((ssh-host (and tt-mirror--want tt-mirror-ssh-host))
-         (proc (open-network-stream "tt-mirror-client" nil host port))
+         (proc (open-network-stream "tt-mirror-client" nil host
+                                    (tt-mirror--snapshot-local-port port)))
          (token (condition-case err
                     (funcall tt-mirror-token-fetch-function ssh-host port)
                   (error (delete-process proc)
@@ -1432,7 +1460,7 @@ authority boundary: ordinary keys there never enter the mirror transport."
 ;;;; Terminal side: staying connected
 ;;;
 ;;; A phone drops connections whenever the network changes or Android
-;;; pauses the app.  `tt-mirror-start' keeps an ssh tunnel and the mirror
+;;; pauses the app.  `tt-mirror-start' keeps its transport and the mirror
 ;;; connection up, restarting either one when it dies, until
 ;;; `tt-mirror-quit'.
 
@@ -1448,7 +1476,7 @@ The host frame has its own; the line is better given to the mirror.")
   "(FRAME . MENU-BAR-LINES) to restore on `tt-mirror-quit'.")
 
 (defun tt-mirror--tunnel-sentinel (proc _event)
-  "Report a quick failed ssh PROC once, then schedule a retry."
+  "Report a quick failed transport PROC once, then schedule a retry."
   (unless (process-live-p proc)
     (let* ((buffer (process-buffer proc))
            (start (or (process-get proc 'tt-mirror-output-start) 1))
@@ -1465,7 +1493,9 @@ The host frame has its own; the line is better given to the mirror.")
                  (not (string-empty-p (string-trim (or output ""))))
                  (not tt-mirror--tunnel-failure-reported))
         (setq tt-mirror--tunnel-failure-reported t)
-        (message "tt-mirror: ssh tunnel failed; see *tt-tunnel*")))
+        (message (if (process-get proc 'tt-mirror-agency)
+                     "tt-mirror: Agency bridge failed; see *tt-tunnel*"
+                   "tt-mirror: ssh tunnel failed; see *tt-tunnel*"))))
     (tt-mirror--schedule-retry)))
 
 (defun tt-mirror--ssh-arguments ()
@@ -1479,12 +1509,46 @@ The host frame has its own; the line is better given to the mirror.")
                      (tt-mirror--remote-input-socket tt-mirror--port))
         tt-mirror-ssh-host))
 
+(defun tt-mirror--agency-arguments ()
+  "Return arguments for the local terminal Agency bridge."
+  (list "terminal"
+        "--url" tt-mirror-agency-url
+        "--room" (funcall tt-mirror-agency-room-function tt-mirror--port)
+        "--snapshot-port" (number-to-string
+                            (tt-mirror--snapshot-local-port tt-mirror--port))
+        "--input-port" (number-to-string
+                         (tt-mirror--input-local-port tt-mirror--port))))
+
+(defun tt-mirror--agency-tunnel-filter (proc string)
+  "Record Agency bridge readiness from PROC while retaining its output."
+  (when (buffer-live-p (process-buffer proc))
+    (with-current-buffer (process-buffer proc)
+      (let ((moving (= (point) (process-mark proc))))
+        (save-excursion
+          (goto-char (process-mark proc))
+          (insert string)
+          (set-marker (process-mark proc) (point)))
+        (when moving (goto-char (process-mark proc))))))
+  (when (string-match-p "READY" string)
+    (process-put proc 'tt-mirror-ready t)
+    (when tt-mirror--want (run-at-time 0 nil #'tt-mirror--ensure))))
+
 (defun tt-mirror--start-tunnel ()
-  "Start the ssh tunnel to `tt-mirror-ssh-host'."
-  (let ((proc (apply #'start-process
-                     "tt-tunnel" "*tt-tunnel*" "ssh"
-                     (tt-mirror--ssh-arguments))))
+  "Start the selected SSH or Agency transport process."
+  (let* ((agency? (stringp tt-mirror-agency-url))
+         (program (if agency? tt-mirror--agency-bridge-program "ssh"))
+         (arguments (if agency? (tt-mirror--agency-arguments)
+                      (tt-mirror--ssh-arguments)))
+         (proc (if agency?
+                   (make-process
+                    :name "tt-tunnel" :buffer "*tt-tunnel*"
+                    :command (cons program arguments)
+                    :filter #'tt-mirror--agency-tunnel-filter
+                    :noquery t)
+                 (apply #'start-process
+                        "tt-tunnel" "*tt-tunnel*" program arguments))))
     (set-process-query-on-exit-flag proc nil)
+    (process-put proc 'tt-mirror-agency agency?)
     (process-put proc 'tt-mirror-started-at (float-time))
     (process-put proc 'tt-mirror-output-start
                  (with-current-buffer (process-buffer proc) (point-max)))
@@ -1507,10 +1571,13 @@ The host frame has its own; the line is better given to the mirror.")
   "Bring up whichever of the tunnel and the connection is down."
   (setq tt-mirror--retry-timer nil)
   (when tt-mirror--want
-    (when (and tt-mirror-ssh-host
+    (when (and (or tt-mirror-agency-url tt-mirror-ssh-host)
                (not (process-live-p (get-process "tt-tunnel"))))
       (tt-mirror--start-tunnel))
-    (unless (process-live-p tt-mirror--connection)
+    (unless (or (process-live-p tt-mirror--connection)
+                (let ((transport (get-process "tt-tunnel")))
+                  (and tt-mirror-agency-url
+                       (not (process-get transport 'tt-mirror-ready)))))
       (condition-case nil
           (let ((proc (tt-mirror-connect "localhost" tt-mirror--port)))
             (setq tt-mirror--tunnel-failure-reported nil)
@@ -1520,8 +1587,8 @@ The host frame has its own; the line is better given to the mirror.")
 
 (defun tt-mirror-start (&optional port)
   "Mirror and type into the host on PORT, staying connected.
-Opens an ssh tunnel to `tt-mirror-ssh-host', shows *tt-mirror* with
-input on, and reconnects whenever the tunnel or connection drops."
+Opens the configured Agency bridge or ssh tunnel, shows *tt-mirror* with input
+on, and reconnects whenever the transport or connection drops."
   (interactive (list (read-number "Port: " tt-mirror-default-port)))
   (unless tt-mirror-navigation-mode
     (setq tt-mirror--local-c-bracket-binding (key-binding (kbd "C-]"))))

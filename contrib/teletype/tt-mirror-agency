@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""Bridge tt-mirror's local stream protocols through Agency WebSockets.
+
+The host mode stays outside Emacs's Lisp event loop: Agency input is copied to
+phoneclient's Unix socket, preserving busy C-g.  The terminal mode presents the
+same two localhost TCP streams that the existing terminal already uses.
+"""
+
+import argparse
+import base64
+import hashlib
+import ipaddress
+import json
+import os
+import queue
+import re
+import socket
+import ssl
+import struct
+import sys
+import threading
+import urllib.parse
+
+MAX_FRAME = 2 * 1024 * 1024 + 65536
+HELLO_LISP = re.compile(
+    rb'^\(:hello "([0-9a-fA-F]{32,128})" :client "([0-9a-fA-F]{32})"\)\n$')
+HELLO_INPUT = re.compile(rb'^HELLO ([0-9a-fA-F]{32,128}) ([0-9a-fA-F]{32})\n$')
+
+
+class WebSocket:
+    def __init__(self, url, timeout=5):
+        parsed = urllib.parse.urlsplit(url)
+        if parsed.scheme not in ("ws", "wss") or not parsed.hostname:
+            raise ValueError(f"invalid Agency WebSocket URL: {url}")
+        if parsed.scheme == "ws":
+            try:
+                loopback = ipaddress.ip_address(parsed.hostname).is_loopback
+            except ValueError:
+                loopback = parsed.hostname.lower() == "localhost"
+            if not loopback:
+                raise ValueError("plain ws Agency URL must use a loopback host")
+        port = parsed.port or (443 if parsed.scheme == "wss" else 80)
+        raw = socket.create_connection((parsed.hostname, port), timeout=timeout)
+        if parsed.scheme == "wss":
+            raw = ssl.create_default_context().wrap_socket(
+                raw, server_hostname=parsed.hostname)
+        key = base64.b64encode(os.urandom(16)).decode("ascii")
+        path = parsed.path or "/"
+        if parsed.query:
+            path += "?" + parsed.query
+        host = parsed.hostname if parsed.port is None else f"{parsed.hostname}:{port}"
+        request = (
+            f"GET {path} HTTP/1.1\r\nHost: {host}\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+            "Sec-WebSocket-Version: 13\r\n\r\n"
+        ).encode("ascii")
+        raw.sendall(request)
+        response = bytearray()
+        while b"\r\n\r\n" not in response:
+            response.extend(raw.recv(4096))
+            if len(response) > 65536:
+                raise RuntimeError("oversized WebSocket handshake")
+        head, tail = bytes(response).split(b"\r\n\r\n", 1)
+        lines = head.decode("iso-8859-1").split("\r\n")
+        if " 101 " not in lines[0]:
+            raise RuntimeError(f"Agency WebSocket upgrade failed: {lines[0]}")
+        headers = {}
+        for line in lines[1:]:
+            if ":" in line:
+                name, value = line.split(":", 1)
+                headers[name.lower()] = value.strip()
+        expected = base64.b64encode(hashlib.sha1(
+            (key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").encode("ascii")
+        ).digest()).decode("ascii")
+        if headers.get("sec-websocket-accept") != expected:
+            raise RuntimeError("Agency WebSocket accept key mismatch")
+        raw.settimeout(None)
+        self.sock = raw
+        self.recv_buffer = bytearray(tail)
+        self.send_lock = threading.Lock()
+
+    def recv_exact(self, count):
+        while len(self.recv_buffer) < count:
+            chunk = self.sock.recv(max(4096, count - len(self.recv_buffer)))
+            if not chunk:
+                raise EOFError("socket closed")
+            self.recv_buffer.extend(chunk)
+        result = bytes(self.recv_buffer[:count])
+        del self.recv_buffer[:count]
+        return result
+
+    def send_frame(self, opcode, payload=b""):
+        if isinstance(payload, str):
+            payload = payload.encode("utf-8")
+        mask = os.urandom(4)
+        length = len(payload)
+        if length < 126:
+            header = bytes((0x80 | opcode, 0x80 | length))
+        elif length <= 0xFFFF:
+            header = bytes((0x80 | opcode, 0x80 | 126)) + struct.pack("!H", length)
+        else:
+            header = bytes((0x80 | opcode, 0x80 | 127)) + struct.pack("!Q", length)
+        masked = bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload))
+        with self.send_lock:
+            self.sock.sendall(header + mask + masked)
+
+    def send_json(self, value):
+        self.send_frame(1, json.dumps(value, separators=(",", ":")))
+
+    def recv_json(self):
+        while True:
+            first, second = self.recv_exact(2)
+            fin = first & 0x80
+            opcode = first & 0x0F
+            masked = second & 0x80
+            length = second & 0x7F
+            if length == 126:
+                length = struct.unpack("!H", self.recv_exact(2))[0]
+            elif length == 127:
+                length = struct.unpack("!Q", self.recv_exact(8))[0]
+            if length > MAX_FRAME:
+                raise RuntimeError("Agency WebSocket frame too large")
+            mask = self.recv_exact(4) if masked else None
+            payload = self.recv_exact(length)
+            if mask:
+                payload = bytes(byte ^ mask[i % 4] for i, byte in enumerate(payload))
+            if not fin:
+                raise RuntimeError("fragmented Agency frames are unsupported")
+            if opcode == 8:
+                raise EOFError("Agency WebSocket closed")
+            if opcode == 9:
+                self.send_frame(10, payload)
+                continue
+            if opcode == 10:
+                continue
+            if opcode != 1:
+                raise RuntimeError(f"unexpected Agency WebSocket opcode {opcode}")
+            return json.loads(payload.decode("utf-8"))
+
+    def close(self):
+        try:
+            self.send_frame(8)
+        except OSError:
+            pass
+        try:
+            self.sock.close()
+        except OSError:
+            pass
+
+
+def agency_join(url, room, token, role, client_id=None):
+    ws = WebSocket(url)
+    frame = {"type": "tt_mirror_join", "room": room,
+             "token": token, "role": role}
+    if client_id:
+        frame["client_id"] = client_id
+    ws.send_json(frame)
+    reply = ws.recv_json()
+    if reply.get("type") != "tt_mirror_joined":
+        raise RuntimeError(f"Agency tt-mirror join failed: {reply}")
+    return ws
+
+
+def send_data(ws, channel, payload, target=None):
+    if isinstance(payload, str):
+        payload = payload.encode("utf-8")
+    frame = {"type": "tt_mirror_data", "channel": channel,
+             "encoding": "base64",
+             "payload": base64.b64encode(payload).decode("ascii")}
+    if target:
+        frame["to"] = target
+    ws.send_json(frame)
+
+
+def frame_payload(frame):
+    payload = frame.get("payload", "")
+    if frame.get("encoding") == "base64":
+        return base64.b64decode(payload, validate=True)
+    return payload.encode("utf-8")
+
+
+def read_one_line(sock, limit=16384):
+    data = bytearray()
+    while b"\n" not in data:
+        chunk = sock.recv(4096)
+        if not chunk:
+            raise EOFError("local stream closed before hello")
+        data.extend(chunk)
+        if len(data) > limit:
+            raise RuntimeError("oversized local hello")
+    line, rest = bytes(data).split(b"\n", 1)
+    return line + b"\n", rest
+
+
+def stream_to_agency(sock, ws, channel, stop, target=None, initial=b""):
+    try:
+        if initial:
+            send_data(ws, channel, initial, target)
+        while not stop.is_set():
+            data = sock.recv(65536)
+            if not data:
+                break
+            send_data(ws, channel, data, target)
+    except (OSError, EOFError, RuntimeError, ValueError) as exc:
+        print(f"tt-mirror-agency: {channel} send failed: {exc}",
+              file=sys.stderr, flush=True)
+
+
+class HostBridge:
+    def __init__(self, args):
+        self.args = args
+        with open(args.token_file, encoding="ascii") as stream:
+            self.token = stream.read().strip()
+        if not re.fullmatch(r"[0-9a-fA-F]{32,128}", self.token):
+            raise RuntimeError("invalid tt-mirror token file")
+        self.stop = threading.Event()
+        self.lock = threading.Lock()
+        self.snapshot = {}
+        self.input = {}
+        self.snap_ws = agency_join(args.url, args.room, self.token, "host-snapshot")
+        self.input_ws = agency_join(args.url, args.room, self.token, "host-input")
+
+    def ensure_snapshot(self, client_id):
+        with self.lock:
+            if client_id in self.snapshot:
+                return
+            conn = socket.create_connection((self.args.snapshot_host,
+                                             self.args.snapshot_port), timeout=5)
+            conn.settimeout(None)
+            conn.sendall(f'(:hello "{self.token}" :client "{client_id}")\n'.encode())
+            self.snapshot[client_id] = conn
+            threading.Thread(target=stream_to_agency,
+                             args=(conn, self.snap_ws, "snapshot", self.stop,
+                                   client_id), daemon=True).start()
+
+    def ensure_input(self, client_id):
+        with self.lock:
+            if client_id in self.input:
+                return
+            conn = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            conn.connect(self.args.input_socket)
+            conn.sendall(f"HELLO {self.token} {client_id}\n".encode())
+            self.input[client_id] = conn
+
+    def remove_client(self, client_id):
+        with self.lock:
+            for table in (self.snapshot, self.input):
+                conn = table.pop(client_id, None)
+                if conn:
+                    try:
+                        conn.close()
+                    except OSError:
+                        pass
+
+    def receive(self, ws, kind):
+        try:
+            while not self.stop.is_set():
+                frame = ws.recv_json()
+                if frame.get("type") == "tt_mirror_peer":
+                    client_id = frame.get("client_id")
+                    if frame.get("event") == "joined":
+                        (self.ensure_snapshot if kind == "snapshot" else
+                         self.ensure_input)(client_id)
+                    elif frame.get("event") == "left":
+                        self.remove_client(client_id)
+                elif frame.get("type") == "tt_mirror_data":
+                    client_id = frame.get("from")
+                    payload = frame_payload(frame)
+                    table = self.snapshot if kind == "snapshot" else self.input
+                    conn = table.get(client_id)
+                    if conn:
+                        conn.sendall(payload)
+        except (OSError, EOFError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
+            print(f"tt-mirror-agency: {kind} relay failed: {exc}",
+                  file=sys.stderr, flush=True)
+            self.stop.set()
+
+    def run(self):
+        threads = [threading.Thread(target=self.receive,
+                                    args=(self.snap_ws, "snapshot"), daemon=True),
+                   threading.Thread(target=self.receive,
+                                    args=(self.input_ws, "input"), daemon=True)]
+        for thread in threads:
+            thread.start()
+        print("READY", flush=True)
+        self.stop.wait()
+        self.close()
+
+    def close(self):
+        self.stop.set()
+        with self.lock:
+            clients = list(self.snapshot.values()) + list(self.input.values())
+            self.snapshot.clear()
+            self.input.clear()
+        for conn in clients:
+            try:
+                conn.close()
+            except OSError:
+                pass
+        self.snap_ws.close()
+        self.input_ws.close()
+
+
+def listen_local(port):
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    listener.bind(("127.0.0.1", port))
+    listener.listen(1)
+    return listener
+
+
+class TerminalBridge:
+    def __init__(self, args):
+        self.args = args
+        self.stop = threading.Event()
+        self.snapshot_listener = listen_local(args.snapshot_port)
+        self.input_listener = listen_local(args.input_port)
+        self.ws = None
+        self.snapshot = None
+        self.input = None
+
+    def run(self):
+        print("READY", flush=True)
+        self.snapshot, _ = self.snapshot_listener.accept()
+        snap_hello, snap_rest = read_one_line(self.snapshot)
+        match = HELLO_LISP.fullmatch(snap_hello)
+        if not match:
+            raise RuntimeError("invalid local snapshot hello")
+        token, client_id = (part.decode("ascii").lower() for part in match.groups())
+        self.ws = agency_join(self.args.url, self.args.room, token,
+                              "terminal", client_id)
+        self.input, _ = self.input_listener.accept()
+        input_hello, input_rest = read_one_line(self.input)
+        input_match = HELLO_INPUT.fullmatch(input_hello)
+        if (not input_match or
+                tuple(part.decode("ascii").lower() for part in input_match.groups())
+                != (token, client_id)):
+            raise RuntimeError("local input hello does not match snapshot hello")
+        threading.Thread(target=stream_to_agency,
+                         args=(self.snapshot, self.ws, "snapshot-control",
+                               self.stop, None, snap_rest), daemon=True).start()
+        threading.Thread(target=stream_to_agency,
+                         args=(self.input, self.ws, "input", self.stop,
+                               None, input_rest), daemon=True).start()
+        try:
+            while not self.stop.is_set():
+                frame = self.ws.recv_json()
+                if (frame.get("type") == "tt_mirror_data" and
+                        frame.get("channel") == "snapshot"):
+                    self.snapshot.sendall(frame_payload(frame))
+        finally:
+            self.close()
+
+    def close(self):
+        self.stop.set()
+        for conn in (self.snapshot, self.input, self.snapshot_listener,
+                     self.input_listener):
+            if conn:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+        if self.ws:
+            self.ws.close()
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    subparsers = parser.add_subparsers(dest="mode", required=True)
+    host = subparsers.add_parser("host")
+    host.add_argument("--url", required=True)
+    host.add_argument("--room", required=True)
+    host.add_argument("--token-file", required=True)
+    host.add_argument("--snapshot-host", default="127.0.0.1")
+    host.add_argument("--snapshot-port", required=True, type=int)
+    host.add_argument("--input-socket", required=True)
+    terminal = subparsers.add_parser("terminal")
+    terminal.add_argument("--url", required=True)
+    terminal.add_argument("--room", required=True)
+    terminal.add_argument("--snapshot-port", required=True, type=int)
+    terminal.add_argument("--input-port", required=True, type=int)
+    args = parser.parse_args()
+    bridge = HostBridge(args) if args.mode == "host" else TerminalBridge(args)
+    try:
+        bridge.run()
+    except KeyboardInterrupt:
+        bridge.close()
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        print(f"tt-mirror-agency: {exc}", file=sys.stderr, flush=True)
+        raise SystemExit(1)

@@ -178,6 +178,15 @@ The terminal fetches that token from `zone` over ssh before each connection,
 including reconnects after a host restart, then authenticates before the host
 sends a picture or accepts keys.
 
+For networks where SSH forwarding is unavailable, the same protocols can be
+carried by Agency.  Set `tt-mirror-agency-url` to its WebSocket endpoint on
+both Emacsen (and keep `tt-mirror-ssh-host` on the terminal when ssh is still
+needed to fetch the token).  A small stdlib-only `tt-mirror-agency` bridge runs
+beside each Emacs.  The host bridge keeps the key path outside the host Lisp
+event loop, forwarding Agency input directly to `phoneclient`; busy `C-g`
+therefore retains the direct-pty behaviour.  Leaving the variable nil keeps
+the ordinary SSH/TCP transport unchanged.
+
 `*tt-mirror*` then shows the host frame, and every key typed there runs on the host.
 `C-]` gives the keys back to the local Emacs (and again to resume); `M-x
 tt-mirror-quit` stops. `C-x C-c` from the mirrored frame stops the mirror and
@@ -214,6 +223,15 @@ local, so `extra-keys.el`
   paired snapshot connection is closed and both channels reconnect; keys typed
   meanwhile report "not connected" and are not sent. Old terminals' `(:key ...)`
   snapshot messages are ignored.
+- **Agency transport reductions.** Agency frames carry the two byte streams as
+  base64 JSON.  Decoding preserves their bytes and order within each WebSocket,
+  but not the sender's original read/write chunk boundaries; the line protocols
+  do not rely on those boundaries.  Ordering between the snapshot and input
+  WebSockets is not defined, and tt-mirror does not require it.  A frame is
+  bounded to 2 MiB.  The relay keeps neither evidence nor session history, but
+  the Agency process can see the room token and plaintext payload in memory:
+  this correspondence is secure only when Agency is trusted and the connection
+  is loopback `ws:` or authenticated `wss:`.  It is not end-to-end encryption.
 - **The right frame.** Keys enter Emacs only through the helper pty. Emacs's normal
   command loop associates that input with the tty frame, so the snapshot network
   filter neither selects a frame nor writes key bytes. An unrelated desk eval
