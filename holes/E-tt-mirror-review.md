@@ -18,18 +18,42 @@ expansion:
   implementation. `phoneclient` now owns an `emacsclient -t` child, P3's
   kill-terminal advice is gone, and the lifecycle gates pass; see its handoff
   record and progress entry below.
-- **Q14:** explicitly waits for phone1's screen. Joe authorized debugging on
-  phone2, not swapping or writing phone1, and claude-29's handoff says “Joe to
-  say when to swap.”
-- **Q15:** the queue itself says “Agency websocket transport — server work,
-  unsized; ask Joe before starting.” It expands beyond futon0 into server
-  routing and logged-channel policy.
+- **Q14, residual:** Joe deferred this on 2026-12-15 because phone1 is out of
+  charge. Agreement with the two-monitor design is not claimed until phone1 is
+  charged, both phones are present, and the cross-screen send/take-keyboard
+  checks run on the real displays.
+- **Q15, authorized:** Joe explicitly asked codex-24 to work on the Agency
+  websocket transport. It is split below into a server relay contract and
+  Emacs host/terminal adoption so the prior “server work, unsized” item has
+  bounded gates.
 
 The autorunner must remain active at this gate. Completion and its requested
 `stop-codex-autorunner` call happen only after these choices are resolved or Joe
 explicitly defers them from this Excursion.
 
 ## INSTANTIATE: recorded handoffs
+
+Handoff: Q15a-agency-mirror-relay
+Spec: Add a bounded, authenticated tt-mirror relay to Agency's existing
+`/agency/ws` connection lifecycle, routing typed mirror frames only between one
+host and joined terminals without entering social dispatch or evidence logs.
+Acceptance: Pre-join traffic is rejected; wrong tokens and duplicate hosts are
+rejected; joined peers exchange bounded snapshot/control/input frames; close
+removes the room; existing WS tests pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q15a
+Bell-back: pending implementation commit and review verdict.
+
+Handoff: Q15b-agency-mirror-client
+Spec: Add replaceable Agency websocket transports to the split tt-mirror host
+and terminal packages while retaining TCP/SSH as the default and preserving
+P1-P13/D1 semantics.
+Acceptance: Two private Emacs daemons mirror and type through a private Agency
+relay; reconnect, exact acks, roles, C-g and cleanup hold; existing tt-mirror
+and Agency gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q15b
+Bell-back: pending Q15a and client implementation.
 
 Handoff: Q10a-emacsclient-tty-adoption
 Spec: Have phoneclient start `emacsclient -t` on its owned pty slave, track the
