@@ -113,9 +113,33 @@ so a thinking pause cannot put the next character behind an in-flight commit."
         (dolist (window (get-buffer-window-list view nil t))
           (set-window-point window position))))))
 
+(defun tt-native-relay--use-local-display ()
+  "Keep the native editing view wrapped and horizontally unscrolled.
+
+The terminal renderer uses truncated physical rows.  If that setting leaks
+into a long Android-local draft, Emacs horizontally scrolls the entire mirror
+picture and its modeline off screen."
+  (when-let* ((view (get-buffer tt-native-relay-view-buffer-name)))
+    (with-current-buffer view
+      (setq-local truncate-lines nil
+                  word-wrap nil
+                  mode-line-format
+                  '((:eval (tt-native-relay--selected-host-mode-line))))
+      (dolist (window (get-buffer-window-list view nil t))
+        (set-window-hscroll window 0)))))
+
+(defun tt-native-relay--selected-host-mode-line ()
+  "Return the selected host window's mode line for Android's fixed chrome."
+  (or (plist-get
+       (seq-find (lambda (window) (plist-get window :selected))
+                 (plist-get tt-mirror-last-snapshot :windows))
+       :mode-line)
+      " Native→Zone "))
+
 (defun tt-native-relay--after-render (&rest _)
   "Keep the indirect view cursor aligned after an incoming snapshot."
   (when tt-native-relay-global-mode
+    (tt-native-relay--use-local-display)
     (tt-native-relay--sync-point)))
 
 (defun tt-native-relay--rebase-draft (snapshot)
@@ -464,7 +488,8 @@ This installer is the single idempotent activation path for the whole set."
   :lighter " Native→Zone"
   :keymap tt-native-relay-mode-map
   (when tt-native-relay-mode
-    (tt-native-relay--install-bindings)))
+    (tt-native-relay--install-bindings)
+    (tt-native-relay--use-local-display)))
 
 (defun tt-native-relay--disable-buffer-mode ()
   "Disable the buffer-local relay embodiment if its buffer exists."

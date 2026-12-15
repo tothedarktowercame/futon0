@@ -228,3 +228,17 @@ order; frame 12 shows the submitted `xy`.  The event log names every printable
 command `tt-native-relay-type`, all deletion/navigation commands use their
 native relay functions, and Zone's dedicated Comint target contains only
 `xy\nxy\n` (typed input plus `cat` echo), with no deleted text restored.
+
+## Post-closure repair: native wrapping keeps fixed chrome visible
+
+A direct 100-character phone2 run reproduced the peripheral-state regression:
+the terminal renderer had reset `truncate-lines` to t, Android advanced the
+window hscroll to 68, and `/tmp/tt-native-qa/tt-long.png` shows both the draft
+prefix and drawn host modeline shifted off screen.  Native mode now reapplies
+ordinary local wrapping and zero hscroll after every snapshot.  Because the
+host modeline is itself a painted buffer row, wrapping could still push it
+below the fixed-height picture; native mode therefore promotes the selected
+host window's own mode-line snapshot into Android's real fixed modeline.
+`/tmp/tt-native-qa/tt-long-fixed2.png` is the physical witness: after the same
+100 characters, hscroll is 0, the cursor remains visible on the wrapped tail,
+and the full `*tt-native-qa*` host modeline remains fixed at the bottom.

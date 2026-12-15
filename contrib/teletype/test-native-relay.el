@@ -88,6 +88,22 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-native-relay-long-local-line-keeps-the-window-unscrolled ()
+  "Native wrapping overrides terminal truncation after every render."
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-global-mode t))
+    (unwind-protect
+        (save-window-excursion
+          (switch-to-buffer buffer)
+          (setq-local truncate-lines t word-wrap t)
+          (set-window-hscroll (selected-window) 68)
+          (tt-native-relay--after-render)
+          (should-not truncate-lines)
+          (should-not word-wrap)
+          (should mode-line-format)
+          (should (= (window-hscroll (selected-window)) 0)))
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-punctuation-and-word-deletion-stay-local ()
   (let ((buffer (get-buffer-create "*tt-mirror*"))
         (tt-native-relay-idle-handover nil)
