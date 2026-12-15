@@ -468,6 +468,18 @@ prototype again until a Dramaturge capture pins both transitions.  Its promotion
 gate now requires a recorded insertion/backspace/idle/RET sequence with no
 duplicate glyph at any frame and exact final host text.
 
+**Repair trial (2026-12-15).**  Dramaturge then exposed the repaint defect
+directly: replacement was anchored at the moving cursor and removed only the
+original host text, so each local command appended the whole draft.  The line
+editor now records a stable buffer origin and the text currently painted there;
+an incoming snapshot resets both from its authoritative input region.  Capture
+`20261215T000349` exercised `relay testt<DEL> works`, idle handover and RET at
+110 WPM against a private comint buffer.  All 105 captured frames showed a
+single progressive draft, RET produced one comint input plus its expected `cat`
+echo, the final input region was empty and all 51 numbered tty events were
+acked.  This clears the scripted gate; an operator typing trial is still the
+promotion gate from greenfield to active.
+
 ### Tests
 
 `contrib/teletype/test-mirror.sh` (7 checks; host frame in tmux, output only),
