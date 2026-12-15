@@ -349,6 +349,19 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
   PID-derived port could collide; all private daemon ports now come from the
   OS. After: relay 156/156, mirror 7/7, phoneclient 9/9; parens and compilation
   clean.
+- Q16 follow-up observed live on phone2, 2026-12-15. The phone frame had two
+  local windows, `*eww*` above `*tt-mirror*`, while the hidden Zone mirror
+  frame had only `*codex-repl:codex-24*`. With the mirror window selected,
+  `C-x 1` correctly travelled to Zone and reported "No other windows to
+  delete"; it could not remove phone2's local `*eww*` window. Joe set the
+  general rule: window/frame operations and explicitly phone-local processes
+  such as `eww` belong to a local carve-out even while the mirror owns ordinary
+  input. This is narrower than making `C-x` or `M-x` local: host editing,
+  buffer switching and REPL commands must continue to Zone. A follow-up packet
+  should define an explicit command allowlist, keep its minibuffer interactions
+  local, and test that carved-out commands emit no host input while ordinary
+  commands still do. Live repair selected phone2's `*tt-mirror*` window and
+  deleted its other local window; no production code changed.
 - Q2 done: e76cd2df. The minibuffer snapshot compositor now inserts
   string-valued overlay `before-string`/`after-string` affixes at their buffer
   boundaries, retains their faces and embedded candidate-row newlines, honors
