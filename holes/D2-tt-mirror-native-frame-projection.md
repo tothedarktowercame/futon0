@@ -508,3 +508,39 @@ compilation passed.  Three ignored stale `.elc` test artifacts were explicitly
 removed so the gates resolve current source.
 
 DONE: D2f `07bd5216f550b4166f6da2359582dab7e39ee747`.
+
+### D2g -- cutover and compatibility removal
+
+Status: **LIVE GATE**, 2026-12-15.
+
+`tt-mirror-start` now attaches its selected Android frame to the identified
+Zone frame by default.  Snapshot rendering, geometry advertisement and quit
+all use that explicit frame attachment; direct `tt-mirror-connect` calls remain
+on the legacy renderer unless a native frame was attached.  Detach restores
+the exact saved local window and minibuffer state.  The documented one-release
+rollback is `(setq tt-mirror-native-frame-enabled nil)`.
+
+The live cutover gate exposed a protocol boundary hidden by the pure fixtures:
+a row delta is not a valid representation of a changed window tree.  The host
+now emits a full snapshot whenever either the tree or stable window-id sequence
+changes.  The lifecycle regression temporarily gives a fresh native terminal
+the keyboard lease, observes one Zone window become two real side-by-side
+Android windows, then quits and observes the original local frame restored.
+It uses bounded state polling rather than a fixed topology delay.
+
+Private evidence: relay passed 223/223 on the final sequential run and on the
+preceding clean run; mirror passed 7/7; phoneclient passed 10/10; the superseded
+native-relay compatibility surface passed 33/33; check-parens and warning-fatal
+byte compilation passed.  A deliberately parallel relay run initially missed
+the topology within its fixed 0.6-second wait (222/223); that retained timing
+witness caused the bounded observation gate above, after which the sequential
+run passed 223/223.
+
+Implementation: `828dfc03a5d324256c7d7a01f5e1321cc9a9686f`.
+
+Remaining before DONE: deploy pinned host and terminal copies, resolve the
+existing Phone2 Android-Emacs hot-load control seam (Termux on the same phone
+cannot access the app-private server socket), and retain Dramaturge plus
+structured observations for two windows, minibuffer, native draft editing,
+reconnect and exact detach restoration.  Do not stop the autorunner before
+that serving-process witness.
