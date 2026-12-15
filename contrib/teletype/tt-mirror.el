@@ -499,6 +499,40 @@ the host wraps them."
               :mode-line (and mode (tt-mirror--faces-only
                                     (format-mode-line mode-line-format nil w))))))))
 
+(defun tt-mirror--input-region ()
+  "Describe the editable prompt region at point in the current buffer.
+The returned :point is relative to :start.  Password minibuffers are never
+eligible: their underlying text must remain host-only even though P7 masks it
+in ordinary snapshots."
+  (unless (or buffer-read-only (bound-and-true-p read-passwd-mode))
+    (let (kind start)
+      (cond
+       ((minibufferp)
+        (setq kind 'minibuffer
+              start (condition-case nil (minibuffer-prompt-end) (error nil))))
+       ((and (boundp 'agent-chat--input-start)
+             (markerp agent-chat--input-start)
+             (eq (marker-buffer agent-chat--input-start) (current-buffer)))
+        (setq kind 'agent-chat start (marker-position agent-chat--input-start)))
+       ((derived-mode-p 'comint-mode)
+        (let ((process (get-buffer-process (current-buffer))))
+          (when (process-live-p process)
+            (setq kind 'comint start (marker-position (process-mark process)))))))
+      (let ((end (point-max)) (position (point)))
+        (when (and kind (integer-or-marker-p start)
+                   (<= (point-min) start position end))
+          (let ((text (buffer-substring-no-properties start end)))
+            (list :kind kind :prompt t :start start :end end
+                  :point (- position start) :text text
+                  :revision (secure-hash 'sha1 text))))))))
+
+(defun tt-mirror--window-input-region (window)
+  "Return the prompt input descriptor at WINDOW's point, if eligible."
+  (with-current-buffer (window-buffer window)
+    (save-excursion
+      (goto-char (window-point window))
+      (tt-mirror--input-region))))
+
 (defconst tt-mirror--predictable-bindings
   `((,(aref (kbd "DEL") 0) :backward-delete
      backward-delete-char-untabify backward-delete-char delete-backward-char)
@@ -567,7 +601,10 @@ not reach it."
     (list :size (cons (frame-width frame) (frame-height frame))
           :windows (mapcar (lambda (w)
                              (append (tt-mirror--window w)
-                                     (list :selected (eq w selected))))
+                                     (list :selected (eq w selected)
+                                           :input-region
+                                           (and (eq w selected)
+                                                (tt-mirror--window-input-region w)))))
                            windows)
           :minibuffer (car mini-display)
           :minibuffer-active (minibuffer-window-active-p mini)
@@ -576,6 +613,11 @@ not reach it."
           :mini-rows (window-height mini)
           :minibuffer-selected (eq selected mini)
           :minibuffer-point (cadr mini-display)
+          :input-region (and (eq selected mini)
+                             (with-current-buffer (window-buffer mini)
+                               (save-excursion
+                                 (goto-char (window-point mini))
+                                 (tt-mirror--input-region))))
           :predict-keys (tt-mirror--predictable-keys selected in-key-sequence)
           ;; The echo area is one for the whole Emacs.  Show it only when
           ;; the last input came from this frame, as a terminal of its own

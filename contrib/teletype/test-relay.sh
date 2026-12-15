@@ -96,6 +96,19 @@ emacsclient -s "$H" -e '(with-current-buffer "delta-test" (goto-char (point-min)
 check "a live one-row edit uses a smaller acknowledged delta" '(delta t t)' \
   "($(emacsclient -s "$H" -e '(process-get (car tt-mirror--clients) (quote tt-mirror-last-wire-kind))') $(emacsclient -s "$H" -e '(< (process-get (car tt-mirror--clients) (quote tt-mirror-last-wire-size)) (process-get (car tt-mirror--clients) (quote tt-mirror-last-full-wire-size)))') $(emacsclient -s "$T" -e '(and (string-match-p "00 xY" (substring-no-properties (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))) t)'))"
 
+# Q6 advertises host-owned editable prompt regions; Q7 will use this contract
+# to create the terminal's local line editor.  Agent REPLs expose the marker
+# directly, while password minibuffers are deliberately never advertised.
+check "an agent prompt reports exact editable bounds and text" '(agent-chat t "hello" 2)' \
+  "$(emacsclient -s "$H" -e '(with-temp-buffer (insert "prompt> hello") (setq-local major-mode (quote codex-repl-mode) agent-chat--input-start (copy-marker 9)) (goto-char 11) (let ((r (tt-mirror--input-region))) (list (plist-get r :kind) (plist-get r :prompt) (plist-get r :text) (plist-get r :point))))' 2>/dev/null || echo missing)"
+check "password minibuffers never advertise a local input region" 'nil' \
+  "$(emacsclient -s "$H" -e '(with-temp-buffer (setq-local read-passwd-mode t) (cl-letf (((symbol-function (quote minibufferp)) (lambda (&optional _) t))) (tt-mirror--input-region)))' 2>/dev/null || echo missing)"
+check "a live comint process mark starts its input region" '(comint "hi" 2)' \
+  "$(emacsclient -s "$H" -e '(with-temp-buffer (let ((p (make-pipe-process :name "q6-comint" :buffer (current-buffer) :noquery t))) (unwind-protect (progn (insert "prompt> hi") (set-marker (process-mark p) 9) (setq major-mode (quote comint-mode)) (goto-char 11) (let ((r (tt-mirror--input-region))) (list (plist-get r :kind) (plist-get r :text) (plist-get r :point)))) (delete-process p))))')"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "q6-agent-prompt")) (erase-buffer) (insert "prompt> hello") (setq-local agent-chat--input-start (copy-marker 9)) (goto-char 11))' >/dev/null; sleep 0.4
+check "the selected prompt descriptor travels in the snapshot" '(agent-chat "hello" 2 t)' \
+  "$(emacsclient -s "$T" -e '(let ((r (plist-get (car (seq-filter (lambda (w) (plist-get w :selected)) (plist-get tt-mirror-last-snapshot :windows))) :input-region))) (list (plist-get r :kind) (plist-get r :text) (plist-get r :point) (and (stringp (plist-get r :revision)) t)))')"
+
 # A browse request caused by mirror-frame input opens on the terminal.  The
 # advice is frame-scoped, malformed control messages are ignored, and no real
 # browser is launched in this test.
@@ -518,6 +531,8 @@ emacsclient -s "$T" -e '(progn (setq tt-mirror-own-minibuffer t) (tt-mirror-rend
 send '?\M-x ?u ?p ?c' 0.6
 check "numbered M-x keys are acked from phoneclient" "$((FIRST_SENT + 4))" "$(emacsclient -s "$H" -e '(process-get (car tt-mirror--clients) (quote tt-mirror-key-acked))')"
 check "host is reading the mirrored M-x prompt" 't' "$(emacsclient -s "$H" -e '(and (active-minibuffer-window) (eq (window-frame (active-minibuffer-window)) tt-mirror--frame) t)')"
+check "an active minibuffer advertises only its editable input" '(minibuffer "upc" 3)' \
+  "$(emacsclient -s "$T" -e '(let ((r (plist-get tt-mirror-last-snapshot :input-region))) (list (plist-get r :kind) (plist-get r :text) (plist-get r :point)))')"
 check "host minibuffer shown in the local one"      '"M-x upc"' "$(emacsclient -s "$T" -e '(with-current-buffer " *tt-mirror-mini*" (buffer-substring-no-properties (point-min) (point-max)))')"
 check "and that window shows it"                    't' "$(emacsclient -s "$T" -e '(eq (window-buffer (minibuffer-window)) (get-buffer " *tt-mirror-mini*"))')"
 check "mirror keeps only the host's windows"        "$(emacsclient -s "$H" -e '(window-total-height (frame-root-window tt-mirror--frame))')" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string))))')"

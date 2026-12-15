@@ -255,6 +255,12 @@ local, so `extra-keys.el`
   Structural row changes carry the complete affected row list. The terminal
   reconstructs a full snapshot before drawing it; if the named base is missing
   or stale it requests a full snapshot and does not acknowledge the delta.
+  The selected window also describes an editable prompt region when point is
+  in an agent-chat input (from `agent-chat--input-start`) or a live comint
+  input (from its process mark); an active minibuffer describes the text after
+  `minibuffer-prompt-end`. The descriptor carries host bounds, text, relative
+  point and a content revision for the terminal line-mode handover. Read-only
+  regions and password minibuffers are never advertised.
   Numbered heartbeats use the same one-outstanding
   rule when the frame is idle, and a terminal that does not acknowledge either a
   snapshot or heartbeat within five seconds is disconnected.
