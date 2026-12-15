@@ -10,6 +10,20 @@ similar.
 
 ## INSTANTIATE: recorded handoffs
 
+Handoff: Q12-snapshot-recording-replay
+Spec: Explicitly record display-sanitized full snapshots in private files and
+replay them through the ordinary terminal renderer, without tokens or hidden
+password text.
+Acceptance: A masked-password recording has mode 600, contains stars but not
+plaintext, replays its final picture, and all prior gates pass.
+Worker: codex-24
+Job: codex-24-takeover-2026-12-15/Q12
+Bell-back: 7f1064c0 implemented Q12. Verdict: accepted after the pre-fix check
+failed and post-fix gates passed relay 188/188, mirror 7/7, phoneclient 9/9,
+check-parens and warning-free byte compilation. Reviewer continuity exception:
+codex-24 is completing Joe's transferred Excursion after claude-29 exhausted
+usage. The commit carries `Mission: E-tt-mirror-review`.
+
 Handoff: Q10-emacsclient-tty-discovery
 Spec: In a private daemon, attach `emacsclient -t` to a helper-owned pty slave;
 check its frame ownership, C-x C-c lifecycle and concurrent selected-frame
@@ -121,6 +135,13 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q12 done: 7f1064c0. Explicit `tt-mirror-record-start` writes changed full
+  display-sanitized snapshots and relative timings to a mode-600 file under
+  `~/storage/tt-mirror-recordings`; stop-serving ends an active recording.
+  `tt-mirror-replay` uses the ordinary renderer immediately or at recorded
+  intervals. The acceptance recording contained P7's stars and final picture,
+  but not `hunter2`. Before Q12 the check failed. After: relay 188/188, mirror
+  7/7, phoneclient 9/9; parens and compilation clean.
 - Q10 done (discovery below): `emacsclient -t` successfully used a pty slave
   whose master was continuously drained by the prototype helper. The frame had
   a non-nil client process; C-x C-c removed only it and its client while the
