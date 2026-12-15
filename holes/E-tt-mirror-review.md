@@ -370,6 +370,15 @@ Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
   check-parens and diff checks pass. Process-oriented `M-x` routing remains a
   separate follow-up because it needs command selection and its minibuffer to
   stay local, not a blanket local `M-x`.
+- Q7 live repair, 2026-12-15. Once the current host was deployed, Joe observed
+  every local line edit underlined and words multiplying after an idle pause.
+  Two defects composed: `tt-mirror--line-edit-refresh` styled authoritative
+  local text with the late-prediction underline, and a key arriving while the
+  prior handover awaited acknowledgement could replace its state from a stale
+  snapshot and flush against the wrong base. Local line text is now unadorned;
+  while a handover is pending, keys take the ordinary exact numbered path until
+  its ack arrives. Tests pin both properties. Relay: 199/199; terminal byte
+  compilation, check-parens and diff checks pass.
 - Q2 done: e76cd2df. The minibuffer snapshot compositor now inserts
   string-valued overlay `before-string`/`after-string` affixes at their buffer
   boundaries, retains their faces and embedded candidate-row newlines, honors

@@ -1157,7 +1157,10 @@ EVENT is the key just sent, number `tt-mirror--sent'."
               (let ((inhibit-read-only t))
                 (delete-region start end)
                 (goto-char start)
-                (insert (propertize text 'face 'tt-mirror-prediction))
+                ;; This is an authoritative local edit buffer, not a guessed
+                ;; host echo.  The late-prediction underline would falsely
+                ;; present every healthy line-mode keystroke as stalled.
+                (insert text)
                 (goto-char (+ start (min local-point (length text))))
                 (tt-mirror--cursor-at (point))
                 (unless (eq kind 'minibuffer)
@@ -1270,6 +1273,11 @@ EVENT is the key just sent, number `tt-mirror--sent'."
   "Handle EVENT locally in an advertised prompt; return non-nil if owned."
   (let ((operation (tt-mirror--line-edit-operation event)))
     (when (and operation
+               ;; Do not replace a committed edit with a new one built from
+               ;; the still-stale snapshot.  Let the ordinary numbered key
+               ;; path handle input until this commit is acknowledged.
+               (not (and tt-mirror--line-edit
+                         (plist-get tt-mirror--line-edit :commit-n)))
                (or (and tt-mirror--line-edit
                         (not (plist-get tt-mirror--line-edit :commit-n)))
                    (tt-mirror--start-line-edit)))
