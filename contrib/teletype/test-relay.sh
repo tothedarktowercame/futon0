@@ -84,6 +84,18 @@ check "terminal keys use the authenticated input channel" '(t "d" 0)' \
 check "first snapshot reports connected" 't' \
   "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connected" (buffer-string)) t))')"
 
+# Snapshot deltas are based only on a picture the terminal acknowledged.  A
+# one-row edit carries that row alone, reconstructs the exact full picture,
+# and a receiver without the named base asks for a full resync.
+DELTA_UNIT=$(emacsclient -s "$T" -e '(let* ((rows (cl-loop for i below 30 collect (format "%02d %s" i (make-string 60 ?x)))) (old (list :size (cons 70 32) :windows (list (list :edges (list 0 0 70 31) :rows rows :point-row 0 :point-col 1)) :minibuffer "" :acked 0)) (new (copy-tree old)) delta rebuilt) (setf (nth 1 (plist-get (car (plist-get new :windows)) :rows)) "bXta") (setq delta (tt-mirror--snapshot-delta old new) rebuilt (tt-mirror--apply-snapshot-delta old delta)) (list (equal-including-properties rebuilt new) (< (length (prin1-to-string delta)) (length (prin1-to-string new))) (plist-get (cdr (assq 0 (plist-get delta :windows))) :rows)))' 2>/dev/null || echo missing)
+check "one changed row makes a smaller exact snapshot delta" '(t t (:patch (1 "bXta")))' "$DELTA_UNIT"
+check "a delta with no matching base requests a full resync" '(nil "(:resync 99)\n")' \
+  "$(emacsclient -s "$T" -e '(let ((tt-mirror-last-snapshot nil) (tt-mirror--last-snapshot-seq nil) sent) (list (tt-mirror--accept-snapshot-message (quote (:seq 100 :base 99 :delta t :changes nil :windows nil)) (lambda (text) (setq sent text))) sent))' 2>/dev/null || echo missing)"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "delta-test")) (erase-buffer) (dotimes (i 30) (insert (format "%02d %s\n" i (make-string 55 ?x)))))' >/dev/null; sleep 0.5
+emacsclient -s "$H" -e '(with-current-buffer "delta-test" (goto-char (point-min)) (forward-char 4) (delete-char 1) (insert "Y"))' >/dev/null; sleep 0.5
+check "a live one-row edit uses a smaller acknowledged delta" '(delta t t)' \
+  "($(emacsclient -s "$H" -e '(process-get (car tt-mirror--clients) (quote tt-mirror-last-wire-kind))') $(emacsclient -s "$H" -e '(< (process-get (car tt-mirror--clients) (quote tt-mirror-last-wire-size)) (process-get (car tt-mirror--clients) (quote tt-mirror-last-full-wire-size)))') $(emacsclient -s "$T" -e '(and (string-match-p "00 xY" (substring-no-properties (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))) t)'))"
+
 # A browse request caused by mirror-frame input opens on the terminal.  The
 # advice is frame-scoped, malformed control messages are ignored, and no real
 # browser is launched in this test.

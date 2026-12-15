@@ -603,6 +603,71 @@ not reach it."
   "Return SNAPSHOT with PROC's executed key number."
   (append snapshot (list :acked (or (process-get proc 'tt-mirror-key-acked) 0))))
 
+(defun tt-mirror--plist-delta (old new &optional rows)
+  "Return changed properties from plist OLD to NEW.
+When ROWS is non-nil, encode a same-length :rows value as indexed changes."
+  (let (changes tail)
+    (setq tail new)
+    (while tail
+      (let* ((key (pop tail)) (value (pop tail)) (before (plist-get old key)))
+        (unless (equal-including-properties before value)
+          (setq changes
+                (append changes
+                        (list key
+                              (if (and rows (eq key :rows)
+                                       (listp before) (listp value)
+                                       (= (length before) (length value)))
+                                  (cl-loop for a in before for b in value
+                                           for i from 0
+                                           unless (equal-including-properties a b)
+                                           collect (list i b) into edits
+                                           finally return (cons :patch edits))
+                                value)))))))
+    changes))
+
+(defun tt-mirror--snapshot-delta (old new)
+  "Return a row-oriented delta which changes full snapshot OLD into NEW."
+  (let ((old-windows (plist-get old :windows))
+        (new-windows (plist-get new :windows))
+        window-changes)
+    (if (/= (length old-windows) (length new-windows))
+        (list :changes (tt-mirror--plist-delta old new) :windows nil)
+      (cl-loop for a in old-windows for b in new-windows for i from 0
+               for change = (tt-mirror--plist-delta a b t)
+               when change do (push (cons i change) window-changes))
+      (list :changes (tt-mirror--plist-delta
+                      (let ((copy (copy-sequence old)))
+                        (plist-put copy :windows nil))
+                      (let ((copy (copy-sequence new)))
+                        (plist-put copy :windows nil)))
+            :windows (nreverse window-changes)))))
+
+(defun tt-mirror--apply-plist-delta (old changes &optional rows)
+  "Apply plist CHANGES to a copy of OLD.
+When ROWS is non-nil, an indexed :rows value patches the old row list."
+  (let ((result (copy-tree old)) tail)
+    (setq tail changes)
+    (while tail
+      (let ((key (pop tail)) (value (pop tail)))
+        (when (and rows (eq key :rows) (eq (car-safe value) :patch))
+          (let ((patched (copy-tree (plist-get result :rows))))
+            (dolist (entry (cdr value))
+              (setf (nth (car entry) patched) (cadr entry)))
+            (setq value patched)))
+        (setq result (plist-put result key value))))
+    result))
+
+(defun tt-mirror--apply-snapshot-delta (old delta)
+  "Reconstruct a full snapshot by applying DELTA to OLD."
+  (let ((result (tt-mirror--apply-plist-delta old (plist-get delta :changes))))
+    (dolist (entry (plist-get delta :windows))
+      (let* ((i (car entry))
+             (windows (copy-tree (plist-get result :windows))))
+        (setf (nth i windows)
+              (tt-mirror--apply-plist-delta (nth i windows) (cdr entry) t))
+        (setq result (plist-put result :windows windows))))
+    result))
+
 (defun tt-mirror--send (proc snapshot)
   "Send SNAPSHOT to PROC as its single outstanding numbered message."
   (let ((print-escape-newlines t)
@@ -620,9 +685,25 @@ not reach it."
     (process-put proc 'tt-mirror-heartbeat-outstanding nil)
     (process-put proc 'tt-mirror-last-send (float-time))
     (process-put proc 'tt-mirror-last-snapshot snapshot)
-    (process-send-string
-     proc (concat (prin1-to-string (append (list :seq seq) snapshot))
-                  "\n"))))
+    (process-put proc 'tt-mirror-sent-snapshot snapshot)
+    (process-put proc 'tt-mirror-sent-seq seq)
+    (let* ((full (append (list :seq seq) snapshot))
+           (base (process-get proc 'tt-mirror-acked-snapshot))
+           (base-seq (process-get proc 'tt-mirror-acked-snapshot-seq))
+           (delta (and base base-seq (tt-mirror--snapshot-delta base snapshot)))
+           (delta-message (and delta (append (list :seq seq :base base-seq :delta t)
+                                             delta)))
+           (message (if (and delta-message
+                             (< (length (prin1-to-string delta-message))
+                                (length (prin1-to-string full))))
+                        delta-message full))
+           (wire (concat (prin1-to-string message) "\n")))
+      (process-put proc 'tt-mirror-last-wire-kind
+                   (if (plist-get message :delta) 'delta 'full))
+      (process-put proc 'tt-mirror-last-wire-size (string-bytes wire))
+      (process-put proc 'tt-mirror-last-full-wire-size
+                   (1+ (string-bytes (prin1-to-string full))))
+      (process-send-string proc wire))))
 
 (defun tt-mirror--send-heartbeat (proc)
   "Send a numbered heartbeat to idle PROC."
@@ -1094,6 +1175,8 @@ phoneclient closes it when its bounded key queue overflows."
               (process-put proc 'tt-mirror-next-seq 0)
               (process-put proc 'tt-mirror-outstanding nil)
               (process-put proc 'tt-mirror-last-snapshot nil)
+              (process-put proc 'tt-mirror-acked-snapshot nil)
+              (process-put proc 'tt-mirror-acked-snapshot-seq nil)
               (process-put proc 'tt-mirror-last-send (float-time))
               (process-put proc 'tt-mirror-key-acked 0)
               (push proc tt-mirror--clients)
@@ -1105,10 +1188,23 @@ phoneclient closes it when its bounded key queue overflows."
           (:got
            (when (and (= (length msg) 2) (integerp (cadr msg))
                       (process-get proc 'tt-mirror-outstanding)
-                      (>= (cadr msg) (process-get proc 'tt-mirror-outstanding)))
+                      (= (cadr msg) (process-get proc 'tt-mirror-outstanding)))
+             (when (and (= (cadr msg) (or (process-get proc 'tt-mirror-sent-seq) -1))
+                        (process-get proc 'tt-mirror-sent-snapshot))
+               (process-put proc 'tt-mirror-acked-snapshot
+                            (process-get proc 'tt-mirror-sent-snapshot))
+               (process-put proc 'tt-mirror-acked-snapshot-seq (cadr msg)))
              (process-put proc 'tt-mirror-outstanding nil)
              (process-put proc 'tt-mirror-heartbeat-outstanding nil)
              (process-put proc 'tt-mirror-outstanding-at nil)
+             (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
+          (:resync
+           (when (and (= (length msg) 2) (integerp (cadr msg)))
+             (process-put proc 'tt-mirror-outstanding nil)
+             (process-put proc 'tt-mirror-outstanding-at nil)
+             (process-put proc 'tt-mirror-acked-snapshot nil)
+             (process-put proc 'tt-mirror-acked-snapshot-seq nil)
+             (process-put proc 'tt-mirror-last-snapshot nil)
              (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
           ;; Pre-D1d terminals sent keys on the snapshot connection.  Ignore
           ;; them: accepting them would put frame selection back in this
@@ -1259,6 +1355,32 @@ The pty owner applies TIOCSWINSZ and sends SIGWINCH back to Emacs."
 
 (defvar tt-mirror--partial "" "Unparsed input from the host.")
 (defvar tt-mirror-last-snapshot nil "The last snapshot received.")
+(defvar tt-mirror--last-snapshot-seq nil
+  "Sequence number of `tt-mirror-last-snapshot', for delta validation.")
+
+(defun tt-mirror--send-snapshot-control (proc text)
+  "Send terminal snapshot-channel control TEXT to PROC."
+  (if (functionp proc) (funcall proc text) (process-send-string proc text)))
+
+(defun tt-mirror--accept-snapshot-message (msg proc)
+  "Return the full snapshot represented by MSG, or request resync on PROC.
+A delta is accepted only when its named base is the last full picture this
+terminal reconstructed."
+  (let ((seq (plist-get msg :seq)))
+    (if (not (plist-get msg :delta))
+        msg
+      (let ((base (plist-get msg :base)))
+        (if (and (integerp seq) (integerp base)
+                 tt-mirror-last-snapshot
+                 (equal base tt-mirror--last-snapshot-seq))
+            (let ((full (tt-mirror--apply-snapshot-delta
+                         tt-mirror-last-snapshot msg)))
+              (setq full (plist-put full :seq seq))
+              (setq full (plist-put full :base nil))
+              (setq full (plist-put full :delta nil))
+              full)
+          (tt-mirror--send-snapshot-control proc (format "(:resync %S)\n" base))
+          nil)))))
 
 (defun tt-mirror--fit (string width)
   "STRING cut or padded with spaces to exactly WIDTH columns."
@@ -1725,9 +1847,11 @@ it as `browse-url' to follow the phone's normal browser configuration.")
                     (run-at-time 0 nil #'tt-mirror--detach
                                  "tt-mirror: the host stopped mirroring; detached"))
               (_ (when (plist-member msg :seq)
-                   (process-send-string
-                    proc (format "(:got %S)\n" (plist-get msg :seq))))
-                 (setq latest msg))))
+                   (let ((full (tt-mirror--accept-snapshot-message msg proc)))
+                     (when full
+                       (process-send-string
+                        proc (format "(:got %S)\n" (plist-get msg :seq)))
+                       (setq latest full)))))))
         (error
          (unless tt-mirror--terminal-filter-error-reported
            (setq tt-mirror--terminal-filter-error-reported t)
@@ -1738,6 +1862,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
           (progn
             (tt-mirror-render latest)
             (setq tt-mirror-last-snapshot latest)
+            (setq tt-mirror--last-snapshot-seq (plist-get latest :seq))
             (unless tt-mirror--connected
               (setq tt-mirror--connected t)
               (message "tt-mirror: connected")
@@ -1872,6 +1997,7 @@ different local file.")
                      (read-number "Port: " tt-mirror-default-port)))
   (setq tt-mirror--partial ""
         tt-mirror--sent 0 tt-mirror--hold 0 tt-mirror--predictions nil
+        tt-mirror-last-snapshot nil tt-mirror--last-snapshot-seq nil
         tt-mirror--connected nil
         tt-mirror--terminal-filter-error-reported nil)
   (tt-mirror--close-input)
@@ -2280,7 +2406,8 @@ screen read as still being attached (2026-12-14)."
   (setq tt-mirror--local-window nil
         tt-mirror--local-c-bracket-binding nil)
   (setq tt-mirror--want nil tt-mirror--connected nil
-        tt-mirror--queued-events nil)
+        tt-mirror--queued-events nil tt-mirror-last-snapshot nil
+        tt-mirror--last-snapshot-seq nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
   (setq tt-mirror--retry-timer nil)
   (tt-mirror--close-input)
