@@ -60,6 +60,12 @@ check "terminal-only package defines no host server entry points" '(t nil nil)' 
 check "host-only package defines no terminal connection entry points" '(t nil nil)' \
   "$(emacs --batch -Q -L "$HERE" -l tt-mirror-host.el --eval '(prin1 (list (fboundp (quote tt-mirror-host-start)) (fboundp (quote tt-mirror-connect)) (featurep (quote tt-mirror-terminal))))' 2>/dev/null || echo missing)"
 check "serving is owned by a reversible host minor mode" 't' "$(emacsclient -s "$H" -e 'tt-mirror-host-mode')"
+check "snapshot identity is host-frame-window-buffer scoped" '(t t leaf t t)' \
+  "$(emacsclient -s "$H" -e '(let* ((a (tt-mirror-snapshot tt-mirror--frame)) (window (car (plist-get a :windows))) (b (tt-mirror-snapshot tt-mirror--frame))) (list (stringp (plist-get a :host-id)) (stringp (plist-get a :frame-id)) (plist-get (plist-get a :tree) :type) (equal (plist-get a :frame-id) (plist-get b :frame-id)) (and (stringp (plist-get window :id)) (stringp (plist-get window :buffer-id))))))')"
+check "split tree keeps two windows on one host buffer" '(horizontal 2 1 t)' \
+  "$(emacsclient -s "$H" -e '(let* ((root (frame-root-window tt-mirror--frame)) (other (split-window root nil (quote right))) (snapshot (tt-mirror-snapshot tt-mirror--frame)) (tree (plist-get snapshot :tree)) (windows (plist-get snapshot :windows)) (ids (mapcar (lambda (w) (plist-get w :id)) windows)) (buffers (delete-dups (mapcar (lambda (w) (plist-get w :buffer-id)) windows)))) (delete-window other) (list (plist-get tree :axis) (length (plist-get tree :children)) (length buffers) (= (length ids) (length (delete-dups ids))))))')"
+check "pure frame apply rejects partial state atomically" '(t t 1)' \
+  "$(emacs --batch -Q -L "$HERE" -l tt-mirror-model.el --eval '(let* ((s (list :host-id "h" :frame-id "f" :tree (list :type (quote leaf) :window-id "w") :windows (list (list :id "w" :buffer-id "b")) :selected-window-id "w")) (m (tt-mirror-model-apply-frame nil s)) (before (copy-tree m)) failed) (condition-case nil (tt-mirror-model-apply-frame m (plist-put (copy-tree s) :selected-window-id "missing")) (error (setq failed t))) (prin1 (list failed (equal m before) (length (plist-get (cdar (plist-get m :hosts)) :frames))))))' 2>/dev/null || echo missing)"
 
 # A connection must authenticate before it can type or receive a snapshot.
 curl -sS --max-time 1 -X POST --data-binary $'(:key 112)\n(:key 119)\n(:key 110)\n' \
@@ -97,6 +103,8 @@ check "terminal keys use the authenticated input channel" '(t "d" 0)' \
   "($(emacsclient -s "$T" -e '(and (boundp (quote tt-mirror--input-connection)) (process-live-p tt-mirror--input-connection) t)' 2>/dev/null || echo nil) $(hostbuf '*scratch*') $((NOW_KEY_LINES - KEY_LINES)))"
 check "first snapshot reports connected" 't' \
   "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connected" (buffer-string)) t))')"
+check "terminal accepts identified frame into pure model" 't' \
+  "$(emacsclient -s "$T" -e '(and (plist-get tt-mirror--remote-model :hosts) t)')"
 
 # Phone taps travel as xterm SGR mouse bytes through phoneclient.  The decoder
 # is terminal-local to the private mirror tty, never enabled on desk frames.

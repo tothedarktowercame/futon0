@@ -4,6 +4,7 @@
 (require 'cl-lib)
 (require 'face-remap)
 (require 'seq)
+(require 'tt-mirror-model)
 
 (defgroup tt-mirror nil
   "Show one Emacs frame inside another Emacs."
@@ -252,6 +253,8 @@ the encoded bytes makes reconnect replay independent of later keymap state.")
 
 (defvar tt-mirror--partial "" "Unparsed input from the host.")
 (defvar tt-mirror-last-snapshot nil "The last snapshot received.")
+(defvar tt-mirror--remote-model nil
+  "Pure host/frame/window state accepted from identified snapshots.")
 (defvar tt-mirror--last-snapshot-seq nil
   "Sequence number of `tt-mirror-last-snapshot', for delta validation.")
 
@@ -820,6 +823,9 @@ it as `browse-url' to follow the phone's normal browser configuration.")
     (when latest
       (condition-case err
           (progn
+            (when (plist-get latest :host-id)
+              (setq tt-mirror--remote-model
+                    (tt-mirror-model-apply-frame tt-mirror--remote-model latest)))
             (tt-mirror-render latest)
             (setq tt-mirror-last-snapshot latest)
             (setq tt-mirror--last-snapshot-seq (plist-get latest :seq))
@@ -1830,6 +1836,7 @@ screen read as still being attached (2026-12-14)."
   (setq tt-mirror--want nil tt-mirror--connected nil
         tt-mirror--keyboard-role nil
         tt-mirror--queued-events nil tt-mirror-last-snapshot nil
+        tt-mirror--remote-model nil
         tt-mirror--inflight-items nil tt-mirror--client-id nil
         tt-mirror--sent 0 tt-mirror--last-snapshot-seq nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))

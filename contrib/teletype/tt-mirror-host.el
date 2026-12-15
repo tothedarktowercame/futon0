@@ -96,6 +96,28 @@
 (defvar tt-mirror--agency-bridge nil "Owned host-side Agency bridge process.")
 (defvar tt-mirror--keyboard-owner nil "Client id holding the input lease.")
 (defvar tt-mirror--keyboard-requests nil "Viewer client ids awaiting a grant.")
+(defvar tt-mirror--host-id nil "Opaque identity of this serving host run.")
+(defvar tt-mirror--identity-counter 0 "Counter for host-scoped object ids.")
+(defvar tt-mirror--frame-ids nil "Identity alist for published frames.")
+(defvar tt-mirror--window-ids nil "Identity alist for published windows.")
+(defvar tt-mirror--buffer-ids nil "Identity alist for published buffers.")
+
+(defun tt-mirror--protocol-id (object table prefix)
+  "Return OBJECT's stable host-scoped id from TABLE, using PREFIX if new."
+  (or (cdr (assq object (symbol-value table)))
+      (let ((id (format "%s%d" prefix (cl-incf tt-mirror--identity-counter))))
+        (set table (cons (cons object id) (symbol-value table)))
+        id)))
+
+(defun tt-mirror--window-tree-node (node)
+  "Encode a node from `window-tree' as a surface-independent protocol tree."
+  (if (windowp node)
+      (list :type 'leaf :window-id
+            (tt-mirror--protocol-id node 'tt-mirror--window-ids "w"))
+    (list :type 'split
+          ;; A nil combination is left-to-right; t is top-to-bottom.
+          :axis (if (car node) 'vertical 'horizontal)
+          :children (mapcar #'tt-mirror--window-tree-node (cddr node)))))
 
 (defun tt-mirror--publish-keyboard-owner ()
   "Publish the current keyboard owner to phoneclient and snapshot clients."
@@ -573,7 +595,10 @@ the host wraps them."
             (header (and (> (window-header-line-height w) 0)
                          header-line-format))
             (mode (> (window-mode-line-height w) 0)))
-        (list :buffer (buffer-name)
+        (list :id (tt-mirror--protocol-id w 'tt-mirror--window-ids "w")
+              :buffer-id (tt-mirror--protocol-id (current-buffer)
+                                                 'tt-mirror--buffer-ids "b")
+              :buffer (buffer-name)
               :edges (window-edges w)
               ;; Long lines are cut, not wrapped: by `truncate-lines', or
               ;; because the window is narrow (`truncate-partial-width-windows').
@@ -692,7 +717,13 @@ not reach it."
                             (or (< (nth 1 ea) (nth 1 eb))
                                 (and (= (nth 1 ea) (nth 1 eb))
                                      (< (nth 0 ea) (nth 0 eb)))))))))
-    (list :size (cons (frame-width frame) (frame-height frame))
+    (list :host-id tt-mirror--host-id
+          :frame-id (tt-mirror--protocol-id frame 'tt-mirror--frame-ids "f")
+          :size (cons (frame-width frame) (frame-height frame))
+          :tree (tt-mirror--window-tree-node (car (window-tree frame)))
+          :selected-window-id
+          (and (not (eq selected mini))
+               (tt-mirror--protocol-id selected 'tt-mirror--window-ids "w"))
           :windows (mapcar (lambda (w)
                              (append (tt-mirror--window w)
                                      (list :selected (eq w selected)
@@ -1495,6 +1526,11 @@ The helper continuously drains frame output so a busy redisplay cannot
 fill the pty.  Its child `emacsclient -t' owns an ordinary client frame on the
 slave tty, so C-x C-c closes that frame without host-wide advice."
   (tt-mirror-host-stop)
+  (setq tt-mirror--host-id (concat "h" (tt-mirror--new-token))
+        tt-mirror--identity-counter 0
+        tt-mirror--frame-ids nil
+        tt-mirror--window-ids nil
+        tt-mirror--buffer-ids nil)
   (let* ((cols (or cols 80)) (lines (or lines 30))
          (socket (tt-mirror-phoneclient-socket port))
          (input-socket (tt-mirror-phoneclient-input-socket port))

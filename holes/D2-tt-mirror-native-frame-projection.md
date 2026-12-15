@@ -347,3 +347,28 @@ D2 design is ready for implementation review when Joe has accepted:
 5. the D2a--D2g packet sequence.
 
 Acceptance of this note is not acceptance of an implementation.
+
+## Implementation record
+
+### D2a -- pure identities and tree model
+
+Status: **DONE**, 2026-12-15.
+
+The host now publishes a serving-run `host-id`, stable host-scoped frame,
+window and buffer ids, an explicit horizontal/vertical window tree, and the
+selected window id.  The terminal first admits identified full snapshots into
+`tt-mirror-model.el`, a surface-independent pure validator/applicator, while
+the existing renderer remains unchanged.  Invalid leaf sets, duplicate ids or
+absent selections signal before returning a new state, leaving the caller's
+last complete value untouched.
+
+Acceptance evidence: a one-leaf frame has stable host/frame/window/buffer
+identity; a real two-window split produces a horizontal tree with two distinct
+window ids and one shared host-buffer id; a malformed replacement is rejected
+without mutating the prior state; and a connected terminal holds the accepted
+host/frame model.  Relay first ran 201/208 because the longstanding timed M-x
+sequence missed its prompt and caused seven dependent failures; the required
+rerun passed 208/208.  Mirror passed 7/7, phoneclient 10/10, check-parens and
+warning-fatal byte compilation passed for all three Lisp files.
+
+DONE: D2a commit to be recorded in the commit carrying this entry.
