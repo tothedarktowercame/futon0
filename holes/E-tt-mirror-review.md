@@ -49,6 +49,15 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q17 done: b39443b3. While serving, frame-scoped `browse-url` advice sends a
+  bounded `(:browse URL)` line only to authenticated terminals when
+  `last-event-frame` is the mirror; desk calls invoke the original unchanged.
+  The terminal leaves its process filter before calling configurable
+  `tt-mirror-browse-url-function` (ordinary `browse-url` by default,
+  `eww-browse-url` if desired), validates the control shape, and the host
+  removes its advice on stop. On 9ae26f8c the advice/handoff/desk-wrapper
+  checks failed; malformed control was already harmless. After: relay
+  161/161, mirror 7/7, phoneclient 9/9; parens and compilation clean.
 - Q16 done: 840ce101. The catch-all host keymap remains buffer-local; a
   temporary global C-] navigation command selects the most recent phone-local
   window/buffer and returns to the existing mirror window without replacing a
