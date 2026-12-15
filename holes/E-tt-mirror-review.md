@@ -49,6 +49,17 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q16 done: 840ce101. The catch-all host keymap remains buffer-local; a
+  temporary global C-] navigation command selects the most recent phone-local
+  window/buffer and returns to the existing mirror window without replacing a
+  side-by-side layout. In a minibuffer it invokes the binding C-] had before
+  mirroring, and the navigation mode is removed on quit. The command consults
+  the selected window rather than `current-buffer`, because an operator call
+  through `emacsclient --eval` runs in `" *server*"`. All five navigation
+  checks failed on 88ab5d62. The pre-fix run also found the relay's main
+  PID-derived port could collide; all private daemon ports now come from the
+  OS. After: relay 156/156, mirror 7/7, phoneclient 9/9; parens and compilation
+  clean.
 - Q2 done: e76cd2df. The minibuffer snapshot compositor now inserts
   string-valued overlay `before-string`/`after-string` affixes at their buffer
   boundaries, retains their faces and embedded candidate-row newlines, honors
