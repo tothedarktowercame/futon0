@@ -261,6 +261,13 @@ local, so `extra-keys.el`
   `minibuffer-prompt-end`. The descriptor carries host bounds, text, relative
   point and a content revision for the terminal line-mode handover. Read-only
   regions and password minibuffers are never advertised.
+  On the terminal, a single-line advertised prompt is edited locally: ordinary
+  insertion, DEL, character/word/line motion, yank and undo repaint the phone
+  immediately without sending each edit. After 0.6 seconds idle, or immediately
+  on RET, the terminal replaces the host input through numbered tty keys and
+  keeps its local picture until the final key is acknowledged. If the host
+  changes an uncommitted input revision, the host wins and the local edit is
+  discarded. Multiline inputs retain ordinary per-key mirroring.
   Numbered heartbeats use the same one-outstanding
   rule when the frame is idle, and a terminal that does not acknowledge either a
   snapshot or heartbeat within five seconds is disconnected.
