@@ -708,7 +708,7 @@ The host's bottom line goes to the local minibuffer window instead when
           (when mw
             (tt-mirror--draw-mini mw (aref lines last)
                                   (and in-own-mini cc)))
-          (tt-mirror--line-edit-refresh))))))
+          (tt-mirror--line-edit-refresh snap))))))
 
 (defun tt-mirror-replay (file &optional timed)
   "Replay snapshots from recording FILE through `tt-mirror-render'.
@@ -1149,8 +1149,10 @@ EVENT is the key just sent, number `tt-mirror--sent'."
         ;; The host changed the line underneath an uncommitted local edit.
         (tt-mirror--cancel-line-edit))))))
 
-(defun tt-mirror--line-edit-refresh ()
-  "Paint `tt-mirror--line-edit' over the current host prompt picture."
+(defun tt-mirror--line-edit-refresh (&optional snapshot)
+  "Paint `tt-mirror--line-edit' over the current host prompt picture.
+When SNAPSHOT is non-nil, the buffer has just been redrawn from that
+authoritative snapshot; reset the replacement origin and painted text from it."
   (when tt-mirror--line-edit
     (let* ((kind (plist-get tt-mirror--line-edit :kind))
            (buffer (get-buffer (if (and (eq kind 'minibuffer)
@@ -1162,9 +1164,18 @@ EVENT is the key just sent, number `tt-mirror--sent'."
                  (host-point (plist-get tt-mirror--line-edit :host-point))
                  (base (plist-get tt-mirror--line-edit :base))
                  (text (plist-get tt-mirror--line-edit :text))
+                 (region (and snapshot
+                              (tt-mirror--snapshot-input-region snapshot)))
+                 (painted (if (and region (stringp (plist-get region :text)))
+                              (plist-get region :text)
+                            (or (plist-get tt-mirror--line-edit :painted)
+                                base)))
                  (local-point (plist-get tt-mirror--line-edit :point))
-                 (start (and cursor (- cursor host-point)))
-                 (end (and start (+ start (length base)))))
+                 (start (or (and snapshot cursor region
+                                 (- cursor (plist-get region :point)))
+                            (plist-get tt-mirror--line-edit :buffer-start)
+                            (and cursor (- cursor host-point))))
+                 (end (and start (+ start (length painted)))))
             (when (and start end (<= (point-min) start cursor end (point-max))
                        (= (line-number-at-pos start) (line-number-at-pos end)))
               (let ((inhibit-read-only t))
@@ -1176,6 +1187,10 @@ EVENT is the key just sent, number `tt-mirror--sent'."
                 (insert text)
                 (goto-char (+ start (min local-point (length text))))
                 (tt-mirror--cursor-at (point))
+                (setq tt-mirror--line-edit
+                      (plist-put tt-mirror--line-edit :buffer-start start))
+                (setq tt-mirror--line-edit
+                      (plist-put tt-mirror--line-edit :painted text))
                 (unless (eq kind 'minibuffer)
                   (forward-line 0)
                   (tt-mirror--place-point))))))))))
@@ -1215,7 +1230,9 @@ EVENT is the key just sent, number `tt-mirror--sent'."
 
 (defun tt-mirror--start-line-edit ()
   "Start local editing from the current snapshot prompt, if safe."
-  (let ((region (tt-mirror--snapshot-input-region)))
+  (let* ((region (tt-mirror--snapshot-input-region))
+         (cursor (with-current-buffer (get-buffer-create "*tt-mirror*")
+                   (tt-mirror--cursor-pos))))
     (when (and region (stringp (plist-get region :text))
                (not (string-match-p "\n" (plist-get region :text))))
       (setq tt-mirror--line-edit
@@ -1223,7 +1240,10 @@ EVENT is the key just sent, number `tt-mirror--sent'."
                   :revision (plist-get region :revision)
                   :base (plist-get region :text)
                   :text (plist-get region :text)
+                  :painted (plist-get region :text)
                   :host-point (plist-get region :point)
+                  :buffer-start (and cursor
+                                     (- cursor (plist-get region :point)))
                   :point (plist-get region :point)
                   :undo nil))
       t)))

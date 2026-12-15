@@ -38,6 +38,23 @@
       (should cancelled)
       (should-not tt-mirror--line-edit))))
 
+(ert-deftest tt-native-relay-repaint-replaces-previous-local-text ()
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-mirror-last-snapshot
+         '(:input-region (:kind comint :text "" :point 0 :revision "r"))))
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)) (erase-buffer))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-min))
+          (should (tt-mirror--start-line-edit))
+          (tt-mirror--line-edit-apply '(:insert . 97))
+          (tt-mirror--line-edit-apply '(:insert . 98))
+          (should (equal (buffer-string) "ab"))
+          (should (equal (plist-get tt-mirror--line-edit :painted) "ab")))
+      (when (buffer-live-p buffer) (kill-buffer buffer))
+      (tt-mirror--cancel-line-edit))))
+
 (ert-deftest tt-native-relay-script-events ()
   (let (edited)
     (cl-letf (((symbol-function 'tt-native-relay--edit-event)
