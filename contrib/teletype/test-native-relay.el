@@ -5,31 +5,27 @@
 (require 'tt-native-relay)
 
 (ert-deftest tt-native-relay-edit-events ()
-  (let (sent)
-    (cl-letf (((symbol-function 'tt-native-relay--connected-p) (lambda () t))
-              ((symbol-function 'tt-mirror-send-event)
-               (lambda (event) (push event sent))))
+  (let (edited)
+    (cl-letf (((symbol-function 'tt-native-relay--edit-event)
+               (lambda (event) (push event edited))))
       (with-temp-buffer
         (tt-native-relay-mode 1)
         (let ((last-command-event ?a))
           (tt-native-relay-self-insert 2))
         (tt-native-relay-delete-backward 1)
         (tt-native-relay-return)
-        (should (equal (buffer-string) "a\n"))
-        (should (equal (nreverse sent) '(97 97 backspace return)))))))
+        (should (equal (nreverse edited) '(97 97 127 return)))))))
 
 (ert-deftest tt-native-relay-script-events ()
-  (let (sent)
-    (cl-letf (((symbol-function 'tt-native-relay--connected-p) (lambda () t))
-              ((symbol-function 'tt-mirror-send-event)
-               (lambda (event) (push event sent))))
+  (let (edited)
+    (cl-letf (((symbol-function 'tt-native-relay--edit-event)
+               (lambda (event) (push event edited))))
       (with-temp-buffer
         (setq tt-native-relay--typing-queue (string-to-list "ab\bc\n")
               tt-native-relay--typing-mode 'relay)
         (while tt-native-relay--typing-queue
           (tt-native-relay--type-next))
-        (should (equal (buffer-string) "ac\n"))
-        (should (equal (nreverse sent) '(97 98 backspace 99 return)))))))
+        (should (equal (nreverse edited) '(97 98 127 99 return)))))))
 
 (ert-deftest tt-native-relay-script-modes ()
   (let (sent)
@@ -73,22 +69,25 @@
       (should (= repeat 0.1)))))
 
 (ert-deftest tt-native-relay-global-mode-owns-only-relay-buffer ()
-  (let ((tt-native-relay-buffer-name "*tt-native-relay-test-global*"))
-    (unwind-protect
-        (cl-letf (((symbol-function 'tt-native-relay--connected-p)
-                   (lambda () t)))
-          (tt-native-relay-global-mode 1)
-          (should tt-native-relay-global-mode)
-          (should (buffer-local-value 'tt-native-relay-mode
-                                      (get-buffer tt-native-relay-buffer-name)))
-          (with-temp-buffer (should-not tt-native-relay-mode))
-          (tt-native-relay-global-mode -1)
-          (should-not
-           (buffer-local-value 'tt-native-relay-mode
-                               (get-buffer tt-native-relay-buffer-name))))
-      (tt-native-relay-global-mode -1)
-      (when-let* ((buffer (get-buffer tt-native-relay-buffer-name)))
-        (kill-buffer buffer)))))
+  (unwind-protect
+      (let ((base (get-buffer-create tt-native-relay-view-buffer-name)))
+          (with-current-buffer base
+            (setq tt-mirror--buffer-input-mode t))
+          (cl-letf (((symbol-function 'tt-native-relay--connected-p)
+                     (lambda () t)))
+            (tt-native-relay-global-mode 1)
+            (let ((view (get-buffer tt-native-relay-view-buffer-name)))
+              (should tt-native-relay-global-mode)
+              (should (eq (buffer-base-buffer view) base))
+              (should (buffer-local-value 'tt-native-relay-mode view))
+              (should-not (buffer-local-value 'tt-mirror--buffer-input-mode view)))
+            (with-temp-buffer (should-not tt-native-relay-mode))
+            (tt-native-relay-global-mode -1)
+            (should (eq (get-buffer tt-native-relay-view-buffer-name) base))
+            (should (buffer-local-value 'tt-mirror--buffer-input-mode base))))
+    (tt-native-relay-global-mode -1)
+    (when-let* ((buffer (get-buffer tt-native-relay-view-buffer-name)))
+      (kill-buffer buffer))))
 
 (ert-deftest tt-native-relay-global-mode-rolls-back-without-connection ()
   (cl-letf (((symbol-function 'tt-native-relay--connected-p) (lambda () nil)))

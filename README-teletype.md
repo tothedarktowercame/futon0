@@ -432,17 +432,19 @@ local, so `extra-keys.el`
 
 `contrib/teletype/tt-native-relay.el` is a greenfield phone-side experiment in
 making Android Emacs, rather than a prediction overlay, own the editable text.
-`M-x tt-native-relay-global-mode` is its lifecycle controller: it opens one
-normal local buffer and limits the relay keymap to that buffer.  Turning it off
-stops an automated run, drops its unsent local queue and returns the buffer to
-ordinary phone-local Emacs editing.  `M-x tt-native-relay-open` only reopens the
-managed buffer.  This is not an input method: input methods translate character
+`M-x tt-native-relay-global-mode` is its lifecycle controller.  It renames the
+ordinary snapshot buffer under a hidden name and installs an indirect buffer as
+the canonical `*tt-mirror*` view.  The indirect buffer shares the rendered REPL
+text but has its own point, writable state and relay keymap.  Incoming snapshots
+continue to render through the same buffer name, and the existing line editor
+reapplies an uncommitted local input region after each snapshot.  Turning the
+controller off removes the indirect view and restores the original buffer and
+input mode.  This is not an input method: input methods translate character
 events, whereas the relay must also own editing commands, transport lifecycle
-and eventually revision reconciliation.  Printable characters,
-DEL, RET, character motion and beginning/end-of-line run locally first and emit
-the corresponding ordinary tt-mirror key event through its authenticated,
-numbered phoneclient input channel.  There is no second transport or event
-side-channel.
+and revision reconciliation.  Printable characters, DEL, RET, character motion
+and beginning/end-of-line update the local input region first and then flush
+through the authenticated, numbered phoneclient input channel.  There is no
+second transport or event side-channel.
 
 `tt-native-relay-type-text` drives a reproducible comparison at a requested
 words-per-minute (five characters per word).  Its `native`, `mirror` and `relay`

@@ -22,9 +22,10 @@
   "Edit locally on Android and relay commands through tt-mirror."
   :group 'tt-mirror)
 
-(defcustom tt-native-relay-buffer-name "*tt-native-relay*"
-  "Name of the phone-local editing buffer."
-  :type 'string)
+(defconst tt-native-relay-view-buffer-name "*tt-mirror*"
+  "Canonical name of the phone-local indirect editing view.
+This is deliberately not customizable: existing tt-mirror rendering and sizing
+code resolve this exact buffer name.")
 
 (defcustom tt-native-relay-words-per-minute 90
   "Default speed for `tt-native-relay-type-text'.
@@ -36,10 +37,48 @@ One word is treated as five characters."
 (defvar tt-native-relay--typing-mode 'relay)
 (defvar tt-native-relay--typing-buffer nil)
 (defvar tt-native-relay--event-log nil)
+(defvar tt-native-relay--base-buffer nil)
+(defvar tt-native-relay--saved-input-mode nil)
+(defvar tt-native-relay--saved-line-mode nil)
+(defvar tt-native-relay-global-mode nil)
+(defconst tt-native-relay--base-buffer-name " *tt-mirror-relay-base*")
 
 (defun tt-native-relay--buffer ()
-  "Return the native relay buffer, creating it when necessary."
-  (get-buffer-create tt-native-relay-buffer-name))
+  "Return the native indirect relay view, creating it when necessary."
+  (let ((current (get-buffer tt-native-relay-view-buffer-name)))
+    (cond
+     ((and current (buffer-base-buffer current)) current)
+     ((not (buffer-live-p current))
+      (error "tt-native-relay: no mirror buffer to make indirect"))
+     (t
+      (setq tt-native-relay--base-buffer current
+            tt-native-relay--saved-input-mode
+            (buffer-local-value 'tt-mirror--buffer-input-mode current))
+      (with-current-buffer current
+        (rename-buffer tt-native-relay--base-buffer-name t))
+      (let ((view (make-indirect-buffer
+                   current tt-native-relay-view-buffer-name 'clone)))
+        (with-current-buffer view
+          ;; The cloned catch-all map would send keys before native editing.
+          ;; Leave all other renderer-local state in place.
+          (setq tt-mirror--buffer-input-mode nil
+                buffer-read-only nil
+                cursor-type 'box)
+          (tt-native-relay-mode 1))
+        view)))))
+
+(defun tt-native-relay--restore-base-buffer ()
+  "Remove the indirect view and restore the original mirror buffer name."
+  (let ((view (get-buffer tt-native-relay-view-buffer-name))
+        (base tt-native-relay--base-buffer))
+    (when (and (buffer-live-p view) (buffer-base-buffer view))
+      (kill-buffer view))
+    (when (buffer-live-p base)
+      (with-current-buffer base
+        (rename-buffer tt-native-relay-view-buffer-name t)
+        (setq tt-mirror--buffer-input-mode
+              tt-native-relay--saved-input-mode)))
+    (setq tt-native-relay--base-buffer nil)))
 
 (defun tt-native-relay--connected-p ()
   "Return non-nil when tt-mirror's direct input channel can take events."
@@ -55,33 +94,47 @@ One word is treated as five characters."
         tt-native-relay--event-log)
   (tt-mirror-send-event event))
 
+(defun tt-native-relay--sync-point ()
+  "Put the indirect view's real cursor at tt-mirror's drawn cursor."
+  (when-let* ((view (get-buffer tt-native-relay-view-buffer-name)))
+    (with-current-buffer view
+      (when-let* ((position (tt-mirror--cursor-pos)))
+        (goto-char position)
+        (dolist (window (get-buffer-window-list view nil t))
+          (set-window-point window position))))))
+
+(defun tt-native-relay--after-render (&rest _)
+  "Keep the indirect view cursor aligned after an incoming snapshot."
+  (when tt-native-relay-global-mode
+    (tt-native-relay--sync-point)))
+
+(defun tt-native-relay--edit-event (event)
+  "Apply EVENT through tt-mirror's authoritative local line editor."
+  (unless (tt-mirror--line-edit-event event)
+    (user-error "tt-native-relay: host cursor is not in an editable input region"))
+  (tt-native-relay--sync-point))
+
 (defun tt-native-relay-self-insert (count)
   "Insert the typed character COUNT times locally and relay each copy."
   (interactive "p")
   (let ((event last-command-event))
-    (self-insert-command count)
-    (dotimes (_ count) (tt-native-relay--send event))))
+    (dotimes (_ count) (tt-native-relay--edit-event event))))
 
 (defun tt-native-relay-delete-backward (count)
   "Delete COUNT local characters backward and relay DEL for each one."
   (interactive "p")
-  (let ((available (- (point) (point-min))))
-    (delete-char (- count))
-    (dotimes (_ (min count available))
-      (tt-native-relay--send 'backspace))))
+  (dotimes (_ count)
+    (tt-native-relay--edit-event (aref (kbd "DEL") 0))))
 
 (defun tt-native-relay-return ()
   "Insert a local newline and relay RET."
   (interactive)
-  (newline)
-  (tt-native-relay--send 'return))
+  (tt-native-relay--edit-event 'return))
 
-(defun tt-native-relay--move-and-send (command event count)
-  "Run local COMMAND COUNT times and relay EVENT for each successful move."
-  (dotimes (_ count)
-    (let ((before (point)))
-      (funcall command 1)
-      (unless (= before (point)) (tt-native-relay--send event)))))
+(defun tt-native-relay--move-and-send (_command event count)
+  "Apply relay motion EVENT COUNT times.
+COMMAND is retained in the call shape for compatibility with the prototype."
+  (dotimes (_ count) (tt-native-relay--edit-event event)))
 
 (defun tt-native-relay-backward-char (count)
   "Move backward COUNT characters locally and on the host."
@@ -123,14 +176,11 @@ One word is treated as five characters."
 (define-minor-mode tt-native-relay-mode
   "Edit this phone-local buffer and relay supported commands to tt-mirror."
   :lighter " Native→Zone"
-  :keymap tt-native-relay-mode-map
-  (setq-local header-line-format
-              (and tt-native-relay-mode
-                   " NATIVE EDIT RELAY → ZONE (experimental) ")))
+  :keymap tt-native-relay-mode-map)
 
 (defun tt-native-relay--disable-buffer-mode ()
   "Disable the buffer-local relay embodiment if its buffer exists."
-  (when-let* ((buffer (get-buffer tt-native-relay-buffer-name)))
+  (when-let* ((buffer (get-buffer tt-native-relay-view-buffer-name)))
     (with-current-buffer buffer
       (tt-native-relay-mode -1))))
 
@@ -140,20 +190,32 @@ One word is treated as five characters."
 
 This is the lifecycle controller.  It deliberately does not install relay
 bindings in every buffer: `tt-native-relay-mode' owns commands only in
-`tt-native-relay-buffer-name'.  Disabling the controller stops automated
+`tt-native-relay-view-buffer-name'.  Disabling the controller stops automated
 typing and returns that buffer to ordinary local Emacs editing."
   :global t
   :group 'tt-native-relay
   (if tt-native-relay-global-mode
       (condition-case err
-          (tt-native-relay-open)
+          (progn
+            (setq tt-native-relay--saved-line-mode
+                  tt-mirror-line-mode-enabled
+                  tt-mirror-line-mode-enabled t)
+            (advice-add 'tt-mirror-render :after
+                        #'tt-native-relay--after-render)
+            (tt-native-relay-open))
         (error
+         (advice-remove 'tt-mirror-render #'tt-native-relay--after-render)
+         (setq tt-mirror-line-mode-enabled tt-native-relay--saved-line-mode)
+         (tt-native-relay--restore-base-buffer)
          (setq tt-native-relay-global-mode nil)
          (signal (car err) (cdr err))))
     (tt-native-relay-stop-typing)
     (setq tt-native-relay--typing-queue nil
           tt-native-relay--typing-buffer nil)
-    (tt-native-relay--disable-buffer-mode)))
+    (advice-remove 'tt-mirror-render #'tt-native-relay--after-render)
+    (setq tt-mirror-line-mode-enabled tt-native-relay--saved-line-mode)
+    (tt-native-relay--disable-buffer-mode)
+    (tt-native-relay--restore-base-buffer)))
 
 ;;;###autoload
 (defun tt-native-relay-open ()
@@ -162,7 +224,6 @@ typing and returns that buffer to ordinary local Emacs editing."
   (unless (tt-native-relay--connected-p)
     (user-error "Start tt-mirror before opening the native relay"))
   (pop-to-buffer (tt-native-relay--buffer))
-  (text-mode)
   (tt-native-relay-mode 1))
 
 (defun tt-native-relay-stop-typing ()
@@ -183,15 +244,20 @@ typing and returns that buffer to ordinary local Emacs editing."
               (tt-native-relay-stop-typing)
               (message "tt-native-relay: automated passage complete"))
           (let* ((char (pop tt-native-relay--typing-queue))
-                 (event (pcase char (?\b 'backspace) (?\n 'return) (_ char)))
-                 (local (memq tt-native-relay--typing-mode '(native relay)))
-                 (remote (memq tt-native-relay--typing-mode '(mirror relay))))
-            (when local
+                 (event (pcase char
+                          (?\b (aref (kbd "DEL") 0))
+                          (?\n 'return)
+                          (_ char)))
+               (native (eq tt-native-relay--typing-mode 'native))
+               (remote (eq tt-native-relay--typing-mode 'mirror))
+               (relay (eq tt-native-relay--typing-mode 'relay)))
+            (when native
               (pcase char
                 (?\b (when (> (point) (point-min)) (delete-char -1)))
                 (?\n (newline))
                 (_ (insert char))))
-            (when remote (tt-native-relay--send event)))))
+            (when remote (tt-native-relay--send event))
+            (when relay (tt-native-relay--edit-event event)))))
     (error
      (tt-native-relay-stop-typing)
      (message "tt-native-relay: typing stopped: %s"
