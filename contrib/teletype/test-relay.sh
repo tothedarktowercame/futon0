@@ -654,14 +654,15 @@ check "multiline completion candidates are drawn on terminal rows" 't' \
   "$(emacsclient -s "$T" -e '(pcase-let ((`(,lines . ,_) (tt-mirror--lines tt-mirror-last-snapshot))) (and (seq-some (lambda (line) (string-match-p "candidate-a" line)) lines) (seq-some (lambda (line) (string-match-p "candidate-b" line)) lines) t))')"
 emacsclient -s "$H" -e '(with-current-buffer (window-buffer (minibuffer-window tt-mirror--frame)) (delete-overlay ttr-mini-before) (delete-overlay ttr-mini-after))' >/dev/null; sleep 0.4
 send '?\C-g' 0.6
-# A long message wraps on the host and its minibuffer window grows: the
-# terminal shows the same rows, with no blank lines and no wider row.
+# A long message wraps on the host and its minibuffer window grows.  When the
+# terminal lends its own minibuffer window to the host, every echo row belongs
+# there: none may leak into the bottom of *tt-mirror*.
 emacsclient -s "$H" -e '(progn (setq resize-mini-windows (quote grow-only)) (run-at-time 0.1 nil (lambda () (message "Evidence emacs-0b4622598514222c4494fb2b58e267d6 queued for durable retry (substrate busy, attempt 3 of 10)"))))' >/dev/null; sleep 1
 HM=$(emacsclient -s "$H" -e '(window-height (minibuffer-window tt-mirror--frame))')
 check "long message: host minibuffer grew"          'yes' "$([ "$HM" -gt 1 ] && echo yes || echo no)"
-check "mirror + local line = host frame height"     "$(emacsclient -s "$H" -e '(frame-height tt-mirror--frame)')" "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (+ 2 (cl-count ?\n (buffer-string))))')"
-check "the wrapped rows end the mirror"             't' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (save-excursion (goto-char (point-max)) (forward-line -1) (and (looking-at "Evidence") t)))')"
-check "local minibuffer line fits the width"        't' "$(emacsclient -s "$T" -e '(<= (with-current-buffer " *tt-mirror-mini*" (string-width (buffer-string))) (car (plist-get tt-mirror-last-snapshot :size)))')"
+check "host echo rows do not leak into mirror"      'nil' "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (and (string-match-p "Evidence" (buffer-string)) t))')"
+check "visible host message stays in local mini"    't' "$(emacsclient -s "$T" -e '(with-current-buffer " *tt-mirror-mini*" (and (string-match-p "Evidence" (buffer-string)) (= (1+ (cl-count ?\n (buffer-string))) (plist-get tt-mirror-last-snapshot :mini-rows)) t))')"
+check "mirror plus local mini = host frame height"  "$(emacsclient -s "$H" -e '(frame-height tt-mirror--frame)')" "$(emacsclient -s "$T" -e '(+ (with-current-buffer "*tt-mirror*" (1+ (cl-count ?\n (buffer-string)))) (with-current-buffer " *tt-mirror-mini*" (1+ (cl-count ?\n (buffer-string)))))')"
 emacsclient -s "$T" -e '(progn (tt-mirror-quit) (setq tt-mirror-own-minibuffer nil))' >/dev/null
 check "quitting gives the minibuffer window back"   '" *Minibuf-0*"' "$(emacsclient -s "$T" -e '(buffer-name (window-buffer (minibuffer-window)))')"
 emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sleep 0.8

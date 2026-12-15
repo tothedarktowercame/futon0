@@ -631,8 +631,8 @@ of its width (2026-12-14).  Point stays at the start of the line.")
       (overlay-put ov 'face nil)
       (overlay-put ov 'after-string (propertize " " 'face cursor)))))
 
-(defun tt-mirror--draw-mini (mw text col)
-  "Show TEXT in local minibuffer window MW, with the cursor at COL if non-nil."
+(defun tt-mirror--draw-mini (mw text col rows)
+  "Show TEXT in local minibuffer window MW, with cursor COL and height ROWS."
   (let ((buf (get-buffer-create " *tt-mirror-mini*")))
     (with-current-buffer buf
       (let ((inhibit-read-only t))
@@ -646,7 +646,14 @@ of its width (2026-12-14).  Point stays at the start of the line.")
           (tt-mirror--show-predictions)
           (tt-mirror--cursor-at (point)))))
     (unless (eq (window-buffer mw) buf)
-      (set-window-buffer mw buf))))
+      (set-window-buffer mw buf))
+    ;; `set-window-buffer' does not make an inactive minibuffer window follow
+    ;; multiline buffer contents.  Grow (and later shrink) it explicitly, as
+    ;; the host echo area does, so no host-message row needs to live in the
+    ;; mirrored main buffer.
+    (condition-case nil
+        (fit-window-to-buffer mw rows rows)
+      (error nil))))
 
 (defun tt-mirror-render (snap)
   "Draw SNAP into the buffer *tt-mirror*.
@@ -681,9 +688,18 @@ The host's bottom line goes to the local minibuffer window instead when
                       (> cc (length (aref lines cl))))
             (setq cc (- cc (length (aref lines cl)) 1)
                   cl (1+ cl))))
-        (let* ((last (1- (length lines)))
-               (body (if mw (seq-subseq lines 0 last) lines))
-               (in-own-mini (and mw cline (= cl last))))
+        (let* ((mini-rows (if mw
+                              (min (length lines)
+                                   (max 1 (or (plist-get snap :mini-rows) 1)))
+                            0))
+               (body-end (- (length lines) mini-rows))
+               (mini-lines (and mw (seq-subseq lines body-end)))
+               (body (if mw (seq-subseq lines 0 body-end) lines))
+               (in-own-mini (and mw cline (>= cl body-end)))
+               (mini-col (and in-own-mini
+                              (+ cc
+                                 (cl-loop for i from body-end below cl
+                                          sum (1+ (length (aref lines i))))))))
           (setq tt-mirror--cursor-in-mini in-own-mini)
           (with-current-buffer (get-buffer-create "*tt-mirror*")
             (let ((inhibit-read-only t))
@@ -711,8 +727,8 @@ The host's bottom line goes to the local minibuffer window instead when
               (tt-mirror--place-point)
               (setq buffer-read-only t)))
           (when mw
-            (tt-mirror--draw-mini mw (aref lines last)
-                                  (and in-own-mini cc)))
+            (tt-mirror--draw-mini mw (mapconcat #'identity mini-lines "\n")
+                                  mini-col mini-rows))
           (tt-mirror--line-edit-refresh snap))))))
 
 (defun tt-mirror-replay (file &optional timed)
@@ -1471,7 +1487,8 @@ window (see `tt-mirror-own-minibuffer')."
   (let ((w (get-buffer-window "*tt-mirror*" t)))
     (when (and w (process-live-p tt-mirror--connection)
                (not (eq tt-mirror--keyboard-role 'viewer)))
-      (let* ((cols (window-body-width w))
+      (let* ((mw (tt-mirror--own-mini-window))
+             (cols (window-body-width w))
              ;; The host's bottom line is shown in the local minibuffer
              ;; window, not in this one.
              (lines (+ (window-body-height w)
@@ -1483,7 +1500,7 @@ window (see `tt-mirror-own-minibuffer')."
                                      (get-buffer "*tt-mirror*")))
                                 (> (window-header-line-height w) 0))
                            1 0)
-                       (if (tt-mirror--own-mini-window) 1 0))))
+                       (if mw (window-total-height mw) 0))))
         (unless (tt-mirror--send-input-line
                  (format "SIZE %d %d\n" cols lines))
           (let ((print-escape-newlines t))
