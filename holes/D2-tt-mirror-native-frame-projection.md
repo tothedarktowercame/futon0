@@ -507,4 +507,4 @@ conflict, leaf-removal conflict and queued reconnect numbering.  Relay passed
 compilation passed.  Three ignored stale `.elc` test artifacts were explicitly
 removed so the gates resolve current source.
 
-DONE: D2f commit to be recorded in the commit carrying this entry.
+DONE: D2f `07bd5216f550b4166f6da2359582dab7e39ee747`.
