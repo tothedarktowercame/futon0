@@ -49,6 +49,14 @@ emacs-graph, so reload there only after review.
 Order: P1, P2, P3, P4, P5, then P6, D1, P7, P8, P9.
 
 **Progress (claude-29 reviewing codex-24).**
+- Q2 done: e76cd2df. The minibuffer snapshot compositor now inserts
+  string-valued overlay `before-string`/`after-string` affixes at their buffer
+  boundaries, retains their faces and embedded candidate-row newlines, honors
+  an overlay's `window` restriction, and maps point after a before-string but
+  before an after-string. Three deterministic acceptance checks (both affix
+  directions/faces, cursor boundary, multiline terminal rows) all failed on
+  a2108d4e before the change. After: relay 151/151, mirror 7/7, phoneclient
+  9/9; parens and byte compilation clean. Buffer overlay faces remain Q3.
 - Q1 done (codex-24 takeover discovery, phone2 and the deployed 09be376f
   terminal, 2026-12-14): local insert + forced redisplay was 0.51 ms median;
   a mirrored printable prediction was visible after 5.32 ms; confirmed host
