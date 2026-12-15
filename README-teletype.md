@@ -462,22 +462,31 @@ run against the phone's snapshot buffer merely because Android has a binding.
 the complete prompt replacement and submission as one atomic numbered
 phoneclient item.  It can remain queued across a disconnect; once sent, its
 exact bytes and number remain retained until the host snapshot acknowledges
-execution.  There is no second transport or event side-channel.
+execution.  RET also opens the next writable phone-local line immediately: a
+stale snapshot is held behind that submission's acknowledgement barrier, so
+the next command can be typed without waiting for Zone.  If the item was
+queued offline, the barrier takes its durable number when the input channel
+reconnects.  Once Zone completes it, the current local draft is rebased onto
+the new authoritative prompt.  There is no second transport or event
+side-channel.
 
 `tt-native-relay-type-text` drives a reproducible comparison at a requested
 words-per-minute (five characters per word).  Its `native`, `mirror` and `relay`
 modes respectively edit only the local buffer, send only to the ordinary mirror,
 or do both.  A string backspace performs a correction and a newline sends RET.
 
-The experiment is not a general editor yet: it does not reconcile a prompt
-changed independently on Zone, translate arbitrary Emacs commands, or recover a
-local draft after reconnect.  Promotion from greenfield requires demonstrations
-of insertion, deletion, cursor motion and correction without reconciliation
-dither, followed by an explicit revision/conflict protocol.
+The experiment is not a general editor yet: an independently changed Zone
+prompt still cancels an unsubmitted local draft rather than presenting an
+explicit conflict UI.  Promotion from greenfield still requires a real-phone
+Dramaturge demonstration under the unstable tunnel, in addition to the batch
+insertion, deletion, cursor, reconnect and exact-once witnesses.
 
-**Demoted after live trial (2026-12-15).**  The first indirect-buffer trial is
-not usable: Joe observed each typed character duplicated, and RET after the
-idle line handover signalled "host cursor is not in an editable input region".
+**Earlier live-trial finding (2026-12-15).**  The first indirect-buffer trial
+duplicated characters, and RET after idle handover signalled "host cursor is
+not in an editable input region".  The current design no longer sends draft
+characters individually, does not hand a draft over on idle by default, and
+retains atomic submissions until acknowledgement; a new phone witness is still
+required before considering that finding closed.
 The likely seams are (1) a host snapshot containing the committed text arriving
 before its acknowledgement, after which the pending local text is reapplied at
 the new cursor, and (2) the relay treating a temporarily committed line as an

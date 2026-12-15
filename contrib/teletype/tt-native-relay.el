@@ -43,6 +43,8 @@ so a thinking pause cannot put the next character behind an in-flight commit."
 (defvar tt-native-relay--typing-mode 'relay)
 (defvar tt-native-relay--typing-buffer nil)
 (defvar tt-native-relay--event-log nil)
+(defvar tt-native-relay--render-barrier nil
+  "Newest submitted item whose completed host command must precede redraw.")
 (defvar tt-native-relay--base-buffer nil)
 (defvar tt-native-relay--saved-input-mode nil)
 (defvar tt-native-relay--saved-line-mode nil)
@@ -115,6 +117,70 @@ so a thinking pause cannot put the next character behind an in-flight commit."
   "Keep the indirect view cursor aligned after an incoming snapshot."
   (when tt-native-relay-global-mode
     (tt-native-relay--sync-point)))
+
+(defun tt-native-relay--rebase-draft (snapshot)
+  "Attach a speculative local draft to SNAPSHOT's now-current host prompt."
+  (when (and tt-mirror--line-edit
+             (plist-get tt-mirror--line-edit :speculative))
+    (when-let* ((region (tt-mirror--snapshot-input-region snapshot)))
+      (setq tt-mirror--line-edit
+            (plist-put tt-mirror--line-edit :kind
+                       (plist-get region :kind)))
+      (setq tt-mirror--line-edit
+            (plist-put tt-mirror--line-edit :revision
+                       (plist-get region :revision)))
+      (setq tt-mirror--line-edit
+            (plist-put tt-mirror--line-edit :base
+                       (plist-get region :text)))
+      (setq tt-mirror--line-edit
+            (plist-put tt-mirror--line-edit :painted
+                       (plist-get region :text)))
+      (setq tt-mirror--line-edit
+            (plist-put tt-mirror--line-edit :host-point
+                       (plist-get region :point)))
+      (setq tt-mirror--line-edit
+            (plist-put tt-mirror--line-edit :buffer-start nil))
+      (setq tt-mirror--line-edit
+            (plist-put tt-mirror--line-edit :speculative nil)))))
+
+(defun tt-native-relay--render (render snapshot)
+  "Run RENDER for SNAPSHOT once submitted local commands have completed.
+Until `tt-native-relay--render-barrier' is acknowledged, Android's local
+buffer remains authoritative.  Acknowledgements still retire retained input."
+  (let ((acked (or (plist-get snapshot :acked) 0)))
+    (if (and tt-native-relay--render-barrier
+             (or (not (integerp tt-native-relay--render-barrier))
+                 (< acked tt-native-relay--render-barrier)))
+        (tt-mirror--ack-inflight-items acked)
+      (when tt-native-relay--render-barrier
+        (setq tt-native-relay--render-barrier nil)
+        (tt-native-relay--rebase-draft snapshot))
+      (funcall render snapshot))))
+
+(defun tt-native-relay--number-queued-barrier (&rest _)
+  "Replace a `queued' redraw barrier with its reconnect-assigned number."
+  (when (eq tt-native-relay--render-barrier 'queued)
+    (when-let* ((numbers (delq nil
+                               (mapcar (lambda (item) (plist-get item :n))
+                                       tt-mirror--inflight-items))))
+      ;; All queued input is flushed in order in one call.  Waiting for the
+      ;; newest assigned item is conservative when several local lines queued.
+      (setq tt-native-relay--render-barrier (apply #'max numbers)))))
+
+(defun tt-native-relay--begin-next-draft ()
+  "Open a fresh Android-local line after submitting the current one."
+  (when-let* ((commit (and tt-mirror--line-edit
+                           (plist-get tt-mirror--line-edit :commit-n))))
+    (setq tt-native-relay--render-barrier commit)
+    (let ((kind (plist-get tt-mirror--line-edit :kind))
+          (inhibit-read-only t))
+      (goto-char (or (tt-mirror--cursor-pos) (point)))
+      (insert "\n")
+      (setq tt-mirror--line-edit
+            (list :kind kind :revision :speculative :base "" :text ""
+                  :painted "" :host-point 0 :buffer-start (point) :point 0
+                  :undo nil :speculative t))
+      (tt-mirror--cursor-at (point)))))
 
 (defun tt-native-relay--native-operation (operation)
   "Apply line-edit OPERATION directly in the Android buffer.
@@ -205,7 +271,9 @@ whole draft for an ordinary insertion, deletion, or motion."
 (defun tt-native-relay-return ()
   "Insert a local newline and relay RET."
   (interactive)
-  (tt-native-relay--edit-event 'return))
+  (tt-native-relay--edit-event 'return)
+  (tt-native-relay--begin-next-draft)
+  (tt-native-relay--sync-point))
 
 (defun tt-native-relay--move-and-send (_command event count)
   "Apply relay motion EVENT COUNT times.
@@ -347,10 +415,17 @@ typing and returns that buffer to ordinary local Emacs editing."
                         #'tt-native-relay--route-command-args)
             (advice-add 'tt-mirror-render :after
                         #'tt-native-relay--after-render)
+            (advice-add 'tt-mirror-render :around
+                        #'tt-native-relay--render)
+            (advice-add 'tt-mirror--flush-queued-events :after
+                        #'tt-native-relay--number-queued-barrier)
             (tt-native-relay-open))
         (error
          (advice-remove 'command-execute #'tt-native-relay--route-command-args)
          (advice-remove 'tt-mirror-render #'tt-native-relay--after-render)
+         (advice-remove 'tt-mirror-render #'tt-native-relay--render)
+         (advice-remove 'tt-mirror--flush-queued-events
+                        #'tt-native-relay--number-queued-barrier)
          (setq tt-mirror-line-mode-enabled tt-native-relay--saved-line-mode)
          (tt-native-relay--restore-base-buffer)
          (setq tt-native-relay-global-mode nil)
@@ -360,6 +435,10 @@ typing and returns that buffer to ordinary local Emacs editing."
           tt-native-relay--typing-buffer nil)
     (advice-remove 'command-execute #'tt-native-relay--route-command-args)
     (advice-remove 'tt-mirror-render #'tt-native-relay--after-render)
+    (advice-remove 'tt-mirror-render #'tt-native-relay--render)
+    (advice-remove 'tt-mirror--flush-queued-events
+                   #'tt-native-relay--number-queued-barrier)
+    (setq tt-native-relay--render-barrier nil)
     (setq tt-mirror-line-mode-enabled tt-native-relay--saved-line-mode)
     (tt-native-relay--disable-buffer-mode)
     (tt-native-relay--restore-base-buffer)))

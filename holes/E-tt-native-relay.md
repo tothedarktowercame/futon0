@@ -93,3 +93,13 @@ Bell-back: pending
   rather than multiplying the draft or inserting at its front.  The focused
   native-relay suite passes 21/21 and both edited Elisp files pass the paren
   gate.  Continuous local typing after a submitted RET remains the next seam.
+- 2026-12-15, continuous command seam: RET now opens the next writable local
+  line immediately.  Snapshots older than the submitted command's completion
+  acknowledgement cannot repaint Android; after acknowledgement, the current
+  draft rebases onto Zone's new prompt.  An offline RET holds the same barrier
+  as `queued`, then adopts the newest durable number assigned during reconnect.
+  Focused tests pass 23/23, including stale-snapshot and reconnect barriers.
+  Full private gates pass: relay (all checks), mirror 7/7, phoneclient 10/10,
+  Agency 6/6; parens and warning-free byte compilation also pass.  This closes
+  the known per-RET local-latency gap, but not the required phone Dramaturge
+  witness or an independently changed host-prompt conflict UI.

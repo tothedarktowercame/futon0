@@ -139,6 +139,50 @@
       (should (= (plist-get tt-mirror--line-edit :commit-n) 1))
       (should (= (length tt-mirror--inflight-items) 1)))))
 
+(ert-deftest tt-native-relay-return-opens-next-local-draft-before-ack ()
+  (let ((buffer (get-buffer-create "*tt-mirror*"))
+        (tt-native-relay-idle-handover nil)
+        (tt-mirror-line-mode-enabled t)
+        (tt-native-relay--render-barrier nil)
+        (tt-mirror--line-edit
+         '(:kind comint :revision "r0" :base "" :text "first"
+           :painted "first" :host-point 0 :buffer-start 1 :point 5))
+        rendered)
+    (unwind-protect
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t))
+            (erase-buffer)
+            (insert "first"))
+          (setq-local tt-mirror--cursor-ov nil)
+          (tt-mirror--cursor-at (point-max))
+          (cl-letf (((symbol-function 'tt-mirror--submit-bytes)
+                     (lambda (&rest _) 7)))
+            (tt-native-relay-return))
+          (should (equal (buffer-string) "first\n"))
+          (should (= tt-native-relay--render-barrier 7))
+          (should (plist-get tt-mirror--line-edit :speculative))
+          ;; A stale snapshot cannot replace the locally submitted line.
+          (tt-native-relay--render
+           (lambda (_snapshot) (setq rendered t))
+           '(:acked 6 :input-region
+             (:kind comint :text "first" :point 5 :revision "r0")))
+          (should-not rendered)
+          (tt-native-relay--edit-event ?n)
+          (should (equal (buffer-string) "first\nn"))
+          ;; Once Zone completed item 7, the next prompt becomes authoritative
+          ;; and the current draft is rebased onto it.
+          (tt-native-relay--render
+           (lambda (_snapshot) (setq rendered t))
+           '(:acked 7 :input-region
+             (:kind comint :text "" :point 0 :revision "r1")))
+          (should rendered)
+          (should-not tt-native-relay--render-barrier)
+          (should-not (plist-get tt-mirror--line-edit :speculative))
+          (should (equal (plist-get tt-mirror--line-edit :text) "n")))
+      (setq tt-native-relay--render-barrier nil)
+      (tt-mirror--cancel-line-edit)
+      (when (buffer-live-p buffer) (kill-buffer buffer)))))
+
 (ert-deftest tt-native-relay-return-queues-atomically-while-disconnected ()
   (let ((tt-mirror--line-edit
          '(:base "" :text "offline" :point 7 :commit-n nil))
@@ -163,6 +207,29 @@
       (should-not tt-mirror--queued-events)
       (should (= (plist-get tt-mirror--line-edit :commit-n) 1))
       (should (= (length tt-mirror--inflight-items) 1)))))
+
+(ert-deftest tt-native-relay-queued-return-bars-redraw-through-reconnect ()
+  (let ((tt-native-relay--render-barrier 'queued)
+        (tt-mirror--inflight-items nil)
+        rendered)
+    (tt-native-relay--render
+     (lambda (_snapshot) (setq rendered t))
+     '(:acked 99))
+    (should-not rendered)
+    (setq tt-mirror--inflight-items
+          (list (list :n 12 :bytes "first")
+                (list :n 13 :bytes "second")))
+    (tt-native-relay--number-queued-barrier)
+    (should (= tt-native-relay--render-barrier 13))
+    (tt-native-relay--render
+     (lambda (_snapshot) (setq rendered t))
+     '(:acked 12))
+    (should-not rendered)
+    (tt-native-relay--render
+     (lambda (_snapshot) (setq rendered t))
+     '(:acked 13))
+    (should rendered)
+    (should-not tt-native-relay--render-barrier)))
 
 (ert-deftest tt-native-relay-matching-host-text-ends-handover-before-ack ()
   (let ((tt-mirror--line-edit
