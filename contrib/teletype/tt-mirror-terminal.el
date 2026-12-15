@@ -243,6 +243,8 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
 (defvar tt-mirror--saved-buffer nil
   "Phone-local buffer replaced by the mirror, restored on quitting.")
 (defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
+(defvar tt-mirror--native-frame nil
+  "Local frame explicitly attached by `tt-mirror-start', or nil.")
 (defvar tt-mirror--keyboard-role nil "This terminal's current host input role.")
 (defvar tt-mirror--queued-events nil "Events typed while reconnecting, oldest first.")
 (defvar tt-mirror--inflight-items nil
@@ -833,7 +835,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
             (when (plist-get latest :host-id)
               (setq tt-mirror--remote-model
                     (tt-mirror-model-apply-frame tt-mirror--remote-model latest)))
-            (tt-mirror-render latest)
+            (tt-mirror--render-snapshot latest)
             (setq tt-mirror-last-snapshot latest)
             (setq tt-mirror--last-snapshot-seq (plist-get latest :seq))
             (unless tt-mirror--connected
@@ -845,6 +847,13 @@ it as `browse-url' to follow the phone's normal browser configuration.")
            (setq tt-mirror--terminal-filter-error-reported t)
            (message "tt-mirror: terminal render failed: %s"
                       (error-message-string err))))))))
+
+(defun tt-mirror--render-snapshot (snapshot)
+  "Render full SNAPSHOT through the selected frame embodiment."
+  (if (and tt-mirror-native-frame-enabled
+           (frame-live-p tt-mirror--native-frame))
+      (tt-mirror-native-apply-frame tt-mirror--native-frame snapshot)
+    (tt-mirror-render snapshot)))
 
 (defun tt-mirror-ping (&optional n)
   "Measure the round trip to the host N times (default 5); show the times."
@@ -1668,22 +1677,32 @@ The host frame is made that size: its windows fill this window, and its
 minibuffer line goes in the last line here or in the local minibuffer
 window (see `tt-mirror-own-minibuffer')."
   (let ((w (get-buffer-window "*tt-mirror*" t)))
+    (when (and tt-mirror-native-frame-enabled
+               (frame-live-p tt-mirror--native-frame))
+      (setq w (frame-root-window tt-mirror--native-frame)))
     (when (and w (process-live-p tt-mirror--connection)
                (not (eq tt-mirror--keyboard-role 'viewer)))
-      (let* ((mw (tt-mirror--own-mini-window))
-             (cols (window-body-width w))
+      (let* ((native (and tt-mirror-native-frame-enabled
+                          (eq (window-frame w) tt-mirror--native-frame)))
+             (mw (if native (minibuffer-window tt-mirror--native-frame)
+                   (tt-mirror--own-mini-window)))
+             (cols (if native (frame-width tt-mirror--native-frame)
+                     (window-body-width w)))
              ;; The host's bottom line is shown in the local minibuffer
              ;; window, not in this one.
-             (lines (+ (window-body-height w)
+             (lines (if native
+                        (frame-height tt-mirror--native-frame)
+                      (+ (window-body-height w)
                        ;; The inactive-state header is terminal UI, not a
                        ;; host snapshot row.  Preserve the advertised mirror
                        ;; geometry while it occupies a local window line.
-                       (if (and (not (buffer-local-value
+                       (if (and (not native)
+                                (not (buffer-local-value
                                      'tt-mirror--buffer-input-mode
                                      (get-buffer "*tt-mirror*")))
                                 (> (window-header-line-height w) 0))
                            1 0)
-                       (if mw (window-total-height mw) 0))))
+                         (if mw (window-total-height mw) 0)))))
         (unless (tt-mirror--send-input-line
                  (format "SIZE %d %d\n" cols lines))
           (let ((print-escape-newlines t))
@@ -2052,6 +2071,9 @@ on, and reconnects whenever the transport or connection drops."
         tt-mirror--client-id (tt-mirror--new-client-id)
         tt-mirror--sent 0)
   (message "tt-mirror: connecting…")
+  (when tt-mirror-native-frame-enabled
+    (setq tt-mirror--native-frame
+          (tt-mirror-native-attach-frame (selected-frame))))
   (when (and tt-mirror-hide-menu-bar (null tt-mirror--saved-menu-bar))
     (setq tt-mirror--saved-menu-bar
           (cons (selected-frame) (frame-parameter nil 'menu-bar-lines)))
@@ -2079,6 +2101,8 @@ screen read as still being attached (2026-12-14)."
   (interactive)
   (tt-mirror--cancel-line-edit)
   (clrhash tt-mirror-native--drafts)
+  (when (frame-live-p tt-mirror--native-frame)
+    (tt-mirror-native-detach-frame tt-mirror--native-frame))
   (let ((mirror (get-buffer "*tt-mirror*")))
     (when mirror
       (dolist (w (get-buffer-window-list mirror nil t))
@@ -2086,7 +2110,7 @@ screen read as still being attached (2026-12-14)."
          w (if (buffer-live-p tt-mirror--saved-buffer) tt-mirror--saved-buffer
              (other-buffer mirror t (window-frame w)))))
       (kill-buffer mirror)))
-  (setq tt-mirror--saved-buffer nil)
+  (setq tt-mirror--saved-buffer nil tt-mirror--native-frame nil)
   (tt-mirror-navigation-mode -1)
   (setq tt-mirror--local-window nil
         tt-mirror--local-c-bracket-binding nil)

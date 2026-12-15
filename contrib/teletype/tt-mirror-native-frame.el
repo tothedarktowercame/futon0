@@ -11,8 +11,25 @@
 (require 'seq)
 (require 'tt-mirror-model)
 
-(defvar tt-mirror-native-frame-enabled nil
-  "Non-nil permits snapshots to update an explicitly attached local frame.")
+(defcustom tt-mirror-native-frame-enabled t
+  "Non-nil makes `tt-mirror-start' project Zone into its selected frame.
+Set this to nil for the one-release rollback to the monolithic *tt-mirror*
+renderer.  Direct `tt-mirror-connect' callers remain legacy unless they attach
+a frame explicitly."
+  :type 'boolean
+  :group 'convenience)
+
+(defun tt-mirror-native-attach-frame (&optional frame)
+  "Reserve local FRAME for one remote frame projection and save its state."
+  (let* ((frame (or frame (selected-frame)))
+         (mini (minibuffer-window frame)))
+    (unless (frame-parameter frame 'tt-mirror-saved-window-state)
+      (set-frame-parameter frame 'tt-mirror-saved-window-state
+                           (window-state-get (frame-root-window frame) t)))
+    (unless (frame-parameter frame 'tt-mirror-saved-minibuffer-buffer)
+      (set-frame-parameter frame 'tt-mirror-saved-minibuffer-buffer
+                           (window-buffer mini)))
+    frame))
 
 (defun tt-mirror-native--buffer-name (snapshot window-id)
   "Return the private projection-buffer name for WINDOW-ID in SNAPSHOT."

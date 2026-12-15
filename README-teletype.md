@@ -187,9 +187,25 @@ event loop, forwarding Agency input directly to `phoneclient`; busy `C-g`
 therefore retains the direct-pty behaviour.  Leaving the variable nil keeps
 the ordinary SSH/TCP transport unchanged.
 
-`*tt-mirror*` then shows the host frame, and every key typed there runs on the host.
-`C-]` gives the keys back to the local Emacs (and again to resume); `M-x
-tt-mirror-quit` stops. `C-x C-c` from the mirrored frame stops the mirror and
+By default, `tt-mirror-start` attaches the selected phone frame to one dedicated
+Zone frame.  The host remains the authority above the ordinary Emacs hierarchy:
+host → frame → windows → buffers.  Each Zone window is embodied as a real phone
+window with a private projection buffer; the Zone frame's minibuffer is embodied
+by the phone frame's real minibuffer window.  Splitting, deleting, selecting or
+changing buffers therefore changes the remote frame normally and the phone
+follows its topology—it does not render a whole frame through one `*tt-mirror*`
+buffer.
+
+Every ordinary key in an attached projection runs on Zone.  `C-c l f` creates a
+new phone-local frame and `C-c l o` selects another local frame, so local EWW and
+other Android work can coexist with remote frames without pretending to be Zone
+buffers.  `M-x tt-mirror-quit` detaches and restores the phone frame's exact
+pre-attachment window state.  For one release, setting
+`tt-mirror-native-frame-enabled` to nil before `tt-mirror-start` restores the old
+monolithic `*tt-mirror*` renderer; direct `tt-mirror-connect` calls also retain
+that legacy behaviour unless a native frame was explicitly attached.
+
+`C-x C-c` from the mirrored frame stops the mirror and
 detaches its terminals; it never exits the host Emacs. `C-z` reports that the
 mirror frame cannot be suspended, because suspending its private tty would end
 the mirror. Clicks on the tab bar stay
@@ -375,8 +391,8 @@ local, so `extra-keys.el`
   `- | + #`, as a plain tty would, for the characters this Emacs cannot display.
 - **Stopping.** `tt-mirror-stop` on the host (typed from the phone, `M-x` goes
   there) sends each terminal `(:bye)`, and the terminal detaches: no more retries,
-  tunnel closed, menu bar and minibuffer window given back, the buffer that
-  `tt-mirror-start` replaced shown again and the mirror's buffers killed, "the host
+  tunnel closed, menu bar and minibuffer window given back, the local frame state
+  saved by `tt-mirror-start` restored and projection buffers killed, "the host
   stopped mirroring" in the echo area. (A first version left the last picture on
   screen, which read as still attached.) Before, the phone kept reconnecting to
   nothing and every key went nowhere, which looked like a hang.
@@ -389,16 +405,15 @@ local, so `extra-keys.el`
   events typed during that interval wait without local echo and are sent in order;
   further events are rejected with an "input queue full; key dropped" message.
   Quitting discards the queue.
-- **Where keys go.** `tt-mirror-input-mode` always targets `*tt-mirror*`, even when
-  invoked from another buffer. Its catch-all keymap is buffer-local, so it can
-  send keys only while a window showing `*tt-mirror*` is selected. While mirroring,
-  C-] moves from that window to the most recently used phone-local window (or the
-  buffer that `tt-mirror-start` replaced), and from a local window back to the
-  existing mirror window. This makes local EWW and other phone apps usable beside
-  the host without toggling or reconnecting; C-] retains its normal abort role in
-  an active minibuffer. With input mode explicitly off, a header says that keys
-  stay on the phone and the picture is dimmed; the status header is local UI and
-  does not change the size advertised to the host.
+- **Where keys go.** Native projection buffers carry
+  `tt-mirror-native-input-mode`; their ordinary bindings resolve and execute on
+  Zone, while the `C-c l` prefix is explicitly phone-local.  Draft insertion,
+  deletion, motion, yank and undo happen immediately in the selected projection
+  buffer and are keyed by `(remote-window-id . revision)`, then reconciled only
+  by an exact numbered acknowledgement.  A revision change or removed leaf keeps
+  the draft as a retained conflict instead of applying it to another buffer.
+  The rollback renderer retains `tt-mirror-input-mode`, C-], its inactive header
+  and dimmed face for the compatibility period.
 - **Opening links locally.** `browse-url` invoked by a command from the mirrored
   frame sends the URL over the authenticated snapshot connection and opens it on
   the phone instead of Zone. Desk-frame calls are unchanged. The terminal uses
@@ -432,10 +447,13 @@ local, so `extra-keys.el`
     confirmed in 2 s is dropped. `tt-mirror-predict` nil turns it off.
   - Both sockets set `TCP_NODELAY`. `M-x tt-mirror-ping` shows round-trip times.
 
-### Native edit relay experiment
+### Superseded native edit relay experiment
 
-`contrib/teletype/tt-native-relay.el` is a greenfield phone-side experiment in
+`contrib/teletype/tt-native-relay.el` is the earlier phone-side experiment in
 making Android Emacs, rather than a prediction overlay, own the editable text.
+The host-frame-window-buffer projection above supersedes it and it is not enabled
+by `tt-mirror-start`; the file remains temporarily as design history and a
+compatibility test surface.
 `M-x tt-native-relay-global-mode` is its lifecycle controller.  It renames the
 ordinary snapshot buffer under a hidden name and installs an indirect buffer as
 the canonical `*tt-mirror*` view.  The indirect buffer shares the rendered REPL

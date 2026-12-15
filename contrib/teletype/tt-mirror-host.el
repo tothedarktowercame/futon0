@@ -810,6 +810,14 @@ When ROWS is non-nil, encode a same-length :rows value as indexed changes."
                         (plist-put copy :windows nil)))
             :windows (nreverse window-changes)))))
 
+(defun tt-mirror--same-topology-p (old new)
+  "Return non-nil when OLD and NEW have the same stable window topology."
+  (and (equal (plist-get old :tree) (plist-get new :tree))
+       (equal (mapcar (lambda (window) (plist-get window :id))
+                      (plist-get old :windows))
+              (mapcar (lambda (window) (plist-get window :id))
+                      (plist-get new :windows)))))
+
 (defun tt-mirror--apply-plist-delta (old changes &optional rows)
   "Apply plist CHANGES to a copy of OLD.
 When ROWS is non-nil, an indexed :rows value patches the old row list."
@@ -858,7 +866,9 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
     (let* ((full (append (list :seq seq) snapshot))
            (base (process-get proc 'tt-mirror-acked-snapshot))
            (base-seq (process-get proc 'tt-mirror-acked-snapshot-seq))
-           (delta (and base base-seq (tt-mirror--snapshot-delta base snapshot)))
+           (delta (and base base-seq
+                       (tt-mirror--same-topology-p base snapshot)
+                       (tt-mirror--snapshot-delta base snapshot)))
            (delta-message (and delta (append (list :seq seq :base base-seq :delta t)
                                              delta)))
            (message (if (and delta-message

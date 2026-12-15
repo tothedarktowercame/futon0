@@ -12,7 +12,7 @@ free_port() { python3 -c 'import socket
 while True:
  s=socket.socket(); s.bind(("127.0.0.1", 0)); p=s.getsockname()[1]; s.close()
  if p <= 50000: print(p); break'; }
-H=ttr-host-$$ ; T=ttr-term-$$ ; PORT=$(free_port); SLOW_PID= ; K= ; U= ; R= ; M= ; Q= ; V= ; DESK=
+H=ttr-host-$$ ; T=ttr-term-$$ ; N=ttr-native-$$ ; PORT=$(free_port); SLOW_PID= ; K= ; U= ; R= ; M= ; Q= ; V= ; DESK=
 fail=0
 check() {  # name expected actual
   if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1"; echo "     want: $2"; echo "     got:  $3"; fail=1; fi
@@ -28,6 +28,7 @@ cleanup() {
   [ -z "$SLOW_PID" ] || kill "$SLOW_PID" >/dev/null 2>&1
   emacsclient -s "$H" -e '(kill-emacs)' >/dev/null 2>&1
   emacsclient -s "$T" -e '(kill-emacs)' >/dev/null 2>&1
+  emacsclient -s "$N" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$K" ] || emacsclient -s "$K" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$U" ] || emacsclient -s "$U" -e '(kill-emacs)' >/dev/null 2>&1
   [ -z "$R" ] || emacsclient -s "$R" -e '(kill-emacs)' >/dev/null 2>&1
@@ -57,6 +58,10 @@ emacsclient -s "$H" -e '(with-current-buffer "*scratch*" (erase-buffer))' >/dev/
 
 check "terminal-only package defines no host server entry points" '(t nil nil)' \
   "$(emacs --batch -Q -L "$HERE" -l tt-mirror-terminal.el --eval '(prin1 (list (fboundp (quote tt-mirror-connect)) (fboundp (quote tt-mirror-host-start)) (featurep (quote tt-mirror-host))))' 2>/dev/null || echo missing)"
+check "tt-mirror-start defaults to native frame projection" 't' \
+  "$(emacs --batch -Q -L "$HERE" -l tt-mirror-terminal.el --eval '(prin1 tt-mirror-native-frame-enabled)' 2>/dev/null || echo missing)"
+check "one switch retains the monolithic renderer rollback" '(native legacy)' \
+  "$(emacs --batch -Q -L "$HERE" -l tt-mirror-terminal.el --eval '(let ((tt-mirror--native-frame (selected-frame)) called) (cl-letf (((symbol-function (quote tt-mirror-native-apply-frame)) (lambda (_frame _snapshot) (setq called (quote native)))) ((symbol-function (quote tt-mirror-render)) (lambda (_snapshot) (setq called (quote legacy))))) (let ((tt-mirror-native-frame-enabled t)) (tt-mirror--render-snapshot nil) (let ((first called)) (setq called nil) (let ((tt-mirror-native-frame-enabled nil)) (tt-mirror--render-snapshot nil)) (prin1 (list first called))))))' 2>/dev/null || echo missing)"
 check "host-only package defines no terminal connection entry points" '(t nil nil)' \
   "$(emacs --batch -Q -L "$HERE" -l tt-mirror-host.el --eval '(prin1 (list (fboundp (quote tt-mirror-host-start)) (fboundp (quote tt-mirror-connect)) (featurep (quote tt-mirror-terminal))))' 2>/dev/null || echo missing)"
 check "serving is owned by a reversible host minor mode" 't' "$(emacsclient -s "$H" -e 'tt-mirror-host-mode')"
@@ -131,6 +136,34 @@ check "first snapshot reports connected" 't' \
   "$(emacsclient -s "$T" -e '(with-current-buffer "*Messages*" (and (string-match-p "tt-mirror: connected" (buffer-string)) t))')"
 check "terminal accepts identified frame into pure model" 't' \
   "$(emacsclient -s "$T" -e '(and (plist-get tt-mirror--remote-model :hosts) t)')"
+
+# The default lifecycle attaches one whole local frame.  A second private
+# terminal temporarily owns the keyboard while proving native topology and
+# reversible local-frame restoration.  A viewer cannot use `tt-mirror-start'
+# because phoneclient correctly rejects its direct input channel.
+emacsclient -s "$T" -e '(tt-mirror-quit)' >/dev/null; sleep 0.3
+emacs -Q --daemon="$N" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
+emacsclient -s "$N" -e "(progn (setq tt-mirror-ssh-host nil) (switch-to-buffer (get-buffer-create \"phone-native-home\")) (erase-buffer) (insert \"LOCAL\") (tt-mirror-start $PORT))" >/dev/null; sleep 1
+check "native start embodies the identified host frame, not *tt-mirror*" '(t t nil)' \
+  "$(emacsclient -s "$N" -e '(list (and (frame-live-p tt-mirror--native-frame) t) (and (frame-parameter tt-mirror--native-frame (quote tt-mirror-projection-key)) t) (and (get-buffer-window "*tt-mirror*" tt-mirror--native-frame) t))')"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (delete-other-windows) (let ((left (selected-window)) (right (split-window-right))) (set-window-buffer left (get-buffer-create "codex-24-proxy")) (set-window-buffer right (get-buffer-create "codex-23-proxy")) (with-current-buffer "codex-24-proxy" (erase-buffer) (insert "TWENTY-FOUR")) (with-current-buffer "codex-23-proxy" (erase-buffer) (insert "TWENTY-THREE"))))' >/dev/null; sleep 0.6
+check "host publishes the two-window topology used by native start" '2' \
+  "$(emacsclient -s "$H" -e '(length (window-list tt-mirror--frame (quote no-minibuf)))')"
+for _ in $(seq 1 30); do
+  [ "$(emacsclient -s "$N" -e '(length (window-list tt-mirror--native-frame (quote no-minibuf)))')" = 2 ] && break
+  sleep 0.1
+done
+check "native start follows two real Zone windows side by side" '(2 ("TWENTY-FOUR" "TWENTY-THREE"))' \
+  "$(emacsclient -s "$N" -e '(list (length (window-list tt-mirror--native-frame (quote no-minibuf))) (sort (mapcar (lambda (window) (with-current-buffer (window-buffer window) (buffer-string))) (window-list tt-mirror--native-frame (quote no-minibuf))) (function string<)))')"
+emacsclient -s "$N" -e '(tt-mirror-quit)' >/dev/null
+check "native quit restores the original local frame" '(nil 1 "phone-native-home" "LOCAL")' \
+  "$(emacsclient -s "$N" -e '(let ((buffer (window-buffer (selected-window)))) (list tt-mirror--native-frame (length (window-list nil (quote no-minibuf))) (buffer-name buffer) (with-current-buffer buffer (buffer-string))))')"
+for _ in $(seq 1 20); do
+  [ "$(emacsclient -s "$H" -e '(length tt-mirror--clients)')" = 0 ] && break
+  sleep 0.1
+done
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (delete-other-windows) (switch-to-buffer "*scratch*") (set-frame-size tt-mirror--frame 70 14))' >/dev/null
+emacsclient -s "$T" -e "(progn (setq tt-mirror--want t tt-mirror--port $PORT tt-mirror-ssh-host nil) (tt-mirror-connect \"localhost\" $PORT))" >/dev/null; sleep 0.8
 
 # Phone taps travel as xterm SGR mouse bytes through phoneclient.  The decoder
 # is terminal-local to the private mirror tty, never enabled on desk frames.
@@ -703,7 +736,7 @@ emacsclient -s "$T" -e "(tt-mirror-connect \"localhost\" $PORT)" >/dev/null; sle
 
 # Staying connected: a terminal started with `tt-mirror-start' (no tunnel)
 # reconnects after the host drops it, and typing works again.
-emacsclient -s "$T" -e "(progn (tt-mirror-quit) (setq tt-mirror-ssh-host nil) (switch-to-buffer \"before\") (tt-mirror-start $PORT))" >/dev/null; sleep 1
+emacsclient -s "$T" -e "(progn (tt-mirror-quit) (setq tt-mirror-native-frame-enabled nil tt-mirror-ssh-host nil) (switch-to-buffer \"before\") (tt-mirror-start $PORT))" >/dev/null; sleep 1
 emacsclient -s "$H" -e '(dolist (c tt-mirror--clients) (delete-process c))' >/dev/null; sleep 3.5
 check "reconnects after the host drops it"   '1' "$(emacsclient -s "$H" -e '(length (seq-filter (function process-live-p) tt-mirror--clients))')"
 send '?\C-x ?b ?n ?o ?t ?e ?s (quote return) (quote end) ?!' 0.8
@@ -815,7 +848,7 @@ check "host stop removes phoneclient and private files" '(t nil) gone gone' \
 # after the first authenticated snapshot marks both channels connected.
 Q=ttr-delay-host-$$; V=ttr-delay-term-$$; QPORT=$(free_port)
 emacs -Q --daemon="$V" -l "$HERE/tt-mirror.el" >/dev/null 2>&1
-emacsclient -s "$V" -e "(progn (setq tt-mirror-ssh-host nil) (set-window-buffer (selected-window) (get-buffer-create \"phone-home\")) (with-selected-window (selected-window) (erase-buffer) (tt-mirror-start $QPORT)))" >/dev/null
+emacsclient -s "$V" -e "(progn (setq tt-mirror-native-frame-enabled nil tt-mirror-ssh-host nil) (set-window-buffer (selected-window) (get-buffer-create \"phone-home\")) (with-selected-window (selected-window) (erase-buffer) (tt-mirror-start $QPORT)))" >/dev/null
 check "mirror navigation is scoped and starts on the host side" '(t "*tt-mirror*" t tt-mirror-type)' \
   "$(emacsclient -s "$V" -e '(with-selected-window (selected-window) (list tt-mirror-navigation-mode (buffer-name) tt-mirror--buffer-input-mode (lookup-key tt-mirror-input-mode-map [t])))')"
 check "window-layout keys are explicitly phone-local" \
