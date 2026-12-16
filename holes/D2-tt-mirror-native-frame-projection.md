@@ -615,3 +615,20 @@ minibuffer row.  This removes the blank slab without pretending overlay-only
 completion candidates crossed the protocol boundary.
 
 DONE: d28f441b76ab8fbaca8e3c2f810365906b0fdb23.
+
+DESYNC: 2026-12-16, `c281a4b35e4f11dc114a31b561671d32a43c04ab`.
+Concurrent Phone2 and Termux editing exposed a stale native-draft race.  After
+Termux submitted the agent prompt, Zone stopped advertising its input region,
+but Phone2 retained the earlier `Sh` draft.  A later phone event could fall
+through into the now read-only agent transcript, producing `Agent REPL prompt
+is read-only` rather than containing the stale draft locally.
+
+Native draft reconciliation now marks disappearance of the host input region
+as a conflict, and conflicted draft editing events remain owned locally instead
+of falling through to Zone.  A regression recreates the disappearing-region
+transition and proves that the next editing event is consumed without changing
+the retained draft.  Relay, mirror, phoneclient, and warning-fatal compilation
+gates passed.  The exact terminal source was staged on Phone2 and its SHA-256
+matched Zone (`4641528687ddd60a32acc67be691e640a31b19d10d81686e98e8e86300979fde`).
+The already-visible `Sh` belongs to the pre-fix retained draft and requires a
+clean phone mirror restart/reattach to discard; it is not host buffer text.
