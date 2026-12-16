@@ -1375,6 +1375,9 @@ authoritative snapshot; reset the replacement origin and painted text from it."
          (cond
           ((not payload)
            (push (list key draft "remote window was removed") conflicts))
+          ((not region)
+           (push (list key draft "input region is no longer editable on Zone")
+                 conflicts))
           ((and (integerp commit) (>= acked commit)) (push key removals))
           ((and commit region
                 (equal (plist-get region :text) (plist-get draft :text)))
@@ -1502,7 +1505,17 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror-native-draft-event (event)
   "Handle EVENT in a native projection draft; return non-nil if owned."
   (when-let* ((operation (tt-mirror--line-edit-operation event)))
-    (tt-mirror-native--apply-draft-operation operation)))
+    (let* ((key tt-mirror-native--draft-key)
+           (draft (and key (gethash key tt-mirror-native--drafts)))
+           (conflict (and draft (plist-get draft :conflict))))
+      (if conflict
+          (progn
+            ;; A retained draft still owns its editing keys after the host
+            ;; input region disappears.  Do not let them fall through into
+            ;; agent output which has since become read-only.
+            (message "tt-mirror: draft is stale; %s" conflict)
+            t)
+        (tt-mirror-native--apply-draft-operation operation)))))
 
 (defun tt-mirror-native--number-queued-draft (key number)
   "Assign reconnect NUMBER to the queued native draft at KEY."
