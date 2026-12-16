@@ -592,3 +592,26 @@ window, and no `Download/tt-mirror-d2g/receipt.el`.  The staged loader therefore
 has still not executed.  No credential was guessed or bypassed, and the
 autorunner remains active: D2g cannot be marked DONE until Phone2 is unlocked
 and the serving-process/Dramaturge witness has run.
+
+## Follow-up: bound native minibuffer height by serialized content
+
+Live `C-x b` reproduction with Vertico exposed a projection-only mismatch:
+Zone advertised an eleven-row minibuffer because Vertico displayed candidates
+with overlays, but the protocol serialized only the one-line prompt.  The
+native renderer consequently reserved eleven rows and Phone2 showed a large
+blank slab beneath the prompt.
+
+Commit `d28f441b76ab8fbaca8e3c2f810365906b0fdb23` caps the native minibuffer
+height at the smaller of the advertised height and the number of serialized
+text rows.  Genuine serialized multiline minibuffers remain multiline; an
+explicit relay regression covers both cases.  Relay, mirror, phoneclient,
+check-parens, and warning-fatal byte-compilation gates passed.
+
+The patched renderer was then loaded on Phone2 and attached to live host frame
+F25.  With `switch-to-buffer` active, host readback still observed the Vertico
+minibuffer at eleven rows and the one-line serialized prompt, while the Phone2
+capture `/home/joe/tt-mirror-cap-d28f441b-live.png` showed exactly one native
+minibuffer row.  This removes the blank slab without pretending overlay-only
+completion candidates crossed the protocol boundary.
+
+DONE: d28f441b76ab8fbaca8e3c2f810365906b0fdb23.
