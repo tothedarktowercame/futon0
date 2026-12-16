@@ -173,7 +173,14 @@ PREVIOUS-LEAVES is the registry from before the successful update."
   (let* ((window (minibuffer-window frame))
          (buffer (tt-mirror-native--minibuffer-buffer frame snapshot))
          (text (tt-mirror-native--minibuffer-text snapshot))
-         (rows (max 1 (or (plist-get snapshot :mini-rows) 1)))
+         ;; Completion frontends such as Vertico grow the host minibuffer with
+         ;; overlay-only candidate rows.  Those overlays are not in TEXT, so
+         ;; reserving their advertised height produces a large blank slab on
+         ;; the projection.  Until completion display is protocol state, cap
+         ;; the local height to rows the serialized text can actually draw.
+         (text-rows (max 1 (1+ (cl-count ?\n text))))
+         (rows (min text-rows
+                    (max 1 (or (plist-get snapshot :mini-rows) 1))))
          (point (and (plist-get snapshot :minibuffer-selected)
                      (plist-get snapshot :minibuffer-point))))
     (with-current-buffer buffer
