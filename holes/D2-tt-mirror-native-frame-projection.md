@@ -632,3 +632,44 @@ gates passed.  The exact terminal source was staged on Phone2 and its SHA-256
 matched Zone (`4641528687ddd60a32acc67be691e640a31b19d10d81686e98e8e86300979fde`).
 The already-visible `Sh` belongs to the pre-fix retained draft and requires a
 clean phone mirror restart/reattach to discard; it is not host buffer text.
+
+## Handoff: pause live-phone work and move it off Joe's working Emacs
+
+Paused 2026-12-16 at Joe's request.  The current hypothesis is that native
+phone-local drafts and Zone edits constitute two competing authorities for the
+same agent input.  Restarting Android Emacs cleared the symptom but did not
+remove that conflict; a later Zone edit was again retained as a conflicted
+Phone2 draft.  Commit `27ead316` therefore added an explicit
+`tt-mirror-native-drafts-enabled` switch.  Phone2 currently has that switch
+saved as nil, has zero retained drafts, is connected, and routes phone keys
+directly to authoritative Zone input.  The 34-test relay suite passed.
+
+Decisions and boundaries:
+
+- Do not continue experiments against the Emacs Joe is actively using.
+- Preserve Phone2 as the current live witness; do not treat it as the next
+  installation target.
+- Phone1 is believed backed up, but that backup has not been independently
+  verified in this run.  Deleting its current Termux remains a human-approved
+  migration step only after checking the backup and recoverability.
+- Candidate clean targets are a fresh Termux + Android Emacs installation on
+  Phone1, or Lucy/another Agency-capable host.  Prefer the latter when it can
+  provide a disposable Emacs serving process and the same Agency trail.
+- The phone-local draft feature remains available by default for other users;
+  only the Phone2 deployment is configured Zone-authoritative.
+
+Resume sequence: (1) choose Phone1 or Lucy; (2) verify backup/recovery before
+removing Phone1 Termux; (3) provision a disposable serving Emacs; (4) deploy
+the pinned mirror sources through the documented serving-process channel;
+(5) reproduce Zone-only editing, phone-only editing, and an intentional
+authority handover without using Joe's working Emacs; (6) only then reconsider
+whether local drafts should remain optional or gain an explicit ownership
+protocol.
+
+Evidence anchors: `c281a4b3` (stale-draft containment), `27ead316`
+(Zone-authoritative switch), `/home/joe/tt-mirror-restarted-final-clean.png`
+(post-restart phone display), and live Phone2 serving-process readback of zero
+drafts plus an active connection.  Provisional claim: Phone1 is backed up;
+owner Joe, evidence needed before destructive migration, no deletion performed.
+
+PAUSED: choose a disposable Phone1 or Agency-capable host before resuming.
