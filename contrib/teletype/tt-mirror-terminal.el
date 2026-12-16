@@ -420,6 +420,13 @@ ordinary exact numbered key delivery and single-key prediction remain active."
   "Timer which flushes `tt-mirror--line-edit' to the host.")
 (defvar tt-mirror-native--drafts (make-hash-table :test #'equal)
   "Native leaf drafts keyed by (REMOTE-WINDOW-ID . REVISION).")
+(defcustom tt-mirror-native-drafts-enabled t
+  "Non-nil lets a native phone projection retain a local input draft.
+Set this to nil when Zone is the authoritative editor: phone keys are then
+delivered directly and host snapshots can never be covered by a stale local
+draft."
+  :type 'boolean
+  :group 'tt-mirror)
 (defvar-local tt-mirror-native--payload nil
   "Last authoritative payload embodied by this native projection buffer.")
 (defvar-local tt-mirror-native--draft-key nil
@@ -1504,7 +1511,9 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 
 (defun tt-mirror-native-draft-event (event)
   "Handle EVENT in a native projection draft; return non-nil if owned."
-  (when-let* ((operation (tt-mirror--line-edit-operation event)))
+  (when (and tt-mirror-native-drafts-enabled
+             (tt-mirror--line-edit-operation event))
+    (let ((operation (tt-mirror--line-edit-operation event)))
     (let* ((key tt-mirror-native--draft-key)
            (draft (and key (gethash key tt-mirror-native--drafts)))
            (conflict (and draft (plist-get draft :conflict))))
@@ -1515,7 +1524,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
             ;; agent output which has since become read-only.
             (message "tt-mirror: draft is stale; %s" conflict)
             t)
-        (tt-mirror-native--apply-draft-operation operation)))))
+        (tt-mirror-native--apply-draft-operation operation))))))
 
 (defun tt-mirror-native--number-queued-draft (key number)
   "Assign reconnect NUMBER to the queued native draft at KEY."

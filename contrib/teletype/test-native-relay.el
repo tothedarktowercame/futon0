@@ -111,6 +111,14 @@
       (tt-mirror--cancel-line-edit)
       (when (buffer-live-p buffer) (kill-buffer buffer)))))
 
+(ert-deftest tt-mirror-native-drafts-can-be-disabled-for-zone-authority ()
+  "A Zone-authoritative phone never captures a competing native draft."
+  (let ((tt-mirror-native-drafts-enabled nil)
+        (tt-mirror-native--drafts (make-hash-table :test #'equal))
+        (tt-mirror-native--draft-key nil))
+    (should-not (tt-mirror-native-draft-event ?x))
+    (should (= 0 (hash-table-count tt-mirror-native--drafts)))))
+
 (ert-deftest tt-native-relay-minibuffer-insertion-and-deletion-stay-local ()
   "Host minibuffer text uses the same native draft editor as REPL input."
   (let ((mirror (get-buffer-create "*tt-mirror*"))
