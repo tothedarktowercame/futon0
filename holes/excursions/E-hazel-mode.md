@@ -76,6 +76,10 @@ From the saved `commons-release.hz` in `hazel-mode`, `C-c C-m h` (or `M-x hazel-
 
 The [written audit](../../../futon3c/holes/excursions/RIGHT-ACTION-HAZEL-CROSSWALK-V0.md) is accessible read-only from `M-x right-action-dispatch`, `i`. It distinguishes the deployed `capacity-herd.html`'s checked `benefitPath` fixture, its unexecuted four-operator grammar diagram, and its Python synthetic outcome/search model. The audit gives all ten theory judgments a row and indexes adjacent Hazel room families without treating those as implementations of the theory. Retained and fresh Hazel replay rows agree; all four receipt-bound inputs/artifacts match their pinned digests, and the deployed page references that receipt. The live Emacs Transient exposes both `n` for the exploratory construction and `i` for the index. No page or runtime was changed.
 
+## Emacs construction evolution — 2026-12-18
+
+`M-x right-action-dispatch`, `e` starts the new Emacs-only search; `e` in the `n` construction buffer adds that term to the seed set. Three finite generations of insert/delete/swap over four ordered genes, each evaluated by a real Hazel batch before selection. Read-only review links every candidate to its exact expression; `a` switches the fixed synthetic authority input and reruns from the same seeds. Tested default (evidence only; care needs authority) and synthetic assumption (both ports reached), with lineage and strict case matching. See the crosswalk for the standing and proposed read-only backlog bridge. The published Herd page, Python evolution model, and backlog were not changed.
+
 ## Longer horizon, not a dependency
 
 The goal is a full structural major mode, with review of Hazel backing **cascade-live** and **aligned Hazel for job applications** as two real use cases. After the fixed fixture, try one read-only room from each stream: show the source, its Hazel state and unresolved parts, and what they correspond to in the material under review. Don't wire edits into either live workflow until that review surface is useful.
