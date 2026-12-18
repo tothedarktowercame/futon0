@@ -72,6 +72,10 @@ The review keeps its case layout but replaces full-width colour bands with foreg
 
 From the saved `commons-release.hz` in `hazel-mode`, `C-c C-m h` (or `M-x hazel-commons-review`) opens the generated program and right-hand review pane. `v` switches the left program between Hazel's r0 baseline and r1 snapshot. **Permit only** and **Always true** run the two named synthetic logs in ephemeral CLI sessions. The sidebar shows each replay's case outcomes; its log link opens raw input read-only below. The raw source's `C-c C-m l` still just lists nearby input files. Sibling discovery is not replay authorization. The HUD requires the accepted reply and final snapshot to agree, and never saves a fill or confers commons authority. Two focused tests passed (the real two-variant CLI comparison and inconsistent-snapshot rejection); loaded and opened in the live Emacs for verification.
 
+## Capacity Herd / right-action implementation crosswalk — 2026-12-18
+
+The [written audit](../../../futon3c/holes/excursions/RIGHT-ACTION-HAZEL-CROSSWALK-V0.md) is accessible read-only from `M-x right-action-dispatch`, `i`. It distinguishes the deployed `capacity-herd.html`'s checked `benefitPath` fixture, its unexecuted four-operator grammar diagram, and its Python synthetic outcome/search model. The audit gives all ten theory judgments a row and indexes adjacent Hazel room families without treating those as implementations of the theory. Retained and fresh Hazel replay rows agree; all four receipt-bound inputs/artifacts match their pinned digests, and the deployed page references that receipt. The live Emacs Transient exposes both `n` for the exploratory construction and `i` for the index. No page or runtime was changed.
+
 ## Longer horizon, not a dependency
 
 The goal is a full structural major mode, with review of Hazel backing **cascade-live** and **aligned Hazel for job applications** as two real use cases. After the fixed fixture, try one read-only room from each stream: show the source, its Hazel state and unresolved parts, and what they correspond to in the material under review. Don't wire edits into either live workflow until that review surface is useful.
