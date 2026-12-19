@@ -25,6 +25,7 @@ futon6	repo	git@github.com:tothedarktowercame/futon6.git
 futon7a	repo	ssh://joe@85.159.211.210:2222/home/git/hel.git
 futon7	repo	git@github.com:tothedarktowercame/futon7.git
 giraffe-reread-requisitions	repo	git@github.com:tothedarktowercame/giraffe-reread-requisitions.git
+haz.el	repo	git@github.com:tothedarktowercame/haz.el.git
 joe-homepage	repo	git@metameso.org:joe-homepage.git
 lean-c-markup	repo	git@github.com:tothedarktowercame/lean-c-markup.git
 lean-docs-align	repo	git@github.com:tothedarktowercame/lean-docs-align.git
