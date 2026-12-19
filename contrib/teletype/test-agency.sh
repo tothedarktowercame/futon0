@@ -54,7 +54,7 @@ for _ in $(seq 1 200); do
 done
 grep -q READY "$CACHE/agency.log"
 
-TT_MIRROR_CACHE_DIRECTORY="$CACHE" emacs -Q --daemon="$HOST_SERVER" \
+TT_MIRROR_CACHE_DIRECTORY="$CACHE" emacs -Q -L "$HERE" --daemon="$HOST_SERVER" \
   -l "$HERE/tt-mirror-host.el" >"$CACHE/host.log" 2>&1
 emacsclient -s "$HOST_SERVER" -e \
   "(setq tt-mirror-cache-directory \"$CACHE/\"
@@ -62,7 +62,7 @@ emacsclient -s "$HOST_SERVER" -e \
 emacsclient -s "$HOST_SERVER" -e \
   "(tt-mirror-host-start $MIRROR_PORT 70 14)" >/dev/null
 
-TT_MIRROR_CACHE_DIRECTORY="$CACHE" emacs -Q --daemon="$TERM_SERVER" \
+TT_MIRROR_CACHE_DIRECTORY="$CACHE" emacs -Q -L "$HERE" --daemon="$TERM_SERVER" \
   -l "$HERE/tt-mirror-terminal.el" >"$CACHE/terminal.log" 2>&1
 emacsclient -s "$TERM_SERVER" -e \
   "(setq tt-mirror-cache-directory \"$CACHE/\"
