@@ -86,6 +86,14 @@ The general part of `hazel-mode.el` is now a standalone public package, [totheda
 
 Joe chose to offer the headless session to upstream Hazel before haz.el, since haz.el without it would fall back to the plain CLI. Of the fork's 127 commits only two are needed (session `9dafba81ce`, `--built` launcher `5625545918`); they cherry-pick cleanly onto upstream `dev` (`49c108a2d5`, 579 commits ahead of the fork's base) as branch `headless-upstream` in `~/worktrees/hazel/headless-upstream`, build, pass `dune fmt`, and pass a fill/stale-refusal smoke session. Black-box tests for the protocol are with kimi-11 (job `invoke-1797696747232-67513-d4bab8d6`); the protocol docs move to `src/CLI/README.md` after review. Nothing is pushed upstream yet.
 
+## haz.el design: magit for specifications — 2026-12-19
+
+Joe: haz.el is "like magit but for specifications", and general purpose. Reazon moved into haz.el (`f9cd86d`, `C-c C-q`, `haz-reazon.el`). Agreed design for the controls: one generic `haz-dispatch` Transient with fixed groups (Navigate, Query, Review, Submit) and **tunings** that register further groups and verbs (key, description, command, optional predicate). right-action becomes one tuning; the rooms register verbs the same way, replacing the seven `hazel-mode-*-command` variables in `hazel-menu.el`. Only the tunings stay in futon3c.
+
+The magit correspondences: status buffer with sections (program, named and nested holes, Hazel `test` results, refusals, declared candidates, evidence residuals), `g`/`RET`/`TAB`; `$` shows the raw NDJSON session; `l` lists accepted revisions r0…rN with replay; a fill submitted with `expected_revision` is the commit, and `revision_conflict` is the non-fast-forward refusal. `magit-section` is a standalone MELPA package and can carry the status buffer. haz.el ships one contributed tuning with enough of that feel to show the idea works.
+
+Order, one packet each: (A) tuning mechanism + `haz-dispatch` with tests; (B) right-action ported as the first tuning (futon3c); (C) the shipped status-buffer tuning over the headless session.
+
 ## Longer horizon, not a dependency
 
 The goal is a full structural major mode, with review of Hazel backing **cascade-live** and **aligned Hazel for job applications** as two real use cases. After the fixed fixture, try one read-only room from each stream: show the source, its Hazel state and unresolved parts, and what they correspond to in the material under review. Don't wire edits into either live workflow until that review surface is useful.
