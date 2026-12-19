@@ -1627,7 +1627,12 @@ slave tty, so C-x C-c closes that frame without host-wide advice."
               (unless frame (accept-process-output nil 0.05))))
           (unless frame
             (error "emacsclient did not publish its tty frame"))
-          (when (frame-live-p previous-frame)
+          ;; A daemon's `terminal-frame' is its synthetic initial frame.  If
+          ;; we reselect it, bytes arriving on the new tty are dispatched to
+          ;; *scratch* there instead of to the mirror frame.  A real desk
+          ;; frame must still retain selection when it started the host.
+          (when (and (frame-live-p previous-frame)
+                     (not (eq previous-frame terminal-frame)))
             (select-frame previous-frame))
           (setq stage "tty mouse decoding")
           (require 'xt-mouse)

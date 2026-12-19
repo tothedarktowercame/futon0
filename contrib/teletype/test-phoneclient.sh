@@ -69,7 +69,7 @@ PY
 fi
 sleep 0.6
 check "authenticated raw keys and size reach the frame" '("abc" 77 19 384)' \
-  "$(emacsclient -s "$H" -e '(list (with-current-buffer "*scratch*" (buffer-string)) (frame-width tt-mirror--frame) (frame-height tt-mirror--frame) (file-modes tt-mirror--phoneclient-input-socket))')"
+  "$(emacsclient -s "$H" -e '(list (with-current-buffer "*scratch*" (buffer-substring-no-properties (point-min) (point-max))) (frame-width tt-mirror--frame) (frame-height tt-mirror--frame) (file-modes tt-mirror--phoneclient-input-socket))')"
 
 # A reconnecting terminal deliberately reuses its logical client id and key
 # number until the corresponding host ack reaches it.  Replaying an item that
