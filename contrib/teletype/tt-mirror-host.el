@@ -1631,8 +1631,11 @@ slave tty, so C-x C-c closes that frame without host-wide advice."
           ;; we reselect it, bytes arriving on the new tty are dispatched to
           ;; *scratch* there instead of to the mirror frame.  A real desk
           ;; frame must still retain selection when it started the host.
+          ;; Outside a daemon `terminal-frame' can be the user's own tty
+          ;; frame (`emacs -nw'), which must keep selection too.
           (when (and (frame-live-p previous-frame)
-                     (not (eq previous-frame terminal-frame)))
+                     (not (and (daemonp)
+                               (eq previous-frame terminal-frame))))
             (select-frame previous-frame))
           (setq stage "tty mouse decoding")
           (require 'xt-mouse)
