@@ -35,6 +35,7 @@ check() {
     emacsclient -s "$server" -e '(with-current-buffer "*Messages*" (buffer-string))' >&2 || true
     emacsclient -s "$TERM_SERVER" -e '(and (get-buffer "*tt-tunnel*") (with-current-buffer "*tt-tunnel*" (buffer-string)))' >&2 || true
     emacsclient -s "$TERM_SERVER" -e '(let ((p (get-process "tt-tunnel"))) (list p (and p (process-status p)) (and p (process-get p (quote tt-mirror-ready))) tt-mirror--connection tt-mirror--retry-timer))' >&2 || true
+    emacsclient -s "$TERM_SERVER" -e '(list :connected tt-mirror--connected :seq tt-mirror--last-snapshot-seq :snapshot tt-mirror-last-snapshot :queued tt-mirror--queued-events)' >&2 || true
     exit 1
   fi
 }
@@ -92,6 +93,50 @@ for _ in $(seq 1 50); do
 done
 check "Agency input reaches phoneclient and the mirror frame" \
   '(equal (with-current-buffer "*scratch*" (buffer-string)) "q")' "$HOST_SERVER"
+
+# Android may suspend the terminal Emacs beyond the host's client timeout.
+# On resume it must observe the dead stream before accepting another key,
+# then reconnect and apply that queued key only after a fresh snapshot.
+TERM_PID=$(emacsclient -s "$TERM_SERVER" -e '(emacs-pid)' | tr -dc '0-9')
+kill -STOP "$TERM_PID"
+sleep 6
+emacsclient -s "$HOST_SERVER" -e \
+  '(with-current-buffer "*scratch*" (erase-buffer) (insert "during-pause"))' >/dev/null
+sleep 2
+kill -CONT "$TERM_PID"
+for _ in $(seq 1 30); do
+  [[ $(emacsclient -s "$TERM_SERVER" -e '(not tt-mirror--connected)' 2>/dev/null) == t ]] && break
+  sleep .1
+done
+check "resumed terminal notices the dropped host stream" \
+  '(not tt-mirror--connected)'
+
+emacsclient -s "$TERM_SERVER" -e '(tt-mirror-send-event ?z)' >/dev/null
+sleep .3
+check "a key during reconnect is not sent against the stale picture" \
+  '(equal (with-current-buffer "*scratch*" (buffer-string)) "during-pause")' \
+  "$HOST_SERVER"
+
+for _ in $(seq 1 120); do
+  if [[ $(emacsclient -s "$TERM_SERVER" -e \
+    '(and tt-mirror--connected tt-mirror--last-snapshot-seq (string-match-p "during-pause" (prin1-to-string tt-mirror-last-snapshot)) t)' \
+    2>/dev/null) == t ]]; then break; fi
+  sleep .1
+done
+check "terminal reconnects to a fresh snapshot after the pause" \
+  '(and tt-mirror--connected tt-mirror--last-snapshot-seq
+        (string-match-p "during-pause" (prin1-to-string tt-mirror-last-snapshot)) t)'
+check "host bridge owns one fresh client after reconnect" \
+  '(= 1 (length tt-mirror--clients))' "$HOST_SERVER"
+for _ in $(seq 1 50); do
+  [[ $(emacsclient -s "$HOST_SERVER" -e \
+    '(equal (with-current-buffer "*scratch*" (buffer-string)) "during-pausez")' \
+    2>/dev/null) == t ]] && break
+  sleep .1
+done
+check "the reconnect-queued key is delivered after the fresh snapshot" \
+  '(equal (with-current-buffer "*scratch*" (buffer-string)) "during-pausez")' \
+  "$HOST_SERVER"
 
 emacsclient -s "$TERM_SERVER" -e '(tt-mirror-quit)' >/dev/null
 emacsclient -s "$HOST_SERVER" -e '(tt-mirror-host-stop)' >/dev/null

@@ -192,7 +192,8 @@ def read_one_line(sock, limit=16384):
     return line + b"\n", rest
 
 
-def stream_to_agency(sock, ws, channel, stop, target=None, initial=b""):
+def stream_to_agency(sock, ws, channel, stop, target=None, initial=b"",
+                     on_end=None):
     try:
         if initial:
             send_data(ws, channel, initial, target)
@@ -204,6 +205,9 @@ def stream_to_agency(sock, ws, channel, stop, target=None, initial=b""):
     except (OSError, EOFError, RuntimeError, ValueError) as exc:
         print(f"tt-mirror-agency: {channel} send failed: {exc}",
               file=sys.stderr, flush=True)
+    finally:
+        if on_end:
+            on_end()
 
 
 class HostBridge:
@@ -229,9 +233,11 @@ class HostBridge:
             conn.settimeout(None)
             conn.sendall(f'(:hello "{self.token}" :client "{client_id}")\n'.encode())
             self.snapshot[client_id] = conn
-            threading.Thread(target=stream_to_agency,
-                             args=(conn, self.snap_ws, "snapshot", self.stop,
-                                   client_id), daemon=True).start()
+            threading.Thread(
+                target=stream_to_agency,
+                args=(conn, self.snap_ws, "snapshot", self.stop, client_id),
+                kwargs={"on_end": lambda: self.snapshot_ended(client_id, conn)},
+                daemon=True).start()
 
     def ensure_input(self, client_id):
         with self.lock:
@@ -251,6 +257,27 @@ class HostBridge:
                         conn.close()
                     except OSError:
                         pass
+
+    def snapshot_ended(self, client_id, snapshot_conn):
+        """Drop CLIENT_ID and tell its terminal that the host stream ended."""
+        with self.lock:
+            if self.snapshot.get(client_id) is not snapshot_conn:
+                return
+            conns = (self.snapshot.pop(client_id, None),
+                     self.input.pop(client_id, None))
+        for conn in conns:
+            if conn:
+                try:
+                    conn.close()
+                except OSError:
+                    pass
+        if not self.stop.is_set():
+            try:
+                send_data(self.snap_ws, "snapshot", b"(:relay-end)\n",
+                          client_id)
+            except OSError as exc:
+                print(f"tt-mirror-agency: snapshot end send failed: {exc}",
+                      file=sys.stderr, flush=True)
 
     def receive(self, ws, kind):
         try:
@@ -347,7 +374,10 @@ class TerminalBridge:
                 frame = self.ws.recv_json()
                 if (frame.get("type") == "tt_mirror_data" and
                         frame.get("channel") == "snapshot"):
-                    self.snapshot.sendall(frame_payload(frame))
+                    payload = frame_payload(frame)
+                    self.snapshot.sendall(payload)
+                    if payload == b"(:relay-end)\n":
+                        break
         finally:
             self.close()
 

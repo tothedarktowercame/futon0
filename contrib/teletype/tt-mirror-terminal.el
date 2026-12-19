@@ -243,6 +243,16 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
 (defvar tt-mirror--saved-buffer nil
   "Phone-local buffer replaced by the mirror, restored on quitting.")
 (defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
+(defcustom tt-mirror-silence-timeout 4
+  "Seconds without a snapshot, delta or heartbeat before reconnecting.
+The host sends a heartbeat after one idle second, so four seconds permits
+three missed heartbeat intervals before the terminal rejects a stale view."
+  :type 'number
+  :group 'tt-mirror)
+(defvar tt-mirror--last-host-activity nil
+  "Time of the last snapshot, delta or heartbeat from the host.")
+(defvar tt-mirror--silence-timer nil
+  "Timer checking `tt-mirror-silence-timeout'.")
 (defvar tt-mirror--native-frame nil
   "Local frame explicitly attached by `tt-mirror-start', or nil.")
 (defvar tt-mirror--keyboard-role nil "This terminal's current host input role.")
@@ -822,11 +832,17 @@ it as `browse-url' to follow the phone's normal browser configuration.")
                  (setq tt-mirror--keyboard-role (cadr msg))
                  (message "tt-mirror: connected as %s" (cadr msg))))
               (:heartbeat
+               (setq tt-mirror--last-host-activity (float-time))
                (process-send-string proc (format "(:got %S)\n" (cadr msg))))
+              (:relay-end
+               (setq latest nil)
+               (run-at-time 0 nil #'tt-mirror--restart-stale-connection
+                            "tt-mirror: host stream ended; reconnecting…"))
               (:bye (setq latest nil)
                     (run-at-time 0 nil #'tt-mirror--detach
                                  "tt-mirror: the host stopped mirroring; detached"))
               (_ (when (plist-member msg :seq)
+                   (setq tt-mirror--last-host-activity (float-time))
                    (let ((full (tt-mirror--accept-snapshot-message msg proc)))
                      (when full
                        (process-send-string
@@ -2074,6 +2090,30 @@ The host frame has its own; the line is better given to the mirror.")
   (when (and tt-mirror--want (not (timerp tt-mirror--retry-timer)))
     (setq tt-mirror--retry-timer (run-at-time 2 nil #'tt-mirror--ensure))))
 
+(defun tt-mirror--restart-stale-connection (&optional notice)
+  "Reject a stale host view, show NOTICE, and arrange a paired reconnect."
+  (setq tt-mirror--connected nil)
+  (when tt-mirror--want
+    (message "%s" (or notice "tt-mirror: host silent; reconnecting…")))
+  (tt-mirror--close-input)
+  (let ((connection tt-mirror--connection))
+    (setq tt-mirror--connection nil)
+    (when (process-live-p connection) (delete-process connection)))
+  ;; The Agency bridge accepts one local pair per process.  Restarting the
+  ;; transport also gives SSH a clean forwarding path after network changes.
+  (when (process-live-p (get-process "tt-tunnel"))
+    (delete-process "tt-tunnel"))
+  (tt-mirror--schedule-retry))
+
+(defun tt-mirror--check-host-silence (&optional now)
+  "Reconnect if host traffic has been silent through NOW.
+NOW defaults to `float-time'; the argument makes the deadline testable."
+  (when (and tt-mirror--want tt-mirror--connected
+             tt-mirror--last-host-activity
+             (> (- (or now (float-time)) tt-mirror--last-host-activity)
+                tt-mirror-silence-timeout))
+    (tt-mirror--restart-stale-connection)))
+
 (defun tt-mirror--connection-sentinel (proc _event)
   "Mark snapshot PROC disconnected and arrange a paired reconnect."
   (when (and (eq proc tt-mirror--connection) (not (process-live-p proc)))
@@ -2113,7 +2153,12 @@ on, and reconnects whenever the transport or connection drops."
         tt-mirror--queued-events nil
         tt-mirror--inflight-items nil
         tt-mirror--client-id (tt-mirror--new-client-id)
-        tt-mirror--sent 0)
+        tt-mirror--sent 0
+        tt-mirror--last-host-activity (float-time))
+  (when (timerp tt-mirror--silence-timer)
+    (cancel-timer tt-mirror--silence-timer))
+  (setq tt-mirror--silence-timer
+        (run-at-time 1 1 #'tt-mirror--check-host-silence))
   (message "tt-mirror: connecting…")
   (when tt-mirror-native-frame-enabled
     (setq tt-mirror--native-frame
@@ -2163,9 +2208,13 @@ screen read as still being attached (2026-12-14)."
         tt-mirror--queued-events nil tt-mirror-last-snapshot nil
         tt-mirror--remote-model nil
         tt-mirror--inflight-items nil tt-mirror--client-id nil
-        tt-mirror--sent 0 tt-mirror--last-snapshot-seq nil)
+        tt-mirror--sent 0 tt-mirror--last-snapshot-seq nil
+        tt-mirror--last-host-activity nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
   (setq tt-mirror--retry-timer nil)
+  (when (timerp tt-mirror--silence-timer)
+    (cancel-timer tt-mirror--silence-timer))
+  (setq tt-mirror--silence-timer nil)
   (tt-mirror--close-input)
   (when (process-live-p tt-mirror--connection) (delete-process tt-mirror--connection))
   (when (get-process "tt-tunnel") (delete-process "tt-tunnel"))
