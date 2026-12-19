@@ -473,6 +473,60 @@
       (should (= (plist-get tt-mirror--line-edit :commit-n) 1))
       (should (= (length tt-mirror--inflight-items) 1)))))
 
+(ert-deftest tt-native-relay-stale-queued-draft-is-not-sent-on-reconnect ()
+  "A changed authoritative input turns an offline submission into a conflict."
+  (let* ((key (cons "w1" "r1"))
+         (draft '(:base "abc" :text "abcd" :point 4 :commit-n queued))
+         (tt-mirror-native--drafts (make-hash-table :test #'equal))
+         (tt-mirror--queued-events
+          (list (list :bytes "stale-draft-bytes" :line-edit key)))
+         (tt-mirror--inflight-items nil)
+         (tt-mirror--connected t)
+         (tt-mirror--connection 'snapshot-process)
+         (tt-mirror--input-connection 'input-process)
+         sent-lines)
+    (puthash key draft tt-mirror-native--drafts)
+    (tt-mirror-native-drafts-reconcile
+     '(:acked 0 :windows
+              ((:id "w1" :input-region
+                    (:text "a long desk edit" :revision "r2")))))
+    (cl-letf (((symbol-function 'process-live-p) (lambda (_process) t))
+              ((symbol-function 'tt-mirror--send-input-line)
+               (lambda (line) (push line sent-lines) t)))
+      (tt-mirror--flush-pending-input))
+    (let ((retained (gethash key tt-mirror-native--drafts)))
+      (should-not sent-lines)
+      (should (equal (plist-get retained :conflict)
+                     "input changed on Zone before queued draft reconnect"))
+      (should (equal (plist-get retained :text) "abcd")))))
+
+(ert-deftest tt-native-relay-unchanged-queued-draft-is-sent-once-on-reconnect ()
+  "An offline submission is sent once when authoritative input still matches."
+  (let* ((key (cons "w1" "r1"))
+         (draft '(:base "abc" :text "abcd" :point 4 :commit-n queued))
+         (tt-mirror-native--drafts (make-hash-table :test #'equal))
+         (tt-mirror--queued-events
+          (list (list :bytes "queued-draft-bytes" :line-edit key)))
+         (tt-mirror--inflight-items nil)
+         (tt-mirror--sent 0)
+         (tt-mirror--hold 0)
+         (tt-mirror--connected t)
+         (tt-mirror--connection 'snapshot-process)
+         (tt-mirror--input-connection 'input-process)
+         sent-lines)
+    (puthash key draft tt-mirror-native--drafts)
+    (tt-mirror-native-drafts-reconcile
+     '(:acked 0 :windows
+              ((:id "w1" :input-region (:text "abc" :revision "r1")))))
+    (cl-letf (((symbol-function 'process-live-p) (lambda (_process) t))
+              ((symbol-function 'tt-mirror--send-input-line)
+               (lambda (line) (push line sent-lines) t)))
+      (tt-mirror--flush-pending-input))
+    (should (= (length sent-lines) 1))
+    (should-not tt-mirror--queued-events)
+    (should (= (plist-get (gethash key tt-mirror-native--drafts) :commit-n)
+               1))))
+
 (ert-deftest tt-native-relay-queued-return-bars-redraw-through-reconnect ()
   (let ((tt-native-relay--render-barrier 'queued)
         (tt-mirror--inflight-items nil)

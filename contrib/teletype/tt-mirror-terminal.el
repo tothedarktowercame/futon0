@@ -1368,6 +1368,14 @@ authoritative snapshot; reset the replacement origin and painted text from it."
     (message "tt-mirror: native draft conflict in %s: %s" (car key) reason))
   (puthash key (plist-put draft :conflict reason) tt-mirror-native--drafts))
 
+(defun tt-mirror-native--cancel-queued-draft (key)
+  "Remove the unsent draft submission for KEY from the input queue."
+  (setq tt-mirror--queued-events
+        (seq-remove
+         (lambda (entry)
+           (and (listp entry) (equal (plist-get entry :line-edit) key)))
+         tt-mirror--queued-events)))
+
 (defun tt-mirror-native-drafts-reconcile (snapshot)
   "Reconcile keyed native drafts against authoritative SNAPSHOT."
   (let ((acked (or (plist-get snapshot :acked) 0)) removals conflicts)
@@ -1385,6 +1393,13 @@ authoritative snapshot; reset the replacement origin and painted text from it."
           ((not region)
            (push (list key draft "input region is no longer editable on Zone")
                  conflicts))
+          ((and (eq commit 'queued)
+                (or (not (equal (plist-get region :text)
+                                (plist-get draft :base)))
+                    (not (equal (plist-get region :revision) (cdr key)))))
+           (push (list key draft
+                       "input changed on Zone before queued draft reconnect")
+                 conflicts))
           ((and (integerp commit) (>= acked commit)) (push key removals))
           ((and commit region
                 (equal (plist-get region :text) (plist-get draft :text)))
@@ -1393,8 +1408,14 @@ authoritative snapshot; reset the replacement origin and painted text from it."
                 (not (equal (plist-get region :revision) (cdr key))))
            (push (list key draft "input revision changed on Zone") conflicts)))))
      tt-mirror-native--drafts)
-    (dolist (key removals) (remhash key tt-mirror-native--drafts))
+    (dolist (key removals)
+      (when (eq (plist-get (gethash key tt-mirror-native--drafts) :commit-n)
+                'queued)
+        (tt-mirror-native--cancel-queued-draft key))
+      (remhash key tt-mirror-native--drafts))
     (dolist (conflict conflicts)
+      (when (eq (plist-get (cadr conflict) :commit-n) 'queued)
+        (tt-mirror-native--cancel-queued-draft (car conflict)))
       (apply #'tt-mirror-native--mark-conflict conflict))))
 
 (defun tt-mirror-native--restore-draft (buffer payload window)
