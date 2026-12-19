@@ -243,12 +243,21 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
 (defvar tt-mirror--saved-buffer nil
   "Phone-local buffer replaced by the mirror, restored on quitting.")
 (defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
-(defcustom tt-mirror-silence-timeout 4
+(defcustom tt-mirror-silence-timeout 15
   "Seconds without a snapshot, delta or heartbeat before reconnecting.
-The host sends a heartbeat after one idle second, so four seconds permits
-three missed heartbeat intervals before the terminal rejects a stale view."
+The host sends a heartbeat after one idle second, but only while its Emacs
+is free to run timers.  A host that is busy for several seconds is silent
+and still connected, and its keys arrive in order once it is free, so the
+reconnect waits well past `tt-mirror-silence-notice'.  A dropped Agency
+stream does not wait for this: the bridge sends (:relay-end)."
   :type 'number
   :group 'tt-mirror)
+(defcustom tt-mirror-silence-notice 4
+  "Seconds of host silence before the echo area says the picture may be old."
+  :type 'number
+  :group 'tt-mirror)
+(defvar tt-mirror--silence-noticed nil
+  "Non-nil while the current silence has already been announced.")
 (defvar tt-mirror--last-host-activity nil
   "Time of the last snapshot, delta or heartbeat from the host.")
 (defvar tt-mirror--silence-timer nil
@@ -2108,11 +2117,25 @@ The host frame has its own; the line is better given to the mirror.")
 (defun tt-mirror--check-host-silence (&optional now)
   "Reconnect if host traffic has been silent through NOW.
 NOW defaults to `float-time'; the argument makes the deadline testable."
+  ;; After this Emacs was itself suspended (Android backgrounding), host
+  ;; lines may be waiting unread; read them before judging the host silent.
+  (when (and (not now) (processp tt-mirror--connection)
+             (process-live-p tt-mirror--connection))
+    (accept-process-output tt-mirror--connection 0))
   (when (and tt-mirror--want tt-mirror--connected
-             tt-mirror--last-host-activity
-             (> (- (or now (float-time)) tt-mirror--last-host-activity)
-                tt-mirror-silence-timeout))
-    (tt-mirror--restart-stale-connection)))
+             tt-mirror--last-host-activity)
+    (let ((silent (- (or now (float-time)) tt-mirror--last-host-activity)))
+      (cond
+       ((> silent tt-mirror-silence-timeout)
+        (setq tt-mirror--silence-noticed nil)
+        (tt-mirror--restart-stale-connection))
+       ((> silent tt-mirror-silence-notice)
+        (unless tt-mirror--silence-noticed
+          (setq tt-mirror--silence-noticed t)
+          (message "tt-mirror: host silent; the picture may be old")))
+       (tt-mirror--silence-noticed
+        (setq tt-mirror--silence-noticed nil)
+        (message "tt-mirror: host responding again"))))))
 
 (defun tt-mirror--connection-sentinel (proc _event)
   "Mark snapshot PROC disconnected and arrange a paired reconnect."
