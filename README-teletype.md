@@ -205,6 +205,12 @@ pre-attachment window state.  For one release, setting
 monolithic `*tt-mirror*` renderer; direct `tt-mirror-connect` calls also retain
 that legacy behaviour unless a native frame was explicitly attached.
 
+Phone-local native drafts are off by default.  Enabling
+`tt-mirror-native-drafts-enabled` makes submission send `C-e`, one `DEL` per
+character of the remembered host input, the draft text, and `RET`.  Those bytes
+cannot verify what the host holds when they arrive, so direct Zone-authoritative
+key delivery is the safe default.
+
 `C-x C-c` from the mirrored frame stops the mirror and
 detaches its terminals; it never exits the host Emacs. `C-z` reports that the
 mirror frame cannot be suspended, because suspending its private tty would end

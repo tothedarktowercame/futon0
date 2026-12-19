@@ -420,11 +420,12 @@ ordinary exact numbered key delivery and single-key prediction remain active."
   "Timer which flushes `tt-mirror--line-edit' to the host.")
 (defvar tt-mirror-native--drafts (make-hash-table :test #'equal)
   "Native leaf drafts keyed by (REMOTE-WINDOW-ID . REVISION).")
-(defcustom tt-mirror-native-drafts-enabled t
+(defcustom tt-mirror-native-drafts-enabled nil
   "Non-nil lets a native phone projection retain a local input draft.
-Set this to nil when Zone is the authoritative editor: phone keys are then
-delivered directly and host snapshots can never be covered by a stale local
-draft."
+This is off by default because submission sends C-e, one DEL per base
+character, the draft text and RET; that byte sequence cannot check what the
+host holds when it arrives.  With nil, phone keys are delivered directly and
+host snapshots cannot be covered by a stale local draft."
   :type 'boolean
   :group 'tt-mirror)
 (defvar-local tt-mirror-native--payload nil
