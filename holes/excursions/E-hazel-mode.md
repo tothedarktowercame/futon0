@@ -92,7 +92,9 @@ Joe: haz.el is "like magit but for specifications", and general purpose. Reazon 
 
 The magit correspondences: status buffer with sections (program, named and nested holes, Hazel `test` results, refusals, declared candidates, evidence residuals), `g`/`RET`/`TAB`; `$` shows the raw NDJSON session; `l` lists accepted revisions r0…rN with replay; a fill submitted with `expected_revision` is the commit, and `revision_conflict` is the non-fast-forward refusal. `magit-section` is a standalone MELPA package and can carry the status buffer. haz.el ships one contributed tuning with enough of that feel to show the idea works.
 
-Order, one packet each: (A) tuning mechanism + `haz-dispatch` with tests; (B) right-action ported as the first tuning (futon3c); (C) the shipped status-buffer tuning over the headless session.
+Each hole marker (displayed as 🍔, `haz-hole-glyph`, `1632621`) is also a hamburger menu for operations on that hole (Joe, 2026-12-19): `RET` or a click on the marker opens a hole-scoped Transient, the way magit's section keymaps scope verbs to the thing at point. What the headless session supports today decides what that menu can do: a **named let-hole** can be filled (`update_definition` with `expected_revision`, from declared candidates or typed code), asked about via Reazon, and traced across revisions; a **nested or unnamed hole** has no protocol address, so its menu is read-only. The expected type and typing context of a hole (what Hazel's web UI shows at the cursor) are not in the session's observations; the type-slicing room gets them from a separate analyzer run. Adding a per-hole type/context op to the headless session is a candidate to offer upstream alongside it.
+
+Order, one packet each: (A) tuning mechanism + `haz-dispatch` with tests; (B) right-action ported as the first tuning (futon3c); (C) the shipped status-buffer tuning over the headless session; (D) the per-hole menu, verbs scoped to the hole at point.
 
 ## Longer horizon, not a dependency
 
