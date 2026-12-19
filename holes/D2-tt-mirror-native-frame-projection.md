@@ -647,6 +647,11 @@ directly to authoritative Zone input.  The 34-test relay suite passed.
 Decisions and boundaries:
 
 - Do not continue experiments against the Emacs Joe is actively using.
+  - Lifted by Joe, 2026-12-19 (to claude-67): agents may redeploy on both the
+    host (his desk Emacs on Zone, port 7097) and the client (phone2) as needed.
+    He prefers live tests against that Emacs because it is the real use case,
+    knowing they have taken his cursor or minibuffer before. Private daemons
+    remain right for automated suites.
 - Preserve Phone2 as the current live witness; do not treat it as the next
   installation target.
 - Phone1 is believed backed up, but that backup has not been independently
