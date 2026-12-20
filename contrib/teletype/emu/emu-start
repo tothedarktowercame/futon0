@@ -8,11 +8,16 @@ serial=127.0.0.1:5581
 service=tt-mirror-emu.service
 snapshot=emacs-clean
 
-case ${1:-} in
-  --cold) snapshot_args=(-no-snapshot-load -no-snapshot-save) ;;
-  "") snapshot_args=(-snapshot "$snapshot" -no-snapshot-save) ;;
-  *) echo "usage: $0 [--cold]" >&2; exit 2 ;;
-esac
+snapshot_args=(-snapshot "$snapshot" -no-snapshot-save)
+show_keyboard=0
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --cold) snapshot_args=(-no-snapshot-load -no-snapshot-save) ;;
+    --keyboard) show_keyboard=1 ;;
+    *) echo "usage: $0 [--cold] [--keyboard]" >&2; exit 2 ;;
+  esac
+  shift
+done
 
 if systemctl --user is-active --quiet "$service"; then
   echo "emulator already running: $serial"
@@ -29,8 +34,9 @@ done
 
 mkdir -p "$root"
 : > "$root/emulator.log"
+"$adb" -P 5049 start-server >/dev/null
 quoted_snapshot_args=$(printf ' %q' "${snapshot_args[@]}")
-command="exec env ANDROID_SDK_ROOT='$sdk' ANDROID_AVD_HOME='$root/avd-home' ANDROID_USER_HOME='$root/user-home' ANDROID_EMULATOR_HOME='$root/user-home' ADB_SERVER_PORT=5049 '$sdk/emulator/emulator' @tt-mirror-emacs -port 5580 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -cores 2$quoted_snapshot_args"
+command="exec env ANDROID_SDK_ROOT='$sdk' ANDROID_AVD_HOME='$root/avd-home' ANDROID_USER_HOME='$root/user-home' ANDROID_EMULATOR_HOME='$root/user-home' ADB_SERVER_PORT=5049 ANDROID_ADB_SERVER_PORT=5049 '$sdk/emulator/emulator' @tt-mirror-emacs -port 5580 -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -cores 2$quoted_snapshot_args"
 
 systemd-run --user --unit=tt-mirror-emu --collect \
   --property=TasksMax=1024 \
@@ -44,6 +50,8 @@ for _ in $(seq 1 180); do
           2>/dev/null | tr -d '\r') == 1 ]]; then
     "$adb" -P 5049 -s "$serial" shell am start -W \
       -n org.gnu.emacs/.EmacsActivity >/dev/null
+    "$adb" -P 5049 -s "$serial" shell settings put secure \
+      show_ime_with_hard_keyboard "$show_keyboard"
     echo "$serial"
     exit 0
   fi

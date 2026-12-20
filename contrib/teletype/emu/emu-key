@@ -1,17 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 1 ]]; then
-  echo "usage: $0 TEXT" >&2
+if [[ $# == 0 ]]; then
+  echo "usage: $0 TEXT|C-KEY|M-KEY|RET|TAB|ESC|DEL|LEFT|RIGHT|UP|DOWN [...]" >&2
   exit 2
 fi
 root=${TT_MIRROR_EMU_ROOT:-/home/joe/storage/tt-mirror-emu}
 adb=$root/sdk/platform-tools/adb
 serial=127.0.0.1:5581
-text=${1// /%s}
-
 "$adb" -P 5049 -s "$serial" shell am start \
   -n org.gnu.emacs/.EmacsActivity >/dev/null
 # Android does not reliably give a newly launched Emacs window input focus.
 "$adb" -P 5049 -s "$serial" shell input tap 300 500
-"$adb" -P 5049 -s "$serial" shell input text "$text"
+for item in "$@"; do
+  case $item in
+    C-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination \
+           KEYCODE_CTRL_LEFT "KEYCODE_${keychar^^}" ;;
+    M-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination \
+           KEYCODE_ALT_LEFT "KEYCODE_${keychar^^}" ;;
+    RET) key=ENTER ;;
+    TAB) key=TAB ;;
+    ESC) key=ESCAPE ;;
+    DEL) key=DEL ;;
+    LEFT|RIGHT|UP|DOWN) key=DPAD_$item ;;
+    *) text=${item// /%s}; "$adb" -P 5049 -s "$serial" shell input text "$text";
+       continue ;;
+  esac
+  if [[ ${key:-} ]]; then
+    "$adb" -P 5049 -s "$serial" shell input keyevent "KEYCODE_$key"
+    key=
+  fi
+done

@@ -1,0 +1,16 @@
+;;; init.el --- Automated tt-mirror emulator terminal  -*- lexical-binding: t -*-
+
+(setq inhibit-startup-screen t
+      initial-scratch-message nil)
+(add-to-list 'load-path "@DEPLOY@")
+(require 'tt-mirror-terminal)
+(setq tt-mirror-cache-directory "@CACHE@"
+      tt-mirror-ssh-host nil
+      tt-mirror-agency-url nil
+      tt-mirror-native-frame-enabled t
+      tt-mirror-native-drafts-enabled nil
+      tt-mirror-input-open-function
+      (lambda (port)
+        (open-network-stream "tt-mirror-input" nil "127.0.0.1"
+                             (+ port tt-mirror-input-port-offset))))
+(tt-mirror-start @PORT@)

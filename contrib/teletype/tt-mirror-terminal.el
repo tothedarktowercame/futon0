@@ -1745,8 +1745,19 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror-type ()
   "Send the key just typed to the host."
   (interactive)
-  (tt-mirror-native--ensure-remote-selection)
   (let ((ev last-command-event))
+    ;; Android touch events resolve through this mode map instead of the
+    ;; ordinary mouse commands which would select their event window.  Select
+    ;; a projected leaf before numbering its remote selection, so the next key
+    ;; cannot remain routed to the formerly selected host window.
+    (when (and tt-mirror-native-frame-enabled
+               (or (mouse-event-p ev)
+                   (memq (car-safe ev) '(touchscreen-end))))
+      ;; A snapshot can replace the projection topology between Android
+      ;; creating an event and this command running; a stale event window is
+      ;; then harmless and the next key performs the ordinary selection check.
+      (ignore-errors (select-window (posn-window (event-start ev)))))
+    (tt-mirror-native--ensure-remote-selection)
     (cond
      ((or (mouse-event-p ev)
           (memq (car-safe ev) '(touchscreen-end)))

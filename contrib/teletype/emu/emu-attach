@@ -1,0 +1,86 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+teletype=$(cd "$here/.." && pwd)
+terminal_source=${TT_MIRROR_TERMINAL_SOURCE:-$teletype}
+root=${TT_MIRROR_EMU_ROOT:-/home/joe/storage/tt-mirror-emu}
+server=tt-mirror-emu-host
+port=37197
+input_port=47197
+cache=$root/host/cache
+deploy=$root/terminal
+adb=$root/sdk/platform-tools/adb
+serial=127.0.0.1:5581
+relay=tt-mirror-emu-input-relay.service
+
+mkdir -p "$cache" "$deploy"
+if ! emacsclient -s "$server" -e t >/dev/null 2>&1; then
+  TT_MIRROR_CACHE_DIRECTORY=$cache \
+    emacs -Q --daemon="$server" -l "$teletype/tt-mirror-host.el" \
+      --eval '(switch-to-buffer (get-buffer-create "*emu-mirror*"))' \
+      --eval '(erase-buffer)' \
+      --eval "(tt-mirror-host-start $port 150 45)" >/dev/null
+fi
+
+for _ in $(seq 1 100); do
+  if [[ $(emacsclient -s "$server" -e \
+      '(and (frame-live-p tt-mirror--frame) (process-live-p tt-mirror--phoneclient))' \
+      2>/dev/null) == t && -S $cache/$port.input.sock && -f $cache/$port.token ]]; then
+    break
+  fi
+  sleep 0.1
+done
+[[ -S $cache/$port.input.sock && -f $cache/$port.token ]]
+emacsclient -s "$server" -e \
+  '(set-window-buffer (frame-root-window tt-mirror--frame) (get-buffer-create "*emu-mirror*"))' \
+  >/dev/null
+
+if ! systemctl --user is-active --quiet "$relay"; then
+  systemd-run --user --unit=tt-mirror-emu-input-relay --collect \
+    --property=TasksMax=64 "$here/emu-input-relay.py" \
+    "$input_port" "$cache/$port.input.sock" >/dev/null
+fi
+
+"$adb" -P 5049 connect "$serial" >/dev/null
+"$adb" -P 5049 -s "$serial" root >/dev/null
+"$adb" -P 5049 connect "$serial" >/dev/null
+"$adb" -P 5049 -s "$serial" reverse "tcp:$port" "tcp:$port" >/dev/null
+"$adb" -P 5049 -s "$serial" reverse "tcp:$input_port" "tcp:$input_port" >/dev/null
+
+cp "$terminal_source/tt-mirror-model.el" "$deploy/"
+cp "$terminal_source/tt-mirror-native-frame.el" "$deploy/"
+cp "$terminal_source/tt-mirror-terminal.el" "$deploy/"
+sed -e "s|@DEPLOY@|/data/data/org.gnu.emacs/files/tt-mirror|g" \
+    -e "s|@CACHE@|/data/data/org.gnu.emacs/files/tt-mirror-cache|g" \
+    -e "s|@PORT@|$port|g" "$here/emu-init.el.in" > "$root/init.el"
+
+app_home=/data/data/org.gnu.emacs/files
+"$adb" -P 5049 -s "$serial" shell mkdir -p \
+  "$app_home/tt-mirror" "$app_home/tt-mirror-cache"
+"$adb" -P 5049 -s "$serial" push "$deploy/." "$app_home/tt-mirror/" >/dev/null
+"$adb" -P 5049 -s "$serial" push "$cache/$port.token" \
+  "$app_home/tt-mirror-cache/$port.token" >/dev/null
+"$adb" -P 5049 -s "$serial" push "$root/init.el" "$app_home/.emacs" >/dev/null
+uid=$("$adb" -P 5049 -s "$serial" shell stat -c %u /data/data/org.gnu.emacs |
+      tr -d '\r')
+"$adb" -P 5049 -s "$serial" shell chown -R "$uid:$uid" \
+  "$app_home/tt-mirror" "$app_home/tt-mirror-cache" "$app_home/.emacs"
+
+"$adb" -P 5049 -s "$serial" shell am force-stop org.gnu.emacs
+for _ in $(seq 1 80); do
+  [[ $(emacsclient -s "$server" -e '(length tt-mirror--clients)' \
+      2>/dev/null || true) == 0 ]] && break
+  sleep 0.1
+done
+"$adb" -P 5049 -s "$serial" shell am start -W \
+  -n org.gnu.emacs/.EmacsActivity >/dev/null
+
+for _ in $(seq 1 150); do
+  clients=$(emacsclient -s "$server" -e '(length tt-mirror--clients)' \
+            2>/dev/null || true)
+  [[ $clients == 1 ]] && { echo "$server $port"; exit 0; }
+  sleep 0.1
+done
+echo "terminal did not attach to $server on $port" >&2
+exit 1

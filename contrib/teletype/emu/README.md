@@ -47,10 +47,45 @@ contrib/teletype/emu/emu-start --cold
   install ~/storage/tt-mirror-emu/downloads/emacs-31.0.50-35-x86_64.apk
 ```
 
-Start a cold boot with `emu-start --cold`; ordinary `emu-start` restores the
-named `emacs-clean` snapshot.  `emu-stop` stops the exact user service and its
-private adb server.  `emu-shot FILE` writes a PNG, and `emu-key TEXT` launches
-Emacs, taps its buffer to establish focus, and injects text.
+The AVD uses the Pixel 8 Pro definition's density 480 at 2992x1344 landscape.
+Its hardware-keyboard flag is enabled and `emu-start` hides the software
+keyboard by default.  Pass `--keyboard` to show it.  Start a cold boot with
+`emu-start --cold`; ordinary `emu-start` restores the named `emacs-clean`
+snapshot.  That snapshot means Emacs installed with the lexical-binding clean
+init, but not attached.  `emu-stop` stops the exact user service and its
+private adb server.  `emu-shot FILE` writes a PNG.
+
+`emu-key` taps the Emacs buffer to establish focus and accepts one or more
+text or key arguments.  It understands single-letter `C-` and `M-` chords and
+`RET`, `TAB`, `ESC`, `DEL`, `LEFT`, `RIGHT`, `UP`, and `DOWN`, for example:
+
+```sh
+contrib/teletype/emu/emu-key M-x emacs-version RET
+contrib/teletype/emu/emu-key C-x b scratch RET
+```
+
+Run `emu-attach` to start the private `tt-mirror-emu-host` daemon on port
+37197, stage the current terminal Lisp and token, restart Android Emacs, and
+wait for one authenticated client.  The snapshot connection uses
+`adb reverse` directly.  Input uses a private localhost TCP listener on 47197
+which `emu-input-relay.py` forwards to phoneclient's Unix socket.  The staged
+init leaves the normal SSH default untouched: it locally sets the existing
+token cache and input-open seams for this already-forwarded transport.
+`emu-detach` stops that exact daemon and relay and removes their private cache.
+
+To test a modified terminal tree without changing the working copy, put
+`tt-mirror-model.el`, `tt-mirror-native-frame.el`, and
+`tt-mirror-terminal.el` together and set `TT_MIRROR_TERMINAL_SOURCE`:
+
+```sh
+TT_MIRROR_TERMINAL_SOURCE=$HOME/storage/tt-mirror-emu/reload-scratch \
+  contrib/teletype/emu/emu-attach
+```
+
+The earlier `*Warnings*` split came from the generated init lacking a
+lexical-binding file variable while assigning a lambda to the input opener.
+Both the clean and attached init files now declare lexical binding, and the
+clean snapshot has no warnings window.
 
 The AOSP image permits `adb root`.  Root can stage startup files below
 `/data/data/org.gnu.emacs/files/`; set their owner to the package directory's

@@ -1,0 +1,20 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+root=${TT_MIRROR_EMU_ROOT:-/home/joe/storage/tt-mirror-emu}
+server=tt-mirror-emu-host
+relay=tt-mirror-emu-input-relay.service
+cache=$root/host/cache
+adb=$root/sdk/platform-tools/adb
+serial=127.0.0.1:5581
+
+"$adb" -P 5049 -s "$serial" reverse --remove tcp:37197 >/dev/null 2>&1 || true
+"$adb" -P 5049 -s "$serial" reverse --remove tcp:47197 >/dev/null 2>&1 || true
+if systemctl --user is-active --quiet "$relay"; then
+  systemctl --user stop "$relay"
+fi
+if emacsclient -s "$server" -e t >/dev/null 2>&1; then
+  emacsclient -s "$server" -e '(tt-mirror-host-stop)' >/dev/null 2>&1 || true
+  emacsclient -s "$server" -e '(kill-emacs)' >/dev/null 2>&1 || true
+fi
+rmdir "$cache" 2>/dev/null || true
