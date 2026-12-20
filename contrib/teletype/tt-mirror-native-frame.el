@@ -345,7 +345,8 @@ projection-buffer changes are rolled back together if embodiment fails."
           (tt-mirror-native--draw-node frame root snapshot
                                        (plist-get snapshot :tree))
           (let ((selected (plist-get snapshot :selected-window-id)))
-            (when selected
+            (cond
+             (selected
               (setq selected-window
                     (or (seq-find
                          (lambda (window)
@@ -353,7 +354,20 @@ projection-buffer changes are rolled back together if embodiment fails."
                                    window 'tt-mirror-remote-window-id)
                                   selected))
                          (window-list frame 'no-minibuf))
-                        (error "tt-mirror: selected projection leaf is absent")))))
+                        (error "tt-mirror: selected projection leaf is absent"))))
+             ;; Zone's minibuffer is selected, so no leaf is.  Keep the leaf
+             ;; that was selected: left on the first leaf after the redraw,
+             ;; the selection hook told Zone to select it, and the rest of a
+             ;; C-x b name went into that window's REPL (phone1, 2026-12-20).
+             ((and previous-selected-id
+                   (plist-get snapshot :minibuffer-selected))
+              (setq selected-window
+                    (seq-find
+                     (lambda (window)
+                       (equal (window-parameter
+                               window 'tt-mirror-remote-window-id)
+                              previous-selected-id))
+                     (window-list frame 'no-minibuf))))))
           (when selected-window
             (set-frame-selected-window frame selected-window 'norecord))
           (tt-mirror-native--draw-minibuffer frame snapshot)
@@ -367,7 +381,10 @@ projection-buffer changes are rolled back together if embodiment fails."
                                (cons (plist-get snapshot :host-id)
                                      (plist-get snapshot :frame-id)))
           (set-frame-parameter frame 'tt-mirror-projection-selected-window-id
-                               (plist-get snapshot :selected-window-id))
+                               (if selected-window
+                                   (window-parameter
+                                    selected-window 'tt-mirror-remote-window-id)
+                                 (plist-get snapshot :selected-window-id)))
           (tt-mirror-native--discard-stale-leaves frame previous-leaves)
           snapshot)
       (error

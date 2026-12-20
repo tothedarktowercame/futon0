@@ -2293,7 +2293,8 @@ authoritative snapshot; reset the replacement origin and painted text from it."
       ;; creating an event and this command running; a stale event window is
       ;; then harmless and the next key performs the ordinary selection check.
       (ignore-errors (select-window (posn-window (event-start ev)))))
-    (tt-mirror-native--ensure-remote-selection)
+    (tt-mirror-native--ensure-remote-selection
+     nil (or (mouse-event-p ev) (memq (car-safe ev) '(touchscreen-end))))
     (cond
      ((or (mouse-event-p ev)
           (memq (car-safe ev) '(touchscreen-end)))
@@ -2457,14 +2458,18 @@ host frame, so send `C-x 1' there instead."
 (defvar tt-mirror--requested-window-id nil
   "Remote leaf most recently requested by the native frame embodiment.")
 
-(defun tt-mirror-native--ensure-remote-selection (&optional frame)
-  "Tell Zone which projected leaf is selected in attached FRAME."
+(defun tt-mirror-native--ensure-remote-selection (&optional frame tap)
+  "Tell Zone which projected leaf is selected in attached FRAME.
+While Zone's minibuffer is selected only a TAP moves Zone's selection: any
+other local selection change would take keys away from the minibuffer."
   (let* ((frame (or frame (selected-frame)))
          (window (and (frame-live-p frame) (frame-selected-window frame)))
          (id (and window
                   (window-parameter window 'tt-mirror-remote-window-id))))
     (when (and id (frame-parameter frame 'tt-mirror-projection-key)
                (eq tt-mirror--keyboard-role 'keyboard)
+               (or tap (not (plist-get tt-mirror-last-snapshot
+                                       :minibuffer-selected)))
                (not (equal id tt-mirror--requested-window-id)))
       (cond
        ((and tt-mirror--connected

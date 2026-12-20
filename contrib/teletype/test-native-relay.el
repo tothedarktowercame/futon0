@@ -1186,6 +1186,56 @@
       (tt-mirror--rga-hold-expired 5.0)
       (should (equal (reverse sent) '(?x ?y))))))
 
+;; Phone1: with Zone's minibuffer selected the snapshot names no selected
+;; leaf; the redraw left the first leaf selected and the phone told Zone to
+;; select it, so the rest of a C-x b name went into that window's REPL.
+(ert-deftest tt-mirror-native-minibuffer-keeps-the-selected-leaf ()
+  (let* ((frame (selected-frame))
+         (tree '(:type split :axis horizontal :edges (0 0 80 24)
+                 :children ((:type leaf :edges (0 0 40 24) :window-id "w1")
+                            (:type leaf :edges (40 0 80 24) :window-id "w2"))))
+         (windows '((:id "w1" :buffer-id "b1" :rows ("alpha") :mode-line-present nil)
+                    (:id "w2" :buffer-id "b2" :rows ("beta") :mode-line-present nil)))
+         (base (list :host-id "h" :frame-id "f" :selected-window-id "w2"
+                     :tree tree :windows windows :minibuffer "" :mini-rows 1))
+         (mini (list :host-id "h" :frame-id "f" :selected-window-id nil
+                     :tree tree :windows windows :minibuffer-active t
+                     :minibuffer-selected t :minibuffer "Switch to buffer: "
+                     :minibuffer-point 18 :mini-rows 1)))
+    (unwind-protect
+        (progn
+          (tt-mirror-native-apply-frame frame base)
+          (tt-mirror-native-apply-frame frame mini)
+          (should (equal (window-parameter (frame-selected-window frame)
+                                           'tt-mirror-remote-window-id)
+                         "w2"))
+          (tt-mirror-native-apply-frame frame mini)
+          (should (equal (window-parameter (frame-selected-window frame)
+                                           'tt-mirror-remote-window-id)
+                         "w2")))
+      (tt-mirror-native-detach-frame frame))))
+
+(ert-deftest tt-mirror-native-no-select-while-host-minibuffer-is-selected ()
+  (let* ((frame (selected-frame)) (selects nil)
+         (tt-mirror--keyboard-role 'keyboard)
+         (tt-mirror--requested-window-id "w2")
+         (tt-mirror--connected t) (tt-mirror--input-connection 'fake)
+         (tt-mirror-last-snapshot '(:minibuffer-selected t)))
+    (cl-letf (((symbol-function 'frame-selected-window) (lambda (&rest _) 'win))
+              ((symbol-function 'window-parameter) (lambda (&rest _) "w1"))
+              ((symbol-function 'frame-parameter) (lambda (&rest _) '("h" . "f")))
+              ((symbol-function 'process-live-p) (lambda (_) t))
+              ((symbol-function 'tt-mirror--send-selection-now)
+               (lambda (id) (push id selects) t)))
+      (tt-mirror-native--ensure-remote-selection frame)
+      (should-not selects)
+      (tt-mirror-native--ensure-remote-selection frame t)
+      (should (equal selects '("w1")))
+      (setq tt-mirror--requested-window-id "w2" selects nil
+            tt-mirror-last-snapshot '(:minibuffer-selected nil))
+      (tt-mirror-native--ensure-remote-selection frame)
+      (should (equal selects '("w1"))))))
+
 (ert-deftest tt-mirror-rga-refused-begin-sends-held-keys ()
   (let ((tt-mirror--rga-begin-n 9) (tt-mirror--rga-line nil)
         (tt-mirror--rga-line-request '("w" "b" "rev"))
