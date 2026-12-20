@@ -1,87 +1,158 @@
-# M-teletype-switchover: build spec for leaving Termux + mosh + tmux
+# Mission: Teletype Wins Over Termux
+**Status:** HEAD written; IDENTIFY in progress (2026-12-20)
+**Owner:** claude-70 (frame control, voice, desk host), claude-69 (phones,
+daily gaps, phone acceptance), Joe (direction, inhabitation, switch decision).
+Per-packet owners and in-flight work: `../E-teletype-switchover-readiness.md`.
+**Repos:** futon0 (`contrib/teletype/`), voxterm, emacs-extra-keys.
+**Cross-ref:** futon3c `holes/missions/M-repl-wins-over-cli.md` (the same
+kind of gap, for agents), `../D2-tt-mirror-native-frame-projection.md`,
+`../E-tt-mirror-residual.md`, `../E-tt-native-relay.md`.
+**Lifecycle:** `futon4/holes/mission-lifecycle.md`.
 
-Date: 2026-12-20.  Written by claude-70 with Joe (voice session).
-Status: DRAFT; packet list amended with claude-69 2026-12-20.  Owners in
-`E-teletype-switchover-readiness.md`.  Joe's open questions at the end.
+(Renamed 2026-12-20 from `holes/M-teletype-switchover.md`, the build spec of
+the same day; its packets are kept below as candidate deltas.)
 
-## Goal
+## HEAD
 
-Joe moves his daily phone work from Termux + mosh + tmux (`eg` sessions, one
-Zone frame per tmux session) to teletype: Android Emacs as the terminal onto
-Zone's Emacs (`contrib/teletype/tt-mirror-terminal.el` and
-`tt-mirror-host.el`).  Joe, 2026-12-20: "the frame control is the key issue
-... we still need all of the other Teletype features to exist before I'm going
-to be prepared to switch over."
+**Operator-voice anchor.**  Joe, 2026-12-20:
+> "the frame control is the key issue and the fact that we can capture Audio
+> from Emacs and send it is a nice bonus but we still need all of the other
+> Teletype features to exist before I'm going to be prepared to switch over"
 
-Termux stays installed as a library (ssh for the tunnel, curl, the shared uid
-that lets Zone install files), not as the screen Joe works in.
+> "all of this stuff is a big complex multipart 'gap' that we have
+> identified.  Basically the gap is that teletype is not as usable as regular
+> Termux+Emacs.  This is similar to an earlier need ... for the REPL that we
+> are using now to be more usable than the legacy CLI.  That milestone took a
+> while to work out, but this jump to Teletype is similar (just for me rather
+> than for an agent)"
 
-## Scope
+> "teletype Will control frames directly on the Android" (so Termux stops
+> being on the critical path).
 
-In: frame control (F), the daily gaps listed under G, finishing voice (V),
-deployment to phone1 and the desk host (D), and the switch-over checklist.
+**What already feels true.**  Zone's Emacs stays the one place where work
+happens; the phone becomes a real Emacs surface onto it rather than a
+terminal emulator showing a tty frame.  Native windows, the minibuffer, line
+editing under host grants and voice already work on the phone, and phone1 is
+attached to Joe's Zone Emacs as his primary UI (2026-12-20).
 
-Out: process migration between Emacsen (D2 section 10, explicitly out of
-scope); more than one keyboard owner at a time; web or recorder embodiments
-of the protocol; anything Termux does that Joe does not name in answer to
-open question 1.
+**Anti-glibness discipline.**  Live means live: "usable" is judged on the
+phone Joe carries, over the real tunnel, in his working day.  Emulator parity
+captures and green tests are evidence about the emulator only.  Each
+completion criterion names the device and data it was shown on.  A feature
+that works only on a prepared buffer or a chosen frame does not count.
 
-Time box: priority high; about 25 hours of agent work (F about 15, G about 6,
-V and D about 4), plus Joe's day of inhabitation.  If F0 shows frame control
-needs more than half of that, split F into its own mission before building.
+**Working-economy position.**  Joe works from the phone for much of the day.
+Termux + mosh + tmux shows him tty frames, one per tmux session (`eg`), with
+the frame you look at decided by which tmux client typed last; it gives no
+native windows, no minibuffer completion UI, no voice inside Emacs.  The REPL
+mission made agent work go through Agency instead of a bare CLI; this one
+makes Joe's own phone work go through Emacs instead of a terminal.
 
-Exit: the switch-over checklist below holds and Joe has switched; or Joe
-stops it.  Checkpoints are appended at the end, one per closed packet group.
+**Carried-forward tensions.**
+- Which Termux capabilities Joe actually uses daily is not yet written down
+  (MAP Q1); the switch-over checklist below is a first guess.
+- One phone frame that switches between Zone frames, or one Android frame per
+  Zone frame (MAP Q4).
+- Frame names: agent names, short numbers, or both.
+- Android silences the mic when Emacs is in the background; accepted for now.
 
-## Where things stand (2026-12-20)
+**Provenance.**  Voice session with claude-70, 2026-12-20 (Emacs REPL,
+dictated turns), and the owner split agreed by whistle between claude-69 and
+claude-70 the same evening.
 
-- Native frame projection D2a-g is done (`holes/D2-tt-mirror-native-frame-projection.md`):
-  Zone windows become real Android windows, the Zone minibuffer is the
-  phone's minibuffer, line mode is on for REPL and minibuffer input.
-- The review residuals are closed (`holes/E-tt-mirror-residual.md`, closure
-  ledger by codex-43): theme and line numbers, screen use 165x37, CJK and box
-  drawing, tap places point, parity rerun of 18 steps.
-- Line mode under host grants (claude-69, `3ca5edb8`..`31c0de5d`): phone1 is
-  cut over and attached to Joe's Zone Emacs as his primary UI; 110 WPM typing
-  with corrections correct in two runs, medians 91-132 ms.  Phone1 runs the
-  terminal at `31c0de5d` and native-frame at `8add8b89` (`site-lisp/SOURCES.txt`);
-  Joe's main Emacs runs the host from `~/storage/tt-mirror-deploy/3ca5edb8/`.
-  Phone2 never got line mode (`futon4a-together.el` missing); see D3.
-- Voice works in Android Emacs (voxterm `9ced990` .. `5cb0e68`): the Mic
-  button in the extra-keys row turns on always-listening, "rocket" sends,
-  "Emacs Claude 69" and other spoken commands run on Zone
-  (`voxterm/voxmic.el`, `voxterm/voxterm-commands.el`).  Taps on extra-keys
-  buttons needed a fix in `emacs-extra-keys` (`9ff0deb`, phone2 clone only,
-  not pushed).
-- **The gap that blocks switching:** one host frame per host Emacs
-  (README-teletype, "Not yet").  Today Joe's six Zone frames are F1 (daemon),
-  F29/F30/F33/F37 (tmux `e5`/`e6`/`e7`/`e1`, each shown through mosh) and F36
-  (the teletype host frame).  The phone can show only F36.  D2 already names
-  the missing piece: "A host identifies one Emacs instance and publishes its
-  available frames", and observations carry `frame-id`.
+**HEAD exit: Not met.** Waits on Joe reading HEAD as faithful.
 
-## Packets
+## IDENTIFY
+
+**Motivation.**  The discrepancy: teletype is not yet as usable as Termux +
+Emacs for Joe's daily work, so he keeps the Termux screen.  The largest
+single item is frame control: the phone can show only one Zone frame (the
+host's own), while Joe works across several (README-teletype, "Not yet":
+one host frame per host Emacs).
+
+**Theoretical anchoring.**  The precedent is `M-repl-wins-over-cli`: a new
+surface wins when the operator stops reaching for the old one, and the gap is
+closed item by item against what the old surface gives.  Lifecycle DERIVE
+names the instrument: a fidelity contract (Capability Preservation Matrix,
+preserve / adapt / drop, with a tripwire per preserved capability) where the
+donor is Termux + mosh + tmux + Emacs-in-a-terminal.  Patterns:
+`peripherals/split-transport-from-embodiment` (the tunnel and protocol are
+one layer, Android windows another), `peripherals/read-existing-seam-before-implementing`.
+
+**Scope in.**  Every capability of the donor that Joe uses daily (MAP Q1),
+frame control, the daily gaps, voice in Android Emacs, deployment to both
+phones and the desk host, and the switch itself.
+
+**Scope out.**  Process migration between Emacsen (D2 section 10); more than
+one keyboard owner at a time; web or recorder embodiments of the protocol;
+Termux capabilities Joe does not use; the mic working while Emacs is in the
+background.  Termux stays installed as a library (ssh for the tunnel, curl,
+the shared uid), not as the screen.
+
+**Completion criteria.**  Each is shown on the phone Joe carries, over the
+real tunnel:
+- [ ] Every capability marked `preserve` in the MAP matrix has a tripwire test and passes it on phone1.
+- [ ] Every Zone frame Joe works in is reachable from phone1 by key, tap and voice, and a new agent frame opens from the phone.
+- [ ] Dictation lands in the REPL of the frame the phone shows, with a desk terminal typing into another frame meanwhile.
+- [ ] Emoji and the 象 marks are legible on phone1.
+- [ ] Editing latency on the real tunnel is no worse than mosh for the same typing script (both measured).
+- [ ] A wifi-to-mobile switch mid-sentence loses no typed text.
+- [ ] Joe works one full day on the phone with no fallback to the Termux screen, and says so.
+
+**Relationship to other missions.**  Builds on D1 (pty helper), D2
+(native frame projection, done), E-tt-mirror-residual (closed),
+E-tt-native-relay.  Enables retiring `eg`'s tmux sessions for phone work
+and the Termux-era frame command in voxterm (`voxterm-commands--frame`).
+
+**Source material.**  `contrib/teletype/` (README-teletype.md,
+tt-mirror-host.el, tt-mirror-terminal.el, tt-mirror-native-frame.el,
+PHONE1-CUTOVER.md, emu/PARITY.md); voxterm `voxmic.el`,
+`voxterm-commands.el`, `android/voxrec.c`; claude-69's phone harness
+`~/storage/phone1-linemode-test-20261220/`.
+
+**IDENTIFY exit: Not met.** Needs Joe to agree the gap and scope.
+
+## MAP
+
+Research only: facts, not decisions.
+
+- [ ] Q1 donor inventory: list what Termux + mosh + tmux + tty Emacs gives Joe daily (from his shell history, tmux sessions, Termux:API use, and asking him), as rows of the preserve / adapt / drop matrix.
+- [ ] Q2 (was F0) host state: which state in `tt-mirror-host.el` and `tt-mirror-native-frame.el` is per-frame and which is global (helper pty, token, keyboard owner, snapshot timer, id tables, line grants), with file:line evidence.
+- [ ] Q3 (was F0) one `phoneclient` pty per mirrored frame, or one that changes frames; what FRAMES and ATTACH records must carry; whether ATTACH can reuse D2c's transactional topology path.
+- [ ] Q4 whether the host can mirror an existing tty frame or only frames it creates; and, for Joe, one switching phone frame or one Android frame per Zone frame.
+- [ ] Q5 mosh baseline: the harness typing script run over mosh on phone1, for comparison with the teletype numbers.
+- [ ] Q6 host stalls: what Joe's Zone Emacs is doing during the 1-1.7 s pauses with no snapshots.
+- [ ] Ready vs missing table complete.
+
+### Ready vs missing (first pass, 2026-12-20)
+
+| Ready (no new code) | Missing (the work) |
+|---|---|
+| Native windows and minibuffer on the phone (D2a-g) | More than one host frame; attach by frame id |
+| Line mode under host grants on phone1, medians 91-132 ms (`3ca5edb8`..`31c0de5d`) | Echo outside a grant; slow first minibuffer keys; mosh baseline |
+| Lost-line recovery on reconnect (`3ca5edb8`) | Reconnect time and keys in flight on a network change, untested |
+| Voice: Mic toggle, rocket, "Emacs ..." commands (voxterm `9ced990`..`5cb0e68`) | voxmic on phone1; commands loading on their own; frame switch on the phone |
+| Phone1 attached to Joe's Zone Emacs; phone harness | Phone2 site-lisp set (`futon4a-together` missing) |
+| Extra-keys tab-bar taps (`emacs-extra-keys` `9ff0deb`, phone2 clone) | Emoji; drag scroll, long press, completion taps |
+| | Donor inventory beyond what is listed here (Q1) |
+
+**MAP exit: Not started.**
+
+## DERIVE
+
+**DERIVE exit: Not started.**  The deltas below were drafted before MAP; DERIVE
+replaces or confirms them once Q1-Q6 are answered, and adds the Capability
+Preservation Matrix.
+
+### Candidate deltas (worklist; DERIVE confirms or replaces them)
 
 One behaviour per packet; discovery separate from implementation; emulator
 first (`contrib/teletype/emu/`), phone2 over the real tunnel second, Joe's
 desk host last.  Each packet names its acceptance test before code.
 
-### F -- frame control (the blocker)
+#### F -- frame control (the blocker)
 
-**F0 discovery (no code).**  Read `tt-mirror-host.el` and
-`tt-mirror-native-frame.el` and answer, with file:line evidence:
-1. Which host state is per-frame and which is global today (helper pty,
-   token, keyboard owner, snapshot timer, id tables, line-mode grants)?
-2. One `phoneclient` pty per mirrored frame, or one pty that changes frames?
-   The pty is what makes keys arrive "from" a frame (README, "The right
-   frame"), which suggests one per frame; confirm or refute.
-3. Protocol: what a FRAMES list record and an ATTACH (frame-id) request need,
-   and whether ATTACH can replace the projection in place using D2c's
-   transactional topology path.
-4. Can the host mirror an *existing* tty frame (one of Joe's tmux frames), or
-   only frames it creates?  Expected answer: only its own; then F6 matters.
-Output: a decision note appended here.  Acceptance: Joe or the reviewer can
-check each answer against the cited lines.
+**F0** is now MAP Q2-Q4.
 
 **F1 host frame registry.**  `tt-mirror-host-new-frame NAME`,
 `-list-frames`, `-close-frame`: several mirrored frames in one host Emacs,
@@ -121,7 +192,7 @@ agent work: a command that opens an agent REPL in a new mirrored frame named
 after the agent ("claude-70").  Acceptance: Joe's usual morning layout built
 from the phone alone.
 
-### G -- remaining gaps Joe will hit daily
+#### G -- remaining gaps Joe will hit daily
 
 **G1 emoji (discovery first).**  Colour emoji draw as boxes (Android Emacs
 sfnt backend).  Joe's own marks use emoji (🗣 dictation, 🚀, 🖖), and agent
@@ -148,7 +219,7 @@ phone1 mid-sentence, no typed text lost.
 **G3 touch.**  Drag scrolling, long press, taps on completion candidates.
 One packet each, in Joe's order of use.
 
-### V -- voice, finishing
+#### V -- voice, finishing
 
 **V1 persistence.**  Load `voxterm-commands.el` automatically on Zone (it is
 loaded by hand in the running daemon today).  Needs Joe's choice: a `require`
@@ -160,7 +231,7 @@ as reazon relations over a snapshot of facts, as
 `futon3c/emacs/turn-stepper-invariants.el` does; command parses become
 queries whose failures say why.
 
-### D -- deployment
+#### D -- deployment
 
 **D1 phone1 cutover** as staged in `contrib/teletype/PHONE1-CUTOVER.md`, then
 the voxmic files (`bin/voxrec` built by `voxterm/android/build.sh`,
@@ -173,30 +244,30 @@ one deploy path, and F packets are tested against that same host.
 **D3 phone2 catches up**: the same site-lisp set as phone1, with
 `SOURCES.txt`, after Joe allows a restart of phone2's Emacs.
 
-Owners and in-flight work: `E-teletype-switchover-readiness.md`.
+Owners and in-flight work: `../E-teletype-switchover-readiness.md`.
 
-## Switch-over checklist (for Joe to confirm)
+## ARGUE
 
-Joe switches when all of these hold on the phone he carries:
+**ARGUE exit: Not started.**
 
-1. Every frame he works in is reachable from the phone, by key, tap and
-   voice (F1-F4), and new agent frames open from the phone (F6).
-2. Dictation lands where he is looking (F5).
-3. Emoji and the 象 marks are legible (G1).
-4. Editing latency over the real tunnel is no worse than mosh by his own
-   judgement (G2 measurement).
-5. The tunnel survives a network change (wifi to mobile) without losing
-   typed text; today's reconnect is 15 s.
-6. One full working day on the phone with no fallback to the Termux screen.
+## VERIFY
+
+**VERIFY exit: Not started.**
+
+## INSTANTIATE
+
+**INSTANTIATE exit: Not started.**
+
+## DOCUMENT
+
+**DOCUMENT exit: Not started.**  The user-facing record is
+`contrib/teletype/README-teletype.md`; its "Not yet" list shrinks as deltas
+land.
 
 ## Open questions for Joe
 
-1. Is the checklist above complete?  What else does Termux + mosh give you
-   daily that teletype must match (shells, scrollback, copy/paste between
-   apps, notifications, ...)?
+1. What else does Termux + mosh give you daily (shells, scrollback, copy and
+   paste between apps, notifications, ...)?  Feeds MAP Q1.
 2. Frame names: agent names ("claude-70"), short numbers, or both?
-3. One phone frame that switches between Zone frames (like tmux
-   switch-client), or one Android frame per Zone frame?  F2 assumes the first;
-   the second can follow.
-4. Who builds: these are Codex-sized packets (one behaviour each) with
-   claude-70 reviewing, unless you want them done here.
+3. One phone frame that switches between Zone frames, or one Android frame per
+   Zone frame?
