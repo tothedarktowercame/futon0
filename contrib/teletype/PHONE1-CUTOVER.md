@@ -12,9 +12,11 @@ procedure.
   they are bootstrap scripts, not a backup or full restore.  The setup script
   installs OpenSSH/Termux:API, authorizes Zone, starts sshd and requests a wake
   lock.  The tunnel script maintains `2222 -> localhost:8022`.
-- The old assertion that Phone1 is backed up is provisional.  No independently
-  verified Phone1 Termux archive was found on Zone on 2026-12-20.  Therefore no
-  uninstall is authorized yet.
+- Joe confirms that Phone1 was backed up specifically in preparation for this
+  migration.  The backup's locator and restore-verification record are not yet
+  linked from this handoff; searches on Zone by `phone1`, `phone-1`, and Termux
+  backup names did not find them.  Locate that existing artifact first.  Do not
+  repeat a full backup merely because this document previously lost the link.
 - Android Emacs and Termux do not inherently conflict.  Remove Termux only when
   changing from its present signing authority to the selected official build.
   Remove Android Emacs only if its installed signature cannot update to the
@@ -36,9 +38,21 @@ Official release indexes checked 2026-12-20:
 Record exact download URLs and SHA-256 values after downloading; “latest” is
 not a reproducible installation identity.
 
-## Phase 1: non-destructive inventory and backup
+## Phase 1: identify and verify the existing backup
 
-Do this while the old Phone1 Termux still works.  It does not contact Phone2.
+Record the existing backup's physical/logical location, capture date, scope,
+checksum record, and the command or procedure used to create it.  If it is on
+external ext4 storage, record the device/filesystem identity and the exact
+`termux-usb` access path as well as the archive path.  This does not contact
+Phone2.
+
+Extract the existing archive into a new scratch directory on Zone or another
+disposable location.  Never extract it over a live home.  Then perform the
+five checks in Phase 2.
+
+`phone1-preflight` is a fallback and delta-capture tool, not the presumed first
+step.  Run it only if the existing backup cannot be located/verified, or if
+material changes since its capture need a small current supplement:
 
 ```sh
 # On Phone1 Termux:
@@ -47,7 +61,7 @@ chmod 700 phone1-preflight
 ./phone1-preflight
 ```
 
-The script writes a timestamped directory below
+When used, the script writes a timestamped directory below
 `~/storage/phone1-migration/` on Zone containing:
 
 - Android release, SDK, ABI and Termux identity;
@@ -91,7 +105,8 @@ Then verify at least:
    and is byte-identical to its manifest entry.
 
 Only a recorded pass of those five checks authorizes uninstall.  A tar command
-returning zero by itself is not a restore rehearsal.
+returning zero by itself is not a restore rehearsal.  This verifies the backup
+already made; it does not require making the same backup again.
 
 ## Phase 3: cutover (destructive; schedule a window)
 
@@ -142,12 +157,14 @@ host.  Port 7097 and Joe's desk Emacs are not part of Phone1 bring-up.
 
 ## Open questions at handoff
 
-1. What Termux signing source is installed on Phone1 now, and which plug-ins
+1. Where is the existing Phone1 backup, when was it captured, and what did it
+   include?
+2. What Termux signing source is installed on Phone1 now, and which plug-ins
    share it?
-2. What Android Emacs package/signature/version is installed now?
-3. Does Phone1 run Android 15+, making the API-35 Emacs APK appropriate?
-4. Which music files or player state live only inside the present Termux home?
-5. Which non-Termux adb route will remain available across uninstall?
+3. What Android Emacs package/signature/version is installed now?
+4. Does Phone1 run Android 15+, making the API-35 Emacs APK appropriate?
+5. Which music files or player state changed after the backup capture?
+6. Which non-Termux adb route will remain available across uninstall?
 
 Answer those from Phase 1 evidence, not memory.  Until then the task is ready
 for inventory but blocked from uninstall.
