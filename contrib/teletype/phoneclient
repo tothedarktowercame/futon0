@@ -125,6 +125,7 @@ def main():
     acks = {}
     token = None
     owner_id = None
+    awaiting_select = None
     ready = False
     next_client_key = 0
     stdin_buffer = bytearray()
@@ -220,6 +221,22 @@ def main():
                                 raise
                     if mask & selectors.EVENT_WRITE and queue:
                         entry = queue[0]
+                        if entry.get("kind") == "select":
+                            control = next(
+                                (client for client, state in clients.items()
+                                 if state["kind"] == "control"), None)
+                            if control is None:
+                                running = False
+                                break
+                            line = (f"SELECT {entry['client_id']} "
+                                    f"{entry['number']} {entry['window_hex']}\n"
+                                    .encode("ascii"))
+                            control.sendall(line)
+                            awaiting_select = (entry["client_id"],
+                                               entry["number"])
+                            selector.modify(master, selectors.EVENT_READ,
+                                            "master")
+                            continue
                         try:
                             count = os.write(master,
                                              entry["data"][entry["offset"]:])
@@ -344,9 +361,60 @@ def main():
                                 queued_bytes += len(payload)
                                 queued_by_client[owner] = (
                                     queued_by_client.get(owner, 0) + len(payload))
-                                selector.modify(master,
-                                                selectors.EVENT_READ | selectors.EVENT_WRITE,
-                                                "master")
+                                selector.modify(
+                                    master, selectors.EVENT_READ |
+                                    (0 if awaiting_select else
+                                     selectors.EVENT_WRITE), "master")
+                            elif (state["kind"] == "input" and len(parts) == 3
+                                  and parts[0] == b"SELECT"):
+                                if (owner_id is not None
+                                        and state["client_id"] != owner_id):
+                                    close_client = True
+                                    continue
+                                number = int(parts[1])
+                                encoded = parts[2].decode("ascii")
+                                if (number <= state["last_n"] or number <= 0
+                                        or len(encoded) > 512
+                                        or not re.fullmatch(
+                                            r"(?:[0-9a-fA-F]{2})+", encoded)):
+                                    close_client = True
+                                    continue
+                                already_written = number <= acks.get(
+                                    state["client_id"], 0)
+                                already_queued = any(
+                                    entry["client_id"] == state["client_id"]
+                                    and entry["number"] == number
+                                    for entry in queue)
+                                state["last_n"] = number
+                                if already_written or already_queued:
+                                    continue
+                                queue.append({"kind": "select", "data": b"",
+                                              "offset": 0,
+                                              "client_id": state["client_id"],
+                                              "number": number,
+                                              "owner": None,
+                                              "window_hex": encoded.lower()})
+                                selector.modify(
+                                    master, selectors.EVENT_READ |
+                                    (0 if awaiting_select else
+                                     selectors.EVENT_WRITE), "master")
+                            elif (state["kind"] == "control" and len(parts) == 3
+                                  and parts[0] == b"SELECTED"):
+                                client_id = parts[1].decode("ascii").lower()
+                                number = int(parts[2])
+                                if awaiting_select != (client_id, number):
+                                    close_client = True
+                                    continue
+                                entry = queue.popleft()
+                                acks[client_id] = max(acks.get(client_id, 0),
+                                                      number)
+                                publish_acks(args.acks, acks)
+                                awaiting_select = None
+                                if queue:
+                                    selector.modify(
+                                        master,
+                                        selectors.EVENT_READ | selectors.EVENT_WRITE,
+                                        "master")
                             elif (len(parts) == 3 and parts[0] == b"SIZE"
                                   and (state["kind"] == "control"
                                        or owner_id is None

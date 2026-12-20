@@ -1094,8 +1094,12 @@ different local file.")
 
 (defun tt-mirror--input-item-line (item)
   "Return phoneclient's wire line for retained input ITEM."
-  (format "KEY %d %s\n" (plist-get item :n)
-          (tt-mirror--hex-bytes (plist-get item :bytes))))
+  (if-let* ((window-id (plist-get item :select-window)))
+      (format "SELECT %d %s\n" (plist-get item :n)
+              (tt-mirror--hex-bytes
+               (encode-coding-string window-id 'utf-8)))
+    (format "KEY %d %s\n" (plist-get item :n)
+            (tt-mirror--hex-bytes (plist-get item :bytes)))))
 
 (defun tt-mirror--replay-inflight-items ()
   "Replay retained numbered input in order on the current input channel.
@@ -1115,11 +1119,13 @@ Phoneclient makes this idempotent for the stable logical client id."
            (lambda (item) (<= (plist-get item :n) acked))
            tt-mirror--inflight-items))))
 
-(defun tt-mirror--register-input-item (bytes &optional event)
+(defun tt-mirror--register-input-item (bytes &optional event select-window)
   "Retain encoded BYTES as the next numbered item and return it.
-EVENT is metadata for prediction and diagnostics; replay uses BYTES."
+EVENT is metadata for prediction and diagnostics.  SELECT-WINDOW identifies
+an ordered selection item; replay uses the retained item kind and payload."
   (let ((item (list :n (cl-incf tt-mirror--sent)
-                    :bytes bytes :event event :time (float-time))))
+                    :bytes bytes :event event :select-window select-window
+                    :time (float-time))))
     (setq tt-mirror--inflight-items
           (nconc tt-mirror--inflight-items (list item)))
     item))
@@ -1144,6 +1150,13 @@ EVENT is metadata for prediction and diagnostics; replay uses BYTES."
     (let ((item (tt-mirror--register-input-item bytes)))
       (tt-mirror--send-input-line (tt-mirror--input-item-line item))
       (setq tt-mirror--hold tt-mirror--sent)
+      t)))
+
+(defun tt-mirror--send-selection-now (window-id)
+  "Send WINDOW-ID as an ordered numbered input item."
+  (when (process-live-p tt-mirror--input-connection)
+    (let ((item (tt-mirror--register-input-item nil nil window-id)))
+      (tt-mirror--send-input-line (tt-mirror--input-item-line item))
       t)))
 
 (defun tt-mirror--submit-bytes (bytes &optional line-edit)
@@ -1176,8 +1189,12 @@ the active local edit.  Return the number, `queued', or nil."
               (process-live-p tt-mirror--input-connection))
     (let* ((entry (car tt-mirror--queued-events))
            (bytes (and (listp entry) (plist-get entry :bytes)))
-           (sent (if bytes (tt-mirror--send-bytes-now bytes)
-                   (tt-mirror--send-event-now entry))))
+           (selection (and (listp entry)
+                           (plist-get entry :select-window)))
+           (sent (cond (selection
+                        (tt-mirror--send-selection-now selection))
+                       (bytes (tt-mirror--send-bytes-now bytes))
+                       (t (tt-mirror--send-event-now entry)))))
       (if sent
           (progn
             (setq tt-mirror--queued-events (cdr tt-mirror--queued-events))
@@ -1873,11 +1890,18 @@ host frame, so send `C-x 1' there instead."
          (id (and window
                   (window-parameter window 'tt-mirror-remote-window-id))))
     (when (and id (frame-parameter frame 'tt-mirror-projection-key)
-               (process-live-p tt-mirror--connection)
+               (eq tt-mirror--keyboard-role 'keyboard)
                (not (equal id tt-mirror--requested-window-id)))
-      (process-send-string tt-mirror--connection
-                           (format "(:select-window %S)\n" id))
-      (setq tt-mirror--requested-window-id id))))
+      (cond
+       ((and tt-mirror--connected
+             (process-live-p tt-mirror--input-connection))
+        (when (tt-mirror--send-selection-now id)
+          (setq tt-mirror--requested-window-id id)))
+       (tt-mirror--want
+        (setq tt-mirror--queued-events
+              (nconc tt-mirror--queued-events
+                     (list (list :select-window id))))
+        (setq tt-mirror--requested-window-id id))))))
 
 (defun tt-mirror-native--selection-change (frame)
   "Propagate selection changes from an attached local FRAME."

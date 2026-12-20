@@ -1297,6 +1297,38 @@ phoneclient closes it when its bounded key queue overflows."
              (string-trim event))
     (tt-mirror-stop)))
 
+(defun tt-mirror--phoneclient-control-filter (proc string)
+  "Apply ordered selection records arriving from phoneclient PROC."
+  (let ((buffer (concat (or (process-get proc 'tt-mirror-partial) "") string)))
+    (while (string-match "\n" buffer)
+      (let* ((line (substring buffer 0 (match-beginning 0)))
+             (parts (split-string line " " t)))
+        (setq buffer (substring buffer (match-end 0)))
+        (when (and (= (length parts) 4) (equal (car parts) "SELECT")
+                   (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'" (nth 1 parts))
+                   (string-match-p "\\`[1-9][0-9]*\\'" (nth 2 parts))
+                   (string-match-p "\\`\\(?:[[:xdigit:]]\\{2\\}\\)+\\'"
+                                   (nth 3 parts)))
+          (let* ((client-id (downcase (nth 1 parts)))
+                 (number (string-to-number (nth 2 parts)))
+                 (window-id (decode-coding-string
+                             (apply #'unibyte-string
+                                    (cl-loop for i from 0
+                                             below (length (nth 3 parts)) by 2
+                                             collect (string-to-number
+                                                      (substring (nth 3 parts)
+                                                                 i (+ i 2))
+                                                      16)))
+                             'utf-8)))
+            (when (equal client-id tt-mirror--keyboard-owner)
+              (tt-mirror--select-projection-window window-id))
+            ;; A vanished window is an ordered no-op.  Acknowledging it lets
+            ;; later keys proceed instead of being swallowed behind it.
+            (process-send-string proc
+                                 (format "SELECTED %s %d\n"
+                                         client-id number))))))
+    (process-put proc 'tt-mirror-partial buffer)))
+
 (defun tt-mirror--stop-phoneclient ()
   "Stop exactly the owned helper and remove its frame and socket."
   (let ((proc tt-mirror--phoneclient)
@@ -1506,10 +1538,10 @@ phoneclient closes it when its bounded key queue overflows."
                (message "tt-mirror: viewer %s requests the keyboard; run M-x tt-mirror-grant-keyboard"
                         id))))
           (:select-window
-           (when (and (= (length msg) 2) (stringp (cadr msg))
-                      (equal (process-get proc 'tt-mirror-client-id)
-                             tt-mirror--keyboard-owner))
-             (tt-mirror--select-projection-window (cadr msg))))
+           ;; Selection is ordered with keys through phoneclient.  Ignoring
+           ;; the former snapshot-channel command prevents reintroducing the
+           ;; cross-channel race for older terminals.
+           nil)
           (:size
            (let ((cols (plist-get msg :cols)) (lines (plist-get msg :lines)))
              (when (and (= (length msg) 6) (integerp cols) (integerp lines)
@@ -1649,6 +1681,7 @@ slave tty, so C-x C-c closes that frame without host-wide advice."
                 (make-network-process
                  :name "tt-mirror-phoneclient-control"
                  :family 'local :service socket :coding 'binary :noquery t
+                 :filter #'tt-mirror--phoneclient-control-filter
                  :sentinel #'tt-mirror--control-sentinel))
           (set-process-query-on-exit-flag tt-mirror--phoneclient-control nil)
           (setq stage "snapshot port listen")
