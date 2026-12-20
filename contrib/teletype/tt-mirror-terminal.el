@@ -243,6 +243,16 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
 (defvar tt-mirror--saved-buffer nil
   "Phone-local buffer replaced by the mirror, restored on quitting.")
 (defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
+(defvar tt-mirror--local-status nil
+  "Persistent phone-side status shown in the projected mode line.")
+
+(defun tt-mirror--set-local-status (text)
+  "Show phone-local status TEXT without covering an active host minibuffer."
+  (setq tt-mirror--local-status text)
+  (force-mode-line-update t)
+  (unless (and tt-mirror-last-snapshot
+               (plist-get tt-mirror-last-snapshot :minibuffer-active))
+    (when text (message "tt-mirror: %s" text))))
 (defcustom tt-mirror-silence-timeout 15
   "Seconds without a snapshot, delta or heartbeat before reconnecting.
 The host sends a heartbeat after one idle second, but only while its Emacs
@@ -873,7 +883,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
             (setq tt-mirror--last-snapshot-seq (plist-get latest :seq))
             (unless tt-mirror--connected
               (setq tt-mirror--connected t)
-              (message "tt-mirror: connected")
+              (tt-mirror--set-local-status nil)
               (tt-mirror--flush-pending-input)))
         (error
          (unless tt-mirror--terminal-filter-error-reported
@@ -2138,7 +2148,9 @@ The host frame has its own; the line is better given to the mirror.")
   "Reject a stale host view, show NOTICE, and arrange a paired reconnect."
   (setq tt-mirror--connected nil)
   (when tt-mirror--want
-    (message "%s" (or notice "tt-mirror: host silent; reconnecting…")))
+    (tt-mirror--set-local-status
+     (string-remove-prefix "tt-mirror: "
+                           (or notice "tt-mirror: host silent; reconnecting…"))))
   (tt-mirror--close-input)
   (let ((connection tt-mirror--connection))
     (setq tt-mirror--connection nil)
@@ -2167,16 +2179,16 @@ NOW defaults to `float-time'; the argument makes the deadline testable."
        ((> silent tt-mirror-silence-notice)
         (unless tt-mirror--silence-noticed
           (setq tt-mirror--silence-noticed t)
-          (message "tt-mirror: host silent; the picture may be old")))
+          (tt-mirror--set-local-status "host silent; the picture may be old")))
        (tt-mirror--silence-noticed
         (setq tt-mirror--silence-noticed nil)
-        (message "tt-mirror: host responding again"))))))
+        (tt-mirror--set-local-status nil))))))
 
 (defun tt-mirror--connection-sentinel (proc _event)
   "Mark snapshot PROC disconnected and arrange a paired reconnect."
   (when (and (eq proc tt-mirror--connection) (not (process-live-p proc)))
     (setq tt-mirror--connection nil tt-mirror--connected nil)
-    (when tt-mirror--want (message "tt-mirror: connecting…"))
+    (when tt-mirror--want (tt-mirror--set-local-status "connecting…"))
     (tt-mirror--schedule-retry)))
 
 (defun tt-mirror--ensure ()

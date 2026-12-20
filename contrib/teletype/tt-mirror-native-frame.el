@@ -69,8 +69,13 @@ a frame explicitly."
                                      'box)
                     header-line-format (plist-get payload :header-line)
                     tab-line-format (plist-get payload :tab-line)
-                    mode-line-format (and (plist-get payload :mode-line-present)
-                                          (plist-get payload :mode-line)))
+                    mode-line-format
+                    (and (plist-get payload :mode-line-present)
+                         (append (list (plist-get payload :mode-line))
+                                 (and (plist-get payload :selected)
+                                      '((:eval (and (boundp 'tt-mirror--local-status)
+                                                    tt-mirror--local-status
+                                                    (concat " [" tt-mirror--local-status "]"))))))))
         (setq buffer-read-only t)))
     (set-window-buffer window buffer)
     (with-current-buffer buffer

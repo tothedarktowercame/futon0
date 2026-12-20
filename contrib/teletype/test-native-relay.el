@@ -57,6 +57,17 @@
     (tt-mirror-native--draw-leaf frame window snapshot '(:window-id "w"))
     (should-not (buffer-local-value 'cursor-type (window-buffer window)))))
 
+(ert-deftest tt-mirror-local-status-does-not-cover-host-minibuffer ()
+  (let ((tt-mirror-last-snapshot '(:minibuffer-active t))
+        (tt-mirror--local-status nil)
+        shown)
+    (cl-letf (((symbol-function 'message)
+               (lambda (&rest args) (setq shown args))))
+      (tt-mirror--set-local-status "host silent; the picture may be old")
+      (should-not shown)
+      (should (equal tt-mirror--local-status
+                     "host silent; the picture may be old")))))
+
 (ert-deftest tt-native-relay-edit-events ()
   (let (edited)
     (cl-letf (((symbol-function 'tt-native-relay--edit-event)
