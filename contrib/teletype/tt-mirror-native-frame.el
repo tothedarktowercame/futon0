@@ -64,6 +64,9 @@ a frame explicitly."
         (erase-buffer)
         (insert (mapconcat #'identity (plist-get payload :rows) "\n"))
         (setq-local truncate-lines (plist-get payload :truncate)
+                    cursor-type (and (plist-get payload :selected)
+                                     (not (plist-get snapshot :minibuffer-selected))
+                                     'box)
                     header-line-format (plist-get payload :header-line)
                     tab-line-format (plist-get payload :tab-line)
                     mode-line-format (and (plist-get payload :mode-line-present)
@@ -226,7 +229,9 @@ PREVIOUS-LEAVES is the registry from before the successful update."
         ;; Snapshot strings already contain safe display substitutions and
         ;; completion affix faces.  Never recover concealed source text here.
         (insert text)
-        (setq-local truncate-lines t cursor-type (and point 'box))
+        (setq-local truncate-lines t
+                    cursor-type (and point 'box)
+                    cursor-in-non-selected-windows (and point t))
         (setq buffer-read-only t)))
     (set-window-buffer window buffer)
     (with-current-buffer buffer

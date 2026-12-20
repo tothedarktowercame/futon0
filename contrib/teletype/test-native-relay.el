@@ -23,6 +23,40 @@
 (ert-deftest tt-mirror-native-completion-disappears ()
   (should (equal (tt-mirror-native--completion-text nil "M-x ") "M-x ")))
 
+(ert-deftest tt-mirror-native-minibuffer-cursor-without-completion ()
+  (let* ((frame (selected-frame))
+         (snapshot '(:host-id "h" :frame-id "f" :minibuffer "M-x desc"
+                     :minibuffer-active t :minibuffer-selected t
+                     :minibuffer-point 8)))
+    (tt-mirror-native--draw-minibuffer frame snapshot)
+    (let* ((window (minibuffer-window frame)) (buffer (window-buffer window)))
+      (should (= (window-point window) 9))
+      (should (eq (buffer-local-value 'cursor-type buffer) 'box)))))
+
+(ert-deftest tt-mirror-native-minibuffer-cursor-with-completion ()
+  (let* ((frame (selected-frame))
+         (snapshot '(:host-id "h" :frame-id "f" :minibuffer "M-x desc"
+                     :minibuffer-active t :minibuffer-selected t
+                     :minibuffer-point 8
+                     :completion (:ui vertico :total 2 :index 0 :start 0
+                                  :candidates ((:text "describe-one" :faces nil)
+                                               (:text "describe-two" :faces nil))))))
+    (tt-mirror-native--draw-minibuffer frame snapshot)
+    (let* ((window (minibuffer-window frame)) (buffer (window-buffer window)))
+      (should (= (window-point window) 9))
+      (should (eq (buffer-local-value 'cursor-type buffer) 'box))
+      (should (> (window-total-height window) 1)))))
+
+(ert-deftest tt-mirror-native-active-minibuffer-suppresses-main-cursor ()
+  (let* ((frame (selected-frame))
+         (window (frame-root-window frame))
+         (payload '(:id "w" :rows ("body") :selected t :point-row 0
+                    :point-col 0 :truncate t))
+         (snapshot (list :host-id "h" :frame-id "f"
+                         :minibuffer-selected t :windows (list payload))))
+    (tt-mirror-native--draw-leaf frame window snapshot '(:window-id "w"))
+    (should-not (buffer-local-value 'cursor-type (window-buffer window)))))
+
 (ert-deftest tt-native-relay-edit-events ()
   (let (edited)
     (cl-letf (((symbol-function 'tt-native-relay--edit-event)
