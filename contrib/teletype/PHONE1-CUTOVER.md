@@ -113,9 +113,14 @@ Then, on the phone:
 2. Install `termux-app_v0.118.3+emacs-termux-builder_arm64-v8a.apk` from
    Downloads, then `emacs-32.0.50-29-arm64-v8a.apk`.  Termux first, so the
    shared user id is created by Termux.
-3. Start Termux once, run `termux-setup-storage`, `pkg install openssh`, and
-   run the bootstrap (`/home/joe/phone-setup.sh`, then
-   `PORT=2222 sh t.sh`) so Zone can reach the phone again.
+3. Start Termux once and run `termux-setup-storage`.  The new home has no SSH
+   key, so `ssh zone cat …` cannot work yet.  Run the staged
+   `sh ~/storage/downloads/phone-setup.sh` (installs openssh, authorises Zone,
+   starts sshd), then `ssh-keygen -t ed25519` and add the new public key to
+   Zone's `~/.ssh/authorized_keys` from another terminal (Phone2 or the desk).
+   Then `PORT=2222 sh ~/storage/downloads/phone-tunnel.sh`.  Once Zone reaches
+   the phone, the old `dexphone` identity can be restored from the backup in
+   step 4 and the temporary key removed from Zone.
 4. From Zone, reinstall packages from `packages-manual.txt` and restore
    reviewed home files from `termux-files.tar`.  Do not copy the old `usr/`
    prefix over the new one.  Restore the per-device GPG/pass material only
