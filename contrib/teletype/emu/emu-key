@@ -20,6 +20,8 @@ for item in "$@"; do
              KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_COMMA ;;
     M-\>) "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
              KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_PERIOD ;;
+    M-:) "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
+             KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_SEMICOLON ;;
     C-M-?) keychar=${item:4:1}; "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
            KEYCODE_CTRL_LEFT KEYCODE_ALT_LEFT "KEYCODE_${keychar^^}" ;;
     C-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \

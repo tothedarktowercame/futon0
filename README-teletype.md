@@ -587,11 +587,17 @@ swapped later.
 
 ### Not yet
 
-- Overlays (region, hl-line, isearch highlighting) do not travel; faces travel by name,
-  so a face the terminal does not define shows as plain text.
-- Horizontal scrolling (`window-hscroll`) is ignored.
-- Mouse clicks in the mirror are not relayed.
-- One host frame per host Emacs; several terminals can watch it, and all can type.
-- Who may type (consent) once agents can be controllers.
+- One host frame per host Emacs. Several terminals can watch it, but only the
+  explicit keyboard owner may send keys, resize the frame, select a window or
+  hold a line-editing grant.
+- Native drafts and granted line editing remain off by default pending the final
+  real-phone pass. Ordinary direct keys remain the default input path.
+- Android Emacs's sfnt backend cannot draw the tested colour-emoji font; emoji
+  therefore remains a missing-glyph box even though CJK, box drawing and Nerd
+  Font private-use symbols have configured fallbacks.
+- Touch selects a window and places point. Drag scrolling, long press and taps
+  on structured completion candidates have not been implemented.
+- The drawn-row fallback for an unrecognised multi-line completion UI has only
+  a batch check; Vertico is the structured completion UI exercised on-device.
 - Local echo covers only printable keys typed into a writable buffer; `DEL`, cursor
   motion and completion wait the full round trip.

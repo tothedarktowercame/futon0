@@ -52,6 +52,32 @@
       (should (equal (with-current-buffer buffer (buffer-string))
                      "prompt> abXc")))))
 
+(ert-deftest tt-line-host-does-not-publish-display-masked-input ()
+  (with-temp-buffer
+    (insert "secret")
+    (add-text-properties (point-min) (point-max) '(display "*"))
+    (goto-char (point-max))
+    (cl-letf (((symbol-function 'minibufferp) (lambda (&optional _) t))
+              ((symbol-function 'minibuffer-prompt-end)
+               (lambda () (point-min))))
+      (should-not (tt-mirror--input-region)))))
+
+(ert-deftest tt-line-host-prunes-unpublished-protocol-identities ()
+  (let* ((frame (selected-frame))
+         (window (selected-window))
+         (shown (window-buffer window))
+         (hidden (generate-new-buffer " *tt-hidden-id*"))
+         (tt-mirror--frame-ids `((,frame . "f1")))
+         (tt-mirror--window-ids `((,window . "w1") (dead . "w2")))
+         (tt-mirror--buffer-ids `((,shown . "b1") (,hidden . "b2"))))
+    (unwind-protect
+        (progn
+          (tt-mirror--prune-protocol-ids frame)
+          (should (equal tt-mirror--frame-ids `((,frame . "f1"))))
+          (should (equal tt-mirror--window-ids `((,window . "w1"))))
+          (should (equal tt-mirror--buffer-ids `((,shown . "b1")))))
+      (kill-buffer hidden))))
+
 (ert-deftest tt-line-host-refuses-viewer-and-stale-revision ()
   (tt-line-test-with-region
     (should-not (tt-mirror--line-begin

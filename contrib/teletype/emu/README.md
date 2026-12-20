@@ -76,7 +76,8 @@ init, but not attached.  `emu-stop` stops the exact user service and its
 private adb server.  `emu-shot FILE` writes a PNG.
 
 `emu-key` taps the Emacs buffer to establish focus and accepts one or more
-text or key arguments.  It understands single-letter `C-` and `M-` chords and
+text or key arguments.  It understands single-letter `C-` and `M-` chords,
+`M-:`, and
 `RET`, `TAB`, `ESC`, `DEL`, `LEFT`, `RIGHT`, `UP`, and `DOWN`, for example:
 
 ```sh

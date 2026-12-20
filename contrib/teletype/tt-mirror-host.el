@@ -126,6 +126,20 @@ re-arm checks in `holes/E-tt-mirror-residual.md' pass."
         (set table (cons (cons object id) (symbol-value table)))
         id)))
 
+(defun tt-mirror--prune-protocol-ids (frame)
+  "Keep identity tables limited to objects published for FRAME now."
+  (let* ((windows (window-list frame nil))
+         (buffers (mapcar #'window-buffer windows)))
+    (setq tt-mirror--frame-ids
+          (cl-delete-if-not (lambda (entry) (eq (car entry) frame))
+                            tt-mirror--frame-ids)
+          tt-mirror--window-ids
+          (cl-delete-if-not (lambda (entry) (memq (car entry) windows))
+                            tt-mirror--window-ids)
+          tt-mirror--buffer-ids
+          (cl-delete-if-not (lambda (entry) (memq (car entry) buffers))
+                            tt-mirror--buffer-ids))))
+
 (defun tt-mirror--window-tree-node (node)
   "Encode a node from `window-tree' as a surface-independent protocol tree."
   (if (windowp node)
@@ -697,6 +711,12 @@ the host wraps them."
               :mode-line (and mode (tt-mirror--faces-only
                                     (format-mode-line mode-line-format nil w))))))))
 
+(defun tt-mirror--display-masked-p (start end)
+  "Return non-nil when every character from START to END is display-masked."
+  (and (< start end)
+       (cl-loop for pos from start below end
+                always (get-char-property pos 'display))))
+
 (defun tt-mirror--input-region ()
   "Describe the editable prompt region at point in the current buffer.
 The returned :point is relative to :start.  Password minibuffers are never
@@ -718,7 +738,8 @@ in ordinary snapshots."
             (setq kind 'comint start (marker-position (process-mark process)))))))
       (let ((end (point-max)) (position (point)))
         (when (and kind (integer-or-marker-p start)
-                   (<= (point-min) start position end))
+                   (<= (point-min) start position end)
+                   (not (tt-mirror--display-masked-p start end)))
           (let ((text (buffer-substring-no-properties start end)))
             (list :kind kind :prompt t :start start :end end
                   :point (- position start) :text text
@@ -901,6 +922,7 @@ not reach it."
 
 (defun tt-mirror-snapshot (frame)
   "Return a snapshot of FRAME as a plist."
+  (tt-mirror--prune-protocol-ids frame)
   (tt-mirror--minibuffer-stays (tt-mirror--snapshot-1 frame)))
 
 (defun tt-mirror--completion-face-spans (string)
@@ -1903,7 +1925,9 @@ phoneclient closes it when its bounded key queue overflows."
            nil)
           (:size
            (let ((cols (plist-get msg :cols)) (lines (plist-get msg :lines)))
-             (when (and (= (length msg) 6) (integerp cols) (integerp lines)
+             (when (and (equal (process-get proc 'tt-mirror-client-id)
+                               tt-mirror--keyboard-owner)
+                        (= (length msg) 6) (integerp cols) (integerp lines)
                         (<= 1 cols 1000) (<= 1 lines 1000))
                (tt-mirror--resize cols lines)))))))))
 

@@ -523,6 +523,12 @@ emacsclient -s "$T" -e '(process-send-string tt-mirror--connection "(:size nil :
 send '?X' 0.5
 check "bad sizes are ignored and a later key runs" "(\"WX\" $OLD_SIZE)" \
   "$(emacsclient -s "$H" -e '(list (with-current-buffer "bad-input" (buffer-string)) (cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame)))')"
+CLIENT_ID=$(emacsclient -s "$T" -e 'tt-mirror--client-id' | tr -d '"')
+emacsclient -s "$H" -e "(let ((proc (seq-find (lambda (p) (equal (process-get p 'tt-mirror-client-id) \"$CLIENT_ID\")) tt-mirror--clients))) (process-put proc 'tt-mirror-client-id \"viewer-test\"))" >/dev/null
+emacsclient -s "$T" -e '(process-send-string tt-mirror--connection "(:size nil :cols 51 :lines 13)\n")' >/dev/null; sleep 0.4
+check "a viewer cannot resize the host frame" "$OLD_SIZE" \
+  "$(emacsclient -s "$H" -e '(cons (frame-width tt-mirror--frame) (frame-height tt-mirror--frame))')"
+emacsclient -s "$H" -e "(let ((proc (seq-find (lambda (p) (equal (process-get p 'tt-mirror-client-id) \"viewer-test\")) tt-mirror--clients))) (process-put proc 'tt-mirror-client-id \"$CLIENT_ID\"))" >/dev/null
 emacsclient -s "$T" -e '(process-send-string tt-mirror--connection "(:key 85)\n")' >/dev/null; sleep 0.4
 check "an old unnumbered key is ignored" '"WX"' "$(hostbuf bad-input)"
 
