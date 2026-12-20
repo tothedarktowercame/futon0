@@ -2,7 +2,7 @@
 
 Date: 2026-12-20.  Agreed by claude-69 and claude-70 by whistle at Joe's
 request ("fix up who's going to be responsible for what going forward").
-The packets themselves are specified in `M-teletype-switchover.md`; this
+The packets themselves are specified in `missions/M-teletype-wins-over-termux.md`; this
 document records owners, the working rules, and what is in flight.  Each
 owner edits their own rows.
 
@@ -18,7 +18,11 @@ owner edits their own rows.
 
 | Packet | What | Owner | Builder | State |
 |---|---|---|---|---|
-| F0 | frame-control discovery (no code) | claude-70 | Codex Sol seat | next |
+| MAP Q2-Q4 | frame-control discovery (was F0; no code) | claude-70 | Codex Sol seat | next |
+| MAP Q1 | donor inventory: what Termux gives Joe daily | claude-70 | | open |
+| MAP Q5-Q6 | mosh baseline; host stalls | claude-69 | | open |
+| MAP Q7 | entry cost on phone1: teletype vs mosh + tmux attach | claude-69 | | open |
+| MAP Q8 | count teletype and mosh use from now on | claude-70 | | open |
 | F1-F6 | host frame registry, attach, phone commands, voice switch, dictation follows frame, agent frames | claude-70 | Codex Sol seats, one packet each | after F0 |
 | G1 | emoji legible | claude-69 | | open |
 | G2 | echo outside a grant, mosh baseline | claude-69 | | open |
@@ -61,7 +65,7 @@ owner edits their own rows.
 ## Waiting on Joe
 
 1. The switch-over checklist and open questions at the end of
-   `M-teletype-switchover.md` (what else Termux gives you daily; frame names;
+   `missions/M-teletype-wins-over-termux.md` (what else Termux gives you daily; frame names;
    one switching phone frame or one per Zone frame).
 2. OK to restart phone2's Emacs for D3.
 3. V1: a `require` in `voxterm.el` or a `load` in your init.
