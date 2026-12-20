@@ -1,0 +1,53 @@
+#!/data/data/com.termux/files/usr/bin/bash
+set -euo pipefail
+
+# Run inside the existing Phone1 Termux before uninstalling anything.
+# This writes one timestamped, self-describing backup below Zone's
+# ~/storage/phone1-migration/.  It does not uninstall or install packages.
+
+label=${1:-phone1}
+case $label in
+  *[!A-Za-z0-9._-]*|'')
+    echo "label must contain only letters, digits, dot, underscore or hyphen" >&2
+    exit 2
+    ;;
+esac
+
+command -v ssh >/dev/null
+command -v tar >/dev/null
+stamp=$(date -u +%Y%m%dT%H%M%SZ)
+remote_dir="storage/phone1-migration/${label}-${stamp}"
+scratch=$(mktemp -d "${PREFIX}/var/tmp/${label}-preflight.XXXXXX")
+trap 'rm -rf "$scratch"' EXIT
+
+{
+  printf 'captured_utc=%s\n' "$stamp"
+  printf 'termux_user=%s\n' "$(whoami)"
+  printf 'android_release=%s\n' "$(getprop ro.build.version.release)"
+  printf 'android_sdk=%s\n' "$(getprop ro.build.version.sdk)"
+  printf 'abi=%s\n' "$(getprop ro.product.cpu.abi)"
+  printf 'home=%s\n' "$HOME"
+  printf 'prefix=%s\n' "$PREFIX"
+} >"$scratch/device.txt"
+
+pkg list-installed >"$scratch/termux-packages.txt"
+if command -v cmd >/dev/null; then
+  cmd package list packages | grep -E '(^|\.)(termux|emacs)(\.|$)' \
+    >"$scratch/android-packages.txt" || :
+else
+  : >"$scratch/android-packages.txt"
+fi
+
+find "$HOME" -xdev -type f -print0 \
+  | sort -z \
+  | xargs -0 sha256sum >"$scratch/home-sha256.txt"
+
+ssh zone "mkdir -p '$remote_dir'"
+tar -C "$scratch" -cf - . \
+  | ssh zone "cat >'$remote_dir/inventory.tar'"
+tar -C "$HOME" --exclude='./.cache' -cf - . \
+  | ssh zone "cat >'$remote_dir/home.tar'"
+ssh zone "cd '$remote_dir' && sha256sum inventory.tar home.tar >SHA256SUMS && sha256sum -c SHA256SUMS"
+
+printf 'PHONE1_PREFLIGHT=%s\n' "$remote_dir"
+printf 'STOP: verify extraction and selected-file restore on Zone before uninstalling anything.\n'
