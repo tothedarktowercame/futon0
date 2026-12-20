@@ -245,14 +245,6 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
 (defvar tt-mirror--connected nil "Non-nil after the first snapshot arrives.")
 (defvar tt-mirror--local-status nil
   "Persistent phone-side status shown in the projected mode line.")
-
-(defun tt-mirror--set-local-status (text)
-  "Show phone-local status TEXT without covering an active host minibuffer."
-  (setq tt-mirror--local-status text)
-  (force-mode-line-update t)
-  (unless (and tt-mirror-last-snapshot
-               (plist-get tt-mirror-last-snapshot :minibuffer-active))
-    (when text (message "tt-mirror: %s" text))))
 (defcustom tt-mirror-silence-timeout 15
   "Seconds without a snapshot, delta or heartbeat before reconnecting.
 The host sends a heartbeat after one idle second, but only while its Emacs
@@ -285,6 +277,14 @@ the encoded bytes makes reconnect replay independent of later keymap state.")
 
 (defvar tt-mirror--partial "" "Unparsed input from the host.")
 (defvar tt-mirror-last-snapshot nil "The last snapshot received.")
+
+(defun tt-mirror--set-local-status (text)
+  "Show phone-local status TEXT without covering an active host minibuffer."
+  (setq tt-mirror--local-status text)
+  (force-mode-line-update t)
+  (unless (and tt-mirror-last-snapshot
+               (plist-get tt-mirror-last-snapshot :minibuffer-active))
+    (when text (message "tt-mirror: %s" text))))
 (defvar tt-mirror--remote-model nil
   "Pure host/frame/window state accepted from identified snapshots.")
 (defvar tt-mirror--last-snapshot-seq nil
