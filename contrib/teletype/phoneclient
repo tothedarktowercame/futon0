@@ -23,7 +23,19 @@ MAX_LINE = 16_384
 MAX_QUEUE = 65_536
 MAX_CLIENT_QUEUE = MAX_QUEUE // 2
 HEX_32 = re.compile(r"[0-9a-fA-F]{32}\Z")
-SYNC_SENTINEL = b"\x1e"  # C-^; temporarily reserved after SYNCREADY
+CG_WAIT = 0.05  # longest a C-g waits for Emacs to read the bytes before it
+CG_SETTLE = 0.005  # and the least time since the previous key was written
+
+
+def unread_input(fd):
+    """Return whether the pty slave FD still holds input Emacs has not read."""
+    if fd < 0:
+        return False
+    try:
+        pending = fcntl.ioctl(fd, termios.FIONREAD, b"\0\0\0\0")
+    except OSError:
+        return False
+    return struct.unpack("i", pending)[0] > 0
 
 
 def remove_stale_socket(path):
@@ -84,7 +96,7 @@ def main():
     parser.add_argument("--lines", required=True, type=int)
     parser.add_argument("--emacs-pid", required=True, type=int)
     parser.add_argument("--hello-timeout", type=float, default=5.0)
-    parser.add_argument("--sync-timeout", type=float, default=2.0)
+    parser.add_argument("--sync-timeout", type=float, default=0.5)
     parser.add_argument("--emacsclient", required=True)
     parser.add_argument("--server-name", required=True)
     args = parser.parse_args()
@@ -117,6 +129,12 @@ def main():
         close_fds=True, preexec_fn=become_tty_session, env=environment)
     os.close(slave)
     slave = -1
+    try:
+        # A second descriptor on the slave, used only to ask how much input
+        # Emacs has not read yet.
+        slave_probe = os.open(slave_name, os.O_RDONLY | os.O_NOCTTY)
+    except OSError:
+        slave_probe = -1
 
     listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
     input_listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -130,7 +148,9 @@ def main():
     owner_id = None
     awaiting_select = None
     awaiting_sync = None
-    expired_sync = None
+    quit_seen = 0   # QUITDONE reports received from host Emacs
+    last_key_write = 0.0
+    quit_base = 0   # quit_seen when the last C-g was written
     ready = False
     next_client_key = 0
     stdin_buffer = bytearray()
@@ -170,13 +190,6 @@ def main():
                 number = awaiting_sync["number"]
                 print(f"phoneclient: SYNC {client_id} {number} timed out; "
                       "releasing queued input", file=sys.stderr, flush=True)
-                control = next(
-                    (client for client, state in clients.items()
-                     if state["kind"] == "control"), None)
-                if control is not None:
-                    control.sendall(
-                        f"CANCELSYNC {client_id} {number}\n".encode("ascii"))
-                expired_sync = (client_id, number)
                 entry = queue.popleft()
                 if entry["ack"]:
                     acks[client_id] = max(acks.get(client_id, 0), number)
@@ -185,13 +198,6 @@ def main():
                 if queue:
                     selector.modify(master, selectors.EVENT_READ |
                                     selectors.EVENT_WRITE, "master")
-            if (awaiting_sync is not None and awaiting_sync["ready"]
-                    and now >= awaiting_sync["next_probe"]):
-                try:
-                    os.write(master, SYNC_SENTINEL)
-                    awaiting_sync["next_probe"] = now + 0.10
-                except BlockingIOError:
-                    pass
             for client, state in list(clients.items()):
                 if (not state["authenticated"]
                         and now - state["accepted_at"] >= args.hello_timeout):
@@ -271,26 +277,47 @@ def main():
                                             "master")
                             continue
                         if entry.get("kind") == "sync":
-                            control = next(
-                                (client for client, state in clients.items()
-                                 if state["kind"] == "control"), None)
-                            if control is None:
-                                running = False
-                                break
-                            line = (f"SYNC {entry['client_id']} "
-                                    f"{entry['number']}\n".encode("ascii"))
-                            control.sendall(line)
-                            now = time.monotonic()
-                            awaiting_sync = {
-                                "client_id": entry["client_id"],
-                                "number": entry["number"],
-                                "deadline": now + args.sync_timeout,
-                                "next_probe": now,
-                                "ready": False,
-                            }
+                            # Emacs discards typeahead while it handles a
+                            # quit.  Nothing may be written behind a C-g
+                            # until host Lisp reports that quit finished.
+                            if quit_seen > quit_base:
+                                queue.popleft()
+                                if entry["ack"]:
+                                    acks[entry["client_id"]] = max(
+                                        acks.get(entry["client_id"], 0),
+                                        entry["number"])
+                                    publish_acks(args.acks, acks)
+                                if not queue:
+                                    selector.modify(master,
+                                                    selectors.EVENT_READ,
+                                                    "master")
+                                continue
+                            if awaiting_sync is None:
+                                awaiting_sync = {
+                                    "client_id": entry["client_id"],
+                                    "number": entry["number"],
+                                    "deadline": (time.monotonic()
+                                                 + args.sync_timeout),
+                                }
                             selector.modify(master, selectors.EVENT_READ,
                                             "master")
                             continue
+                        if entry.get("cg"):
+                            # Emacs handles a C-g read together with earlier
+                            # bytes as an interrupt ahead of them (`C-x C-g'
+                            # in one read leaves the C-x pending).  Write it
+                            # only once Emacs has read what came before, but
+                            # never keep the interrupt waiting for long.
+                            now = time.monotonic()
+                            entry.setdefault("cg_deadline", now + CG_WAIT)
+                            if (now < entry["cg_deadline"]
+                                    and (unread_input(slave_probe)
+                                         or now - last_key_write < CG_SETTLE)):
+                                # CG_SETTLE: Emacs has read the earlier key
+                                # but may not yet be waiting for the next one.
+                                time.sleep(0.001)
+                                continue
+                            quit_base = quit_seen
                         try:
                             count = os.write(master,
                                              entry["data"][entry["offset"]:])
@@ -298,6 +325,8 @@ def main():
                             count = 0
                         entry["offset"] += count
                         queued_bytes -= count
+                        if count:
+                            last_key_write = time.monotonic()
                         if entry["owner"] is not None:
                             owner = entry["owner"]
                             queued_by_client[owner] -= count
@@ -409,26 +438,35 @@ def main():
                                     close_client = True
                                     continue
                                 state["last_n"] = number
+                                if awaiting_sync is not None and b"\x07" in payload:
+                                    # C-g is the interrupt: it never waits
+                                    # behind an earlier C-g.  Expire that
+                                    # barrier now; what was held is written
+                                    # ahead of this C-g, in order.
+                                    awaiting_sync["deadline"] = 0.0
+                                # Each C-g becomes its own write followed by
+                                # a barrier (see the "sync" entry handling).
                                 pieces = payload.split(b"\x07")
                                 for index, piece in enumerate(pieces):
-                                    if index:
+                                    last = index == len(pieces) - 1
+                                    if piece:
+                                        queue.append({
+                                            "data": piece, "offset": 0,
+                                            "client_id": (state["client_id"]
+                                                          if last else None),
+                                            "number": number, "owner": owner})
+                                    if not last:
+                                        queue.append({
+                                            "data": b"\x07", "offset": 0,
+                                            "client_id": None, "cg": True,
+                                            "number": number, "owner": owner})
                                         queue.append({
                                             "kind": "sync", "data": b"",
                                             "offset": 0,
                                             "client_id": state["client_id"],
                                             "number": number, "owner": None,
-                                            "ack": (index == len(pieces) - 1
-                                                    and not piece)})
-                                    if piece or index == 0:
-                                        data = piece + (b"\x07" if
-                                                        index < len(pieces) - 1
-                                                        else b"")
-                                        queue.append({
-                                            "data": data, "offset": 0,
-                                            "client_id": (state["client_id"]
-                                                          if index == len(pieces) - 1
-                                                          else None),
-                                            "number": number, "owner": owner})
+                                            "ack": (index == len(pieces) - 2
+                                                    and not pieces[-1])})
                                 queued_bytes += len(payload)
                                 queued_by_client[owner] = (
                                     queued_by_client.get(owner, 0) + len(payload))
@@ -486,56 +524,23 @@ def main():
                                         master,
                                         selectors.EVENT_READ | selectors.EVENT_WRITE,
                                         "master")
-                            elif (state["kind"] == "control" and len(parts) == 3
-                                  and parts[0] == b"SYNCREADY"):
-                                client_id = parts[1].decode("ascii").lower()
-                                number = int(parts[2])
-                                if (awaiting_sync is None
-                                        or (awaiting_sync["client_id"],
-                                            awaiting_sync["number"])
-                                        != (client_id, number)):
-                                    close_client = True
-                                    continue
-                                awaiting_sync["ready"] = True
-                                awaiting_sync["next_probe"] = time.monotonic()
-                            elif (state["kind"] == "control" and len(parts) == 3
-                                  and parts[0] == b"SYNCED"):
-                                client_id = parts[1].decode("ascii").lower()
-                                number = int(parts[2])
-                                if expired_sync == (client_id, number):
-                                    expired_sync = None
-                                    continue
-                                if (awaiting_sync is None
-                                        or (awaiting_sync["client_id"],
-                                            awaiting_sync["number"])
-                                        != (client_id, number)):
-                                    close_client = True
-                                    continue
-                                control_line = (f"SYNCSTOP {client_id} "
-                                                f"{number}\n".encode("ascii"))
-                                client.sendall(control_line)
-                                awaiting_sync["ready"] = False
-                            elif (state["kind"] == "control" and len(parts) == 3
-                                  and parts[0] == b"SYNCSTOPPED"):
-                                client_id = parts[1].decode("ascii").lower()
-                                number = int(parts[2])
-                                if (awaiting_sync is None
-                                        or (awaiting_sync["client_id"],
-                                            awaiting_sync["number"])
-                                        != (client_id, number)):
-                                    close_client = True
-                                    continue
-                                entry = queue.popleft()
-                                if entry["ack"]:
-                                    acks[client_id] = max(
-                                        acks.get(client_id, 0), number)
-                                    publish_acks(args.acks, acks)
-                                awaiting_sync = None
-                                if queue:
-                                    selector.modify(
-                                        master,
-                                        selectors.EVENT_READ | selectors.EVENT_WRITE,
-                                        "master")
+                            elif (state["kind"] == "control"
+                                  and parts == [b"QUITDONE"]):
+                                quit_seen += 1
+                                if awaiting_sync is not None:
+                                    entry = queue.popleft()
+                                    if entry["ack"]:
+                                        acks[entry["client_id"]] = max(
+                                            acks.get(entry["client_id"], 0),
+                                            entry["number"])
+                                        publish_acks(args.acks, acks)
+                                    awaiting_sync = None
+                                    if queue:
+                                        selector.modify(
+                                            master,
+                                            selectors.EVENT_READ |
+                                            selectors.EVENT_WRITE,
+                                            "master")
                             elif (len(parts) == 3 and parts[0] == b"SIZE"
                                   and (state["kind"] == "control"
                                        or owner_id is None
@@ -559,6 +564,8 @@ def main():
         input_listener.close()
         if slave >= 0:
             os.close(slave)
+        if slave_probe >= 0:
+            os.close(slave_probe)
         if emacsclient.poll() is None:
             emacsclient.terminate()
             try:
