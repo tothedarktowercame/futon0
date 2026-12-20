@@ -31,7 +31,14 @@
     (tt-mirror-native--draw-minibuffer frame snapshot)
     (let* ((window (minibuffer-window frame)) (buffer (window-buffer window)))
       (should (= (window-point window) 9))
-      (should (eq (buffer-local-value 'cursor-type buffer) 'box)))))
+      (should-not (buffer-local-value 'cursor-type buffer))
+      (should (= (length (with-current-buffer buffer
+                           (seq-filter
+                            (lambda (overlay)
+                              (overlay-get overlay 'tt-mirror-minibuffer-cursor))
+                            (append (car (overlay-lists))
+                                    (cdr (overlay-lists))))))
+                 1)))))
 
 (ert-deftest tt-mirror-native-minibuffer-cursor-with-completion ()
   (let* ((frame (selected-frame))
@@ -44,7 +51,10 @@
     (tt-mirror-native--draw-minibuffer frame snapshot)
     (let* ((window (minibuffer-window frame)) (buffer (window-buffer window)))
       (should (= (window-point window) 9))
-      (should (eq (buffer-local-value 'cursor-type buffer) 'box))
+      (should-not (buffer-local-value 'cursor-type buffer))
+      (should (= (length (with-current-buffer buffer
+                           (overlays-at (window-point window))))
+                 1))
       (should (> (window-total-height window) 1)))))
 
 (ert-deftest tt-mirror-native-active-minibuffer-suppresses-main-cursor ()

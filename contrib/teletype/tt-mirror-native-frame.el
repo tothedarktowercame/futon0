@@ -234,9 +234,25 @@ PREVIOUS-LEAVES is the registry from before the successful update."
         ;; Snapshot strings already contain safe display substitutions and
         ;; completion affix faces.  Never recover concealed source text here.
         (insert text)
-        (setq-local truncate-lines t
-                    cursor-type (and point 'box)
-                    cursor-in-non-selected-windows (and point t))
+        (remove-overlays nil nil 'tt-mirror-minibuffer-cursor t)
+        (when point
+          (let* ((position (min (point-max) (1+ point)))
+                 (on-character (and (< position (point-max))
+                                    (not (eq (char-after position) ?\n))))
+                 (overlay (make-overlay (if on-character
+                                            position
+                                          (max (point-min) (1- position)))
+                                        (if on-character (1+ position) position)
+                                        nil nil nil)))
+            (overlay-put overlay 'tt-mirror-minibuffer-cursor t)
+            (if on-character
+                (overlay-put overlay 'face 'cursor)
+              (overlay-put overlay 'after-string
+                           (propertize " " 'face 'cursor)))))
+        ;; Android keeps the projected main window selected locally, and an
+        ;; inactive real minibuffer does not paint its native cursor.  The
+        ;; overlay above embodies the remote cursor without selecting it.
+        (setq-local truncate-lines t cursor-type nil)
         (setq buffer-read-only t)))
     (set-window-buffer window buffer)
     (with-current-buffer buffer
