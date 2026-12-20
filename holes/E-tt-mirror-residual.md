@@ -163,6 +163,48 @@ caught by one of the following; do all of them for every change.
 11. **Report what was not run.** "Could not make it sound", with traces, is a
     better answer than a mechanism that passes its own test.
 
+## Closure ledger (codex-43, 2026-12-20)
+
+The residual sequence is closed in order.  Evidence below names the durable
+commit or retained artifact rather than relying on the session transcript.
+
+1. TT-9: `d179a377`, `e835628b`, `7a43eb61`, `8d9d6b3f`, `e74632aa`;
+   `tt9-*.png` in `~/storage/tt-mirror-emu/parity/`.  The final sensitive-key
+   rerun observed `C-x C-g M-x abc` 20/20 with a 1.5 s observation window,
+   isearch state `(" Isearch" "he" "hello world")`, and Vertico close 10/10.
+2. Theme and line numbers: `bf3af3a8`; `tt10-theme-lines.png`.
+3. Line mode: discovery `d78ddef0`, host `65a8d649`, phone `f171e7dc`, re-arm
+   `d42419f6`; `tt11-line-rearm.png` and `tt11-line-latency.tsv`.  The shaped
+   150 ms RTT run measured 21.7 ms median, 43.5 ms p90, 111.5 ms max; both
+   line mode and drafts remain off by default.
+4. Screen use: `90f317b7`; `tt12-screen-use-cold.png`, 165x37 with 35 body rows.
+5. Non-ASCII: `2c8b78ce`; `tt13-unicode-fonts.png`.  CJK, box drawing and
+   private-use glyphs render; colour emoji remains unsupported by the tested
+   Android Emacs sfnt backend and is retained as a parity gap.
+6. Tap placement: `a52ba001`; `tt14-tap-point.png`, with host point read back
+   at the tapped cell.
+7. Rechecks and state boundaries: `1fb20a9d`; `tt15-*.png`.  Isearch/region,
+   hscroll and Emacs 29 password masking were rechecked.  Display-masked
+   password text is excluded from `:input-region`, only the keyboard owner may
+   resize, live-but-unpublished identity entries are pruned, and the README
+   limit list now agrees with the implementation.
+8. Sound parity rerun: `3f31ed3d`, `9f01043e`, `52160f16`, `891f7a43`;
+   `~/storage/tt-mirror-emu/parity/{01..18}-*-mirror.png`, paired tty captures,
+   and `host-state.tsv`.  Both surfaces are 165x37.  The 2,000-character paste
+   readback is `(2000 t t)`.  Remaining gaps are listed in `emu/PARITY.md`.
+9. Phone2 and desk deployment: host and phone sources are pinned as
+   `1fb20a9d`; Phone2's `receipt.el` reports connected keyboard ownership,
+   native projection and drafts disabled.  `phone2-final-key.png` accompanies
+   host buffer readback `"q"`.  The live key temporarily selected mirror frame
+   F36; frame F30 was restored and `current-message` cleared.
+
+Final gates: frame routing 2, selection ordering 4, quit ordering 4,
+phoneclient 10, mirror 7, relay 227, Agency 11, and combined ERT 59 passed.
+The first six Agency attempts failed before a local hello under load; a
+diagnostic wait established all 11 behaviours, and the unchanged script then
+passed 11/11.  Paren checking, warning-free byte compilation, Python compile,
+shell syntax and `git diff --check` passed.
+
 ## Limits for agents
 
 No sudo. Private daemons, ports and cache directories only. Leave phone2
