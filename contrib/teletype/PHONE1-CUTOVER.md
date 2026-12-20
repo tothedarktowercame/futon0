@@ -101,6 +101,7 @@ shared storage, which survives uninstalling Termux:
 # From Zone, before the cutover:
 scp ~/storage/phone1-termux-cutover/*.apk \
     ~/storage/phone1-termux-cutover/early-init.el \
+    ~/phone-setup.sh ~/phone-tunnel.sh \
     phone1:storage/downloads/
 ssh phone1 'cd storage/downloads && sha256sum *.apk early-init.el'
 # compare with ~/storage/phone1-termux-cutover/SHA256SUMS
