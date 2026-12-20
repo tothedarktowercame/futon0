@@ -54,7 +54,7 @@ emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (let ((inhibi
 capture 14 overlays
 emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "*parity-paste*")) (erase-buffer))' >/dev/null
 paste=$(printf 'p%.0s' $(seq 1 2000)); for ((i=0; i<2000; i+=200)); do "$here/emu-key" --no-tap "${paste:i:200}"; done
-capture 15 paste '(with-current-buffer "*parity-paste*" (list (buffer-size) (= (buffer-size) 2000) (string-match-p "\\`p+\\'" (buffer-string))))'
+capture 15 paste '(with-current-buffer "*parity-paste*" (list (buffer-size) (= (buffer-size) 2000) (cl-every (lambda (c) (= c 112)) (string-to-list (buffer-string)))))'
 capture 16 screen-use
 capture 17 touch '(let ((w (frame-selected-window tt-mirror--frame))) (list (plist-get (tt-mirror--window w) :id) (window-point w)))'
 emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (message "parity final observation"))' >/dev/null
