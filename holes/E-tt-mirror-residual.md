@@ -199,7 +199,7 @@ commit or retained artifact rather than relying on the session transcript.
    F36; frame F30 was restored and `current-message` cleared.
 
 Final gates: frame routing 2, selection ordering 4, quit ordering 4,
-phoneclient 10, mirror 7, relay 227, Agency 11, and combined ERT 59 passed.
+phoneclient 10, mirror 7, relay 228, Agency 11, and combined ERT 59 passed.
 The first six Agency attempts failed before a local hello under load; a
 diagnostic wait established all 11 behaviours, and the unchanged script then
 passed 11/11.  Paren checking, warning-free byte compilation, Python compile,
