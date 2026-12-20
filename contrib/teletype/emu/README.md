@@ -48,6 +48,11 @@ contrib/teletype/emu/emu-start --cold
 ```
 
 The AVD uses the Pixel 8 Pro definition's density 480 at 2992x1344 landscape.
+Android Emacs starts full-screen with its tool bar disabled and a 100% default
+face height.  This gives the private mirror host a 165x37 frame; full-screen
+also removes the 72 px status bar and 144 px taskbar that formerly left an
+unused strip below the projected frame.  `emu-start` pre-confirms Android's
+one-time immersive-mode notice so cold starts remain unattended.
 Its hardware-keyboard flag is enabled and `emu-start` hides the software
 keyboard by default.  Pass `--keyboard` to show it.  Start a cold boot with
 `emu-start --cold`; ordinary `emu-start` restores the named `emacs-clean`

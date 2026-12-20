@@ -2,6 +2,9 @@
 
 (setq inhibit-startup-screen t
       initial-scratch-message nil)
+(tool-bar-mode -1)
+(set-frame-parameter nil 'fullscreen 'fullboth)
+(set-face-attribute 'default nil :height 100)
 (add-to-list 'load-path "@DEPLOY@")
 (require 'tt-mirror-terminal)
 (setq tt-mirror-cache-directory "@CACHE@"
