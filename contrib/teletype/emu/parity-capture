@@ -12,7 +12,7 @@ state_log=$out/host-state.tsv
 : > "$state_log"
 
 tmux kill-session -t "$session" 2>/dev/null || true
-tmux new-session -d -s "$session" -x 135 -y 24
+tmux new-session -d -s "$session" -x 165 -y 37
 tmux send-keys -t "$session" "emacsclient -t -s $server $fixtures/long.el" Enter
 sleep 2
 emacsclient -s "$server" -e \
