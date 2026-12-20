@@ -368,7 +368,12 @@ local, so `extra-keys.el`
   minibuffer. Its window size is sent to the host, which resizes the pty, so the host
   frame always matches the phone window (the keyboard opening or closing included).
   Text-property faces, window-matching overlay faces (isearch, hl-line and similar)
-  and the active region travel as exact spans. String `line-prefix` and
+  and the active region travel as exact spans. Face names are resolved on the
+  host to foreground, background and display attributes before transmission,
+  and the host's resolved default face is applied to the dedicated phone frame;
+  the phone therefore does not need the host's theme installed. Display line
+  numbers travel separately as row numbers, current-row flags and gutter width,
+  then the native renderer lays out and faces that gutter. String `line-prefix` and
   `wrap-prefix` values (for example org-indent) occupy the same host columns,
   with their faces and cursor offset. While `tt-mirror-start` runs, the terminal
   frame's menu bar is hidden.
@@ -557,6 +562,9 @@ screenshots through `phone-screenshot`'s adb route.
 `emacs -Q --batch -L contrib/teletype -l test-native-relay.el
 -f ert-run-tests-batch-and-exit` checks the native edit commands, correction
 events, the three automated comparison modes, and the WPM timer.
+`emacs -Q --batch -L contrib/teletype -l test-theme.el
+-f ert-run-tests-batch-and-exit` checks host-resolved face attributes, the
+native default face, and structured line-number gutters.
 
 ### Seam note
 

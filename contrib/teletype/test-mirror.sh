@@ -47,11 +47,10 @@ $K C-x 2; sleep 0.6
 check "split window: two mode lines" '2' \
   "$(emacsclient -s "$T" -e '(length (plist-get tt-mirror-last-snapshot :windows))')"
 
-$K C-x b s c r a t c h . e l Enter; sleep 0.3
-$K Escape x; $K -l emacs-lisp-mode; $K Enter; sleep 0.3
-$K -l '(defun foo () 1)'; sleep 0.8
-check "faces travel (font-lock keyword)" 'font-lock-keyword-face' \
-  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (goto-char (point-min)) (search-forward "defun") (get-text-property (match-beginning 0) (quote face)))')"
+emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (let ((buffer (get-buffer-create "scratch.el"))) (set-window-buffer (selected-window) buffer) (with-current-buffer buffer (erase-buffer) (emacs-lisp-mode) (insert "(defun foo () 1)") (font-lock-ensure))))' >/dev/null
+sleep 0.8
+check "faces travel (font-lock keyword)" 't' \
+  "$(emacsclient -s "$T" -e '(with-current-buffer "*tt-mirror*" (goto-char (point-min)) (search-forward "defun") (let ((face (get-text-property (match-beginning 0) (quote face)))) (and (listp face) (stringp (plist-get face :foreground)) t)))')"
 
 N1=$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :seq)'); sleep 1
 N2=$(emacsclient -s "$T" -e '(plist-get tt-mirror-last-snapshot :seq)')

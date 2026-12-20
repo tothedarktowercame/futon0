@@ -375,21 +375,21 @@ emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer 
 check "string display replaces its whole run" '"aXYf"' \
   "$(emacsclient -s "$T" -e '(substring-no-properties (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))')"
 check "display replacement keeps its face" 'bold' \
-  "$(emacsclient -s "$T" -e '(get-text-property 1 (quote face) (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))')"
+  "$(emacsclient -s "$T" -e '(plist-get (get-text-property 1 (quote face) (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows))) :weight)')"
 check "cursor column follows displayed width" '3' \
   "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
 
 # Effective display faces include overlay spans and the active region, but a
 # window-restricted overlay must not paint another view of the same buffer.
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "overlay-face-test")) (erase-buffer) (insert "abcdef") (let ((a (make-overlay 2 4)) (b (make-overlay 4 6))) (overlay-put a (quote face) (quote isearch)) (overlay-put b (quote face) (quote hl-line))) (goto-char (point-max)))' >/dev/null; sleep 0.5
-check "isearch and hl-line overlay faces keep exact spans" '(nil isearch isearch hl-line hl-line nil)' \
-  "$(emacsclient -s "$T" -e '(let ((row (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows)))) (mapcar (lambda (i) (get-text-property i (quote face) row)) (number-sequence 0 5)))')"
+check "isearch and hl-line overlay faces keep exact spans" '(nil t t t nil)' \
+  "$(emacsclient -s "$T" -e '(let* ((row (car (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows))) (faces (mapcar (lambda (i) (get-text-property i (quote face) row)) (number-sequence 0 5)))) (list (nth 0 faces) (equal (nth 1 faces) (nth 2 faces)) (not (equal (nth 2 faces) (nth 3 faces))) (equal (nth 3 faces) (nth 4 faces)) (nth 5 faces)))')"
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "overlay-face-test" (remove-overlays) (goto-char 5) (set-mark 2) (setq mark-active t deactivate-mark nil transient-mark-mode t)) (set-window-point (selected-window) 5))' >/dev/null; sleep 0.5
-check "the active region is a face span" '(nil region region region nil nil)' \
-  "$(emacs -Q --batch -l "$HERE/tt-mirror.el" --eval '(with-temp-buffer (insert "abcdef") (let ((w (selected-window)) (old (window-buffer))) (set-window-buffer w (current-buffer)) (goto-char 5) (set-mark 2) (setq mark-active t transient-mark-mode t) (let ((row (car (tt-mirror--displayed-region 1 7 5 w)))) (prin1 (mapcar (lambda (i) (get-text-property i (quote face) row)) (number-sequence 0 5)))) (set-window-buffer w old)))')"
+check "the active region is a face span" '(nil t t t nil nil)' \
+  "$(emacs -Q --batch -l "$HERE/tt-mirror.el" --eval '(with-temp-buffer (insert "abcdef") (let ((w (selected-window)) (old (window-buffer))) (set-window-buffer w (current-buffer)) (goto-char 5) (set-mark 2) (setq mark-active t transient-mark-mode t) (let ((row (car (tt-mirror--displayed-region 1 7 5 w)))) (prin1 (mapcar (lambda (i) (and (get-text-property i (quote face) row) t)) (number-sequence 0 5)))) (set-window-buffer w old)))')"
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (with-current-buffer "overlay-face-test" (setq mark-active nil)) (let* ((left (selected-window)) (right (split-window-right)) (buffer (get-buffer "overlay-face-test")) (ov (make-overlay 1 4 buffer))) (set-window-buffer right buffer) (overlay-put ov (quote window) left) (overlay-put ov (quote face) (quote underline))))' >/dev/null; sleep 0.5
-check "a window-restricted overlay paints only its window" '(underline nil)' \
-  "$(emacsclient -s "$T" -e '(let ((windows (plist-get tt-mirror-last-snapshot :windows))) (list (get-text-property 0 (quote face) (car (plist-get (nth 0 windows) :rows))) (get-text-property 0 (quote face) (car (plist-get (nth 1 windows) :rows)))))')"
+check "a window-restricted overlay paints only its window" '(t nil)' \
+  "$(emacsclient -s "$T" -e '(let ((windows (plist-get tt-mirror-last-snapshot :windows))) (list (and (get-text-property 0 (quote face) (car (plist-get (nth 0 windows) :rows))) t) (get-text-property 0 (quote face) (car (plist-get (nth 1 windows) :rows)))))')"
 send '?\C-x ?1' 0.4
 
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "invisible-test")) (erase-buffer) (insert "abHIDDENcd") (put-text-property 3 9 (quote invisible) t) (setq buffer-invisibility-spec t) (goto-char (point-max)))' >/dev/null; sleep 0.5
@@ -403,7 +403,7 @@ emacsclient -s "$H" -e '(progn (tt-mirror--resize 20 12) (with-selected-frame tt
 check "line-prefix and wrap-prefix occupy their host rows" '(t t)' \
   "$(emacsclient -s "$T" -e '(let ((rows (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows))) (list (string-prefix-p "> " (nth 0 rows)) (string-prefix-p "| " (nth 1 rows))))')"
 check "row prefixes retain their faces" '(bold italic)' \
-  "$(emacsclient -s "$T" -e '(let ((rows (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows))) (list (get-text-property 0 (quote face) (nth 0 rows)) (get-text-property 0 (quote face) (nth 1 rows))))')"
+  "$(emacsclient -s "$T" -e '(let ((rows (plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :rows))) (list (plist-get (get-text-property 0 (quote face) (nth 0 rows)) :weight) (plist-get (get-text-property 0 (quote face) (nth 1 rows)) :slant)))')"
 check "cursor column includes the line prefix" '6' \
   "$(emacsclient -s "$T" -e '(plist-get (car (plist-get tt-mirror-last-snapshot :windows)) :point-col)')"
 emacsclient -s "$H" -e '(tt-mirror--resize 70 14)' >/dev/null; sleep 0.4
@@ -723,7 +723,7 @@ sleep 0.4
 # cursor boundary before an after-string must survive the snapshot.
 emacsclient -s "$H" -e '(let ((mini (minibuffer-window tt-mirror--frame))) (with-current-buffer (window-buffer mini) (setq-local ttr-mini-before (make-overlay (point-min) (point-min)) ttr-mini-after (make-overlay (point-min) (point-max))) (overlay-put ttr-mini-before (quote before-string) (propertize "candidate-a\ncandidate-b\n" (quote face) (quote bold))) (overlay-put ttr-mini-after (quote after-string) "\ncompletion-footer")) (with-selected-frame tt-mirror--frame (redisplay t)) (tt-mirror--tick))' >/dev/null; sleep 0.6
 check "minibuffer overlay affixes and faces enter the snapshot" '(t t bold)' \
-  "$(emacsclient -s "$T" -e '(let* ((text (plist-get tt-mirror-last-snapshot :minibuffer)) (a (string-match "candidate-a" text))) (list (and a t) (and (string-match-p "completion-footer" text) t) (and a (get-text-property a (quote face) text))))')"
+  "$(emacsclient -s "$T" -e '(let* ((text (plist-get tt-mirror-last-snapshot :minibuffer)) (a (string-match "candidate-a" text))) (list (and a t) (and (string-match-p "completion-footer" text) t) (and a (plist-get (get-text-property a (quote face) text) :weight))))')"
 check "minibuffer cursor stays before an overlay after-string" 't' \
   "$(emacsclient -s "$T" -e '(let ((text (plist-get tt-mirror-last-snapshot :minibuffer)) (pt (plist-get tt-mirror-last-snapshot :minibuffer-point))) (= pt (string-match "\ncompletion-footer" text)))')"
 check "multiline completion candidates are drawn on terminal rows" 't' \

@@ -249,8 +249,58 @@ connection had opened, leaving it open with no hello on every retry."
       (when temp (ignore-errors (delete-file temp))))
     (setq tt-mirror--token token tt-mirror--token-file name)))
 
-(defun tt-mirror--faces-only (string)
-  "Return a copy of STRING keeping only its `face' property."
+(defconst tt-mirror--wire-face-attributes
+  '(:weight :slant :underline :overline :extend :strike-through :box
+    :inverse-video :foreground :background)
+  "Face attributes that are meaningful on the projected terminal frame.")
+
+(defvar tt-mirror--resolved-face-cache nil
+  "Snapshot-local cache of resolved host faces.")
+
+(defun tt-mirror--face-spec-attribute (face attribute frame)
+  "Return FACE's explicit ATTRIBUTE on FRAME, or `unspecified'."
+  (cond
+   ((and (symbolp face) (facep face))
+    (let ((value (face-attribute face attribute frame nil)))
+      (if (eq value 'unspecified)
+          (let ((inherit (face-attribute face :inherit frame nil)))
+            (if (eq inherit 'unspecified) 'unspecified
+              (tt-mirror--face-spec-attribute inherit attribute frame)))
+        value)))
+   ((and (listp face) (keywordp (car face)))
+    (if (plist-member face attribute)
+        (plist-get face attribute)
+      (let ((inherit (plist-get face :inherit)))
+        (if inherit (tt-mirror--face-spec-attribute inherit attribute frame)
+          'unspecified))))
+   ((listp face)
+    (let ((specs face) (value 'unspecified))
+      (while (and specs (eq value 'unspecified))
+        (setq value (tt-mirror--face-spec-attribute (pop specs) attribute frame)))
+      value))
+   (t 'unspecified)))
+
+(defun tt-mirror--resolved-face (face &optional frame)
+  "Return FACE as a plist of resolved attributes on host FRAME."
+  (let* ((frame (or frame (selected-frame)))
+         (key (cons face frame))
+         (cached (and tt-mirror--resolved-face-cache
+                      (gethash key tt-mirror--resolved-face-cache))))
+    (if cached
+        (cdr cached)
+      (let (result)
+        (dolist (attribute tt-mirror--wire-face-attributes)
+          (let ((value (tt-mirror--face-spec-attribute face attribute frame)))
+            (when (eq value 'unspecified)
+              (setq value (face-attribute 'default attribute frame t)))
+            (unless (eq value 'unspecified)
+              (setq result (plist-put result attribute value)))))
+        (when tt-mirror--resolved-face-cache
+          (puthash key (cons t result) tt-mirror--resolved-face-cache))
+        result))))
+
+(defun tt-mirror--faces-only (string &optional frame)
+  "Return STRING with face names resolved on host FRAME."
   (let ((out (substring-no-properties string))
         (pos 0)
         (len (length string)))
@@ -258,7 +308,8 @@ connection had opened, leaving it open with no hello on every retry."
       (let ((next (next-single-property-change pos 'face string len))
             (face (get-text-property pos 'face string)))
         (when face
-          (put-text-property pos next 'face face out))
+          (put-text-property pos next 'face
+                             (tt-mirror--resolved-face face frame) out))
         (setq pos next)))
     out))
 
@@ -345,7 +396,8 @@ malformed for that use, so it must never contain a literal newline."
                             (apply #'min region-boundaries) end)))
              (face (tt-mirror--face-at pos window region-point)))
         (when face (put-text-property (- pos begin) (- next begin)
-                                      'face face out))
+                                      'face (tt-mirror--resolved-face face)
+                                      out))
         (setq pos next)))
     out))
 
@@ -400,7 +452,8 @@ read from buffer positions so overlay invisibility is honored."
                      (not (text-property-not-all
                            0 (length replacement) 'face nil replacement)))
             (setq replacement (copy-sequence replacement))
-            (put-text-property 0 (length replacement) 'face face replacement))
+            (put-text-property 0 (length replacement) 'face
+                               (tt-mirror--resolved-face face) replacement))
           (when (and point (null mapped))
             (cond
              ((<= point pos) (setq mapped out-start))
@@ -615,6 +668,11 @@ the host wraps them."
               :rows rows
               :line-numbers line-numbers
               :line-number-width line-number-width
+              :line-number-face
+              (and line-numbers (tt-mirror--resolved-face 'line-number))
+              :line-number-current-face
+              (and line-numbers
+                   (tt-mirror--resolved-face 'line-number-current-line))
               :point-row prow
               :point-col pcol
               :mode-line-present mode
@@ -717,7 +775,7 @@ not reach it."
         (setq pos next)))
     (nreverse spans)))
 
-(defun tt-mirror--completion (_frame mini mini-display)
+(defun tt-mirror--completion (frame mini mini-display)
   "Return structured completion state for FRAME's minibuffer MINI."
   (when (minibuffer-window-active-p mini)
     (with-current-buffer (window-buffer mini)
@@ -742,7 +800,8 @@ not reach it."
                           (annotation (nth 2 item))
                           (group (and group-fun (funcall group-fun text nil)))
                           (shown (if group-fun
-                                     (funcall group-fun text 'transform) text)))
+                                     (funcall group-fun text 'transform) text))
+                          (faced (tt-mirror--faces-only shown frame)))
                      (when (and group (not (equal group last-group)))
                        (push (list :offset offset :title group) groups)
                        (setq last-group group))
@@ -751,7 +810,7 @@ not reach it."
                                  :suffix nil
                                  :annotation (and annotation
                                                   (substring-no-properties annotation))
-                                 :faces (tt-mirror--completion-face-spans shown))
+                                 :faces (tt-mirror--completion-face-spans faced))
                            candidates)))
           (list :ui 'vertico :total (or (symbol-value 'vertico--total)
                                         (length vertico--candidates))
@@ -770,7 +829,8 @@ not reach it."
 
 (defun tt-mirror--snapshot-1 (frame)
   "The body of `tt-mirror-snapshot'."
-  (let* ((mini (minibuffer-window frame))
+  (let* ((tt-mirror--resolved-face-cache (make-hash-table :test #'equal))
+         (mini (minibuffer-window frame))
          (selected (frame-selected-window frame))
          (mini-display
           (tt-mirror--minibuffer-displayed mini (window-point mini)))
@@ -786,6 +846,7 @@ not reach it."
      :completion
      (list :host-id tt-mirror--host-id
           :frame-id (tt-mirror--protocol-id frame 'tt-mirror--frame-ids "f")
+          :default-face (tt-mirror--resolved-face 'default frame)
           :size (cons (frame-width frame) (frame-height frame))
           :tree (tt-mirror--window-tree-node (car (window-tree frame)))
           :selected-window-id

@@ -53,6 +53,35 @@ a frame explicitly."
                            (cons (cons id buffer) (assoc-delete-all id leaves))))
     buffer))
 
+(defun tt-mirror-native--line-number-prefix (entry payload)
+  "Return the structured line-number gutter for ENTRY in PAYLOAD."
+  (let ((width (or (plist-get payload :line-number-width) 0)))
+    (cond
+     ((zerop width) "")
+     ((null entry) (make-string width ?\s))
+     (t
+      (propertize
+       (format (format "%%%dd " (max 1 (1- width))) (car entry))
+       'face (if (cdr entry)
+                 (plist-get payload :line-number-current-face)
+               (plist-get payload :line-number-face)))))))
+
+(defun tt-mirror-native--rows-with-line-numbers (payload)
+  "Return PAYLOAD rows prefixed by its structured line-number data."
+  (let ((numbers (plist-get payload :line-numbers)))
+    (if (null numbers)
+        (plist-get payload :rows)
+      (cl-loop for row in (plist-get payload :rows)
+               for entry in numbers
+               collect (concat
+                        (tt-mirror-native--line-number-prefix entry payload)
+                        row)))))
+
+(defun tt-mirror-native--apply-default-face (frame face)
+  "Apply resolved host default FACE to projection FRAME."
+  (when face
+    (apply #'set-face-attribute 'default frame face)))
+
 (defun tt-mirror-native--draw-leaf (frame window snapshot node)
   "Draw leaf NODE from SNAPSHOT in local WINDOW on FRAME."
   (let* ((id (plist-get node :window-id))
@@ -62,7 +91,9 @@ a frame explicitly."
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (mapconcat #'identity (plist-get payload :rows) "\n"))
+        (insert (mapconcat #'identity
+                           (tt-mirror-native--rows-with-line-numbers payload)
+                           "\n"))
         (setq-local truncate-lines (plist-get payload :truncate)
                     cursor-type (and (plist-get payload :selected)
                                      (not (plist-get snapshot :minibuffer-selected))
@@ -80,7 +111,8 @@ a frame explicitly."
     (set-window-buffer window buffer)
     (with-current-buffer buffer
       (let ((row (or (plist-get payload :point-row) 0))
-            (column (or (plist-get payload :point-col) 0)))
+            (column (+ (or (plist-get payload :line-number-width) 0)
+                       (or (plist-get payload :point-col) 0))))
         (goto-char (point-min))
         (forward-line row)
         (move-to-column column)
@@ -304,6 +336,8 @@ projection-buffer changes are rolled back together if embodiment fails."
          selected-window)
     (condition-case error-data
         (progn
+          (tt-mirror-native--apply-default-face
+           frame (plist-get snapshot :default-face))
           (when (fboundp 'tt-mirror-native-drafts-reconcile)
             (tt-mirror-native-drafts-reconcile snapshot))
           (delete-other-windows anchor)
