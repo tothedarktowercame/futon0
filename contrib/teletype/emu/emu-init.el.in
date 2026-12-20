@@ -5,6 +5,11 @@
 (tool-bar-mode -1)
 (set-frame-parameter nil 'fullscreen 'fullboth)
 (set-face-attribute 'default nil :height 100)
+(set-fontset-font t 'han (font-spec :family "Droid Sans Fallback") nil 'prepend)
+(set-fontset-font t '(#x2500 . #x257f)
+                  (font-spec :family "DejaVu Sans Mono") nil 'prepend)
+(set-fontset-font t '(#xe000 . #xf8ff)
+                  (font-spec :family "Symbols Nerd Font Mono") nil 'prepend)
 (add-to-list 'load-path "@DEPLOY@")
 (require 'tt-mirror-terminal)
 (setq tt-mirror-cache-directory "@CACHE@"

@@ -18,6 +18,15 @@ parity=0
 line_mode=${TT_MIRROR_LINE_MODE:-nil}
 input_delay=${TT_MIRROR_INPUT_DELAY_MS:-0}
 line_trace=${TT_MIRROR_LINE_TRACE_FILE:-}
+nerd_font=$root/fonts/SymbolsNerdFontMono-Regular.ttf
+nerd_font_sha=f0f624d9b474bea1662cf7e862d44aebe1ae1f6c7f9cb7a0ca5d0e5ac9561c60
+nerd_font_url=https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/patched-fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf
+cjk_font=$root/fonts/DroidSansFallbackFull.ttf
+cjk_font_source=/usr/share/fonts/truetype/droid/DroidSansFallbackFull.ttf
+cjk_font_sha=acb6440a713d880a13a21b468ba7cd43f5a2b2934972e51be791c880730777b8
+box_font=$root/fonts/DejaVuSansMono.ttf
+box_font_source=/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf
+box_font_sha=c805f9436dbc268644c1d9584f01a601a653e028e08fd74b9b949f6cf8304d88
 [[ $line_mode == nil || $line_mode == t ]] || {
   echo "TT_MIRROR_LINE_MODE must be nil or t" >&2; exit 2;
 }
@@ -87,16 +96,31 @@ sed -e "s|@DEPLOY@|/data/data/org.gnu.emacs/files/tt-mirror|g" \
     "$here/emu-init.el.in" > "$root/init.el"
 
 app_home=/data/data/org.gnu.emacs/files
+if [[ ! -f $nerd_font ]]; then
+  mkdir -p "$(dirname "$nerd_font")"
+  curl -fL --retry 3 -o "$nerd_font" "$nerd_font_url"
+fi
+printf '%s  %s\n' "$nerd_font_sha" "$nerd_font" | sha256sum -c - >/dev/null
+for spec in "$cjk_font|$cjk_font_source|$cjk_font_sha" \
+            "$box_font|$box_font_source|$box_font_sha"; do
+  IFS='|' read -r target source checksum <<<"$spec"
+  [[ -f $target ]] || cp "$source" "$target"
+  printf '%s  %s\n' "$checksum" "$target" | sha256sum -c - >/dev/null
+done
 "$adb" -P 5049 -s "$serial" shell mkdir -p \
-  "$app_home/tt-mirror" "$app_home/tt-mirror-cache"
+  "$app_home/tt-mirror" "$app_home/tt-mirror-cache" "$app_home/fonts"
 "$adb" -P 5049 -s "$serial" push "$deploy/." "$app_home/tt-mirror/" >/dev/null
 "$adb" -P 5049 -s "$serial" push "$cache/$port.token" \
   "$app_home/tt-mirror-cache/$port.token" >/dev/null
 "$adb" -P 5049 -s "$serial" push "$root/init.el" "$app_home/.emacs" >/dev/null
+"$adb" -P 5049 -s "$serial" push "$nerd_font" "$app_home/fonts/" >/dev/null
+"$adb" -P 5049 -s "$serial" push "$cjk_font" "$box_font" \
+  "$app_home/fonts/" >/dev/null
 uid=$("$adb" -P 5049 -s "$serial" shell stat -c %u /data/data/org.gnu.emacs |
       tr -d '\r')
 "$adb" -P 5049 -s "$serial" shell chown -R "$uid:$uid" \
   "$app_home/tt-mirror" "$app_home/tt-mirror-cache" "$app_home/.emacs"
+"$adb" -P 5049 -s "$serial" shell chown -R "$uid:$uid" "$app_home/fonts"
 
 "$adb" -P 5049 -s "$serial" shell am force-stop org.gnu.emacs
 for _ in $(seq 1 80); do

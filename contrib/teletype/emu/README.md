@@ -53,6 +53,21 @@ face height.  This gives the private mirror host a 165x37 frame; full-screen
 also removes the 72 px status bar and 144 px taskbar that formerly left an
 unused strip below the projected frame.  `emu-start` pre-confirms Android's
 one-time immersive-mode notice so cold starts remain unattended.
+
+Android's system CJK font is a TrueType collection and its symbol font does
+not contain box drawing.  Android Emacs 31's `sfnt-android` backend cannot use
+OpenType or color fonts, so `emu-attach` stages the TrueType fonts already
+installed on Zone: `DroidSansFallbackFull.ttf` from Ubuntu package
+`fonts-droid-fallback` 1:6.0.1r16-1.1build1 (sha256
+`acb6440a713d880a13a21b468ba7cd43f5a2b2934972e51be791c880730777b8`) and
+`DejaVuSansMono.ttf` (sha256
+`c805f9436dbc268644c1d9584f01a601a653e028e08fd74b9b949f6cf8304d88`).
+It also stages Nerd Fonts' symbols-only v3.4.0 font in Emacs's user fonts
+directory.  The init selects the three families for Han, box drawing, and
+private-use characters respectively.  The Nerd font comes from
+`https://raw.githubusercontent.com/ryanoasis/nerd-fonts/v3.4.0/patched-fonts/NerdFontsSymbolsOnly/SymbolsNerdFontMono-Regular.ttf`;
+its sha256 is
+`f0f624d9b474bea1662cf7e862d44aebe1ae1f6c7f9cb7a0ca5d0e5ac9561c60`.
 Its hardware-keyboard flag is enabled and `emu-start` hides the software
 keyboard by default.  Pass `--keyboard` to show it.  Start a cold boot with
 `emu-start --cold`; ordinary `emu-start` restores the named `emacs-clean`
