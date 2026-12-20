@@ -10,37 +10,81 @@ fi
 root=${TT_MIRROR_EMU_ROOT:-/home/joe/storage/tt-mirror-emu}
 adb=$root/sdk/platform-tools/adb
 serial=127.0.0.1:5581
+host_server=${TT_MIRROR_EMU_HOST_SERVER:-tt-mirror-emu-host}
 "$adb" -P 5049 -s "$serial" shell am start \
   -n org.gnu.emacs/.EmacsActivity >/dev/null
 # Android does not reliably give a newly launched Emacs window input focus.
 [[ $tap == 0 ]] || "$adb" -P 5049 -s "$serial" shell input tap 300 500
+first_item=1
 for item in "$@"; do
+  if [[ $first_item == 0 ]]; then sleep 0.05; else first_item=0; fi
+  if [[ $item == C-g ]]; then
+    # Clear an older Quit and establish a host-side barrier after preceding
+    # injected text before sending the new quit key.
+    host_check=0
+    if timeout 2 emacsclient -s "$host_server" -e '(message nil)' \
+        >/dev/null 2>&1; then
+      host_check=1
+    fi
+  fi
   case $item in
-    M-\<) "$adb" -P 5049 -s "$serial" shell input keycombination \
+    M-\<) "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
              KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_COMMA ;;
-    M-\>) "$adb" -P 5049 -s "$serial" shell input keycombination \
+    M-\>) "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
              KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_PERIOD ;;
-    C-M-?) keychar=${item:4:1}; "$adb" -P 5049 -s "$serial" shell input keycombination \
+    C-M-?) keychar=${item:4:1}; "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
            KEYCODE_CTRL_LEFT KEYCODE_ALT_LEFT "KEYCODE_${keychar^^}" ;;
-    C-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination \
+    C-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
            KEYCODE_CTRL_LEFT "KEYCODE_${keychar^^}" ;;
-    M-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination \
+    M-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
            KEYCODE_ALT_LEFT "KEYCODE_${keychar^^}" ;;
     RET) key=ENTER ;;
     TAB) key=TAB ;;
     ESC) key=ESCAPE ;;
     DEL) key=DEL ;;
     LEFT|RIGHT|UP|DOWN) key=DPAD_$item ;;
-    C-SPC) "$adb" -P 5049 -s "$serial" shell input keycombination \
+    C-SPC) "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
              KEYCODE_CTRL_LEFT KEYCODE_SPACE ;;
-    C-/) "$adb" -P 5049 -s "$serial" shell input keycombination \
+    C-/) "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
            KEYCODE_CTRL_LEFT KEYCODE_SLASH ;;
     F[1-9]|F1[0-2]) key=$item ;;
-    *) text=${item// /%s}; "$adb" -P 5049 -s "$serial" shell input text "$text";
+    *)
+       if (( ${#item} <= 100 )); then
+         for ((i = 0; i < ${#item}; i++)); do
+           text=${item:i:1}; text=${text// /%s}
+           "$adb" -P 5049 -s "$serial" shell input text "$text"
+           sleep 0.02
+         done
+       else
+         text=${item// /%s}
+         "$adb" -P 5049 -s "$serial" shell input text "$text"
+       fi
        continue ;;
   esac
   if [[ ${key:-} ]]; then
     "$adb" -P 5049 -s "$serial" shell input keyevent "KEYCODE_$key"
     key=
+  fi
+  # A physical typist cannot press the next chord during host quit handling.
+  # `input keycombination' can; preserve physical cadence after C-g.
+  if [[ $item == C-g && $host_check == 1 ]]; then
+    # Do not inject a following chord while host Emacs is still unwinding
+    # `keyboard-quit'.  Android's synthetic keycombination occasionally
+    # disappears before Android Emacs sees it; retry only when the host never
+    # produced the command's unambiguous Quit message.
+    observed=0
+    for attempt in 1 2 3; do
+      for _ in $(seq 1 100); do
+        if [[ $(emacsclient -s "$host_server" -e '(current-message)' \
+            2>/dev/null || true) == '"Quit"' ]]; then
+          observed=1
+          break 2
+        fi
+        sleep 0.01
+      done
+      "$adb" -P 5049 -s "$serial" shell input keycombination -t 100 \
+        KEYCODE_CTRL_LEFT KEYCODE_G
+    done
+    [[ $observed == 1 ]] || { echo "host did not observe C-g" >&2; exit 1; }
   fi
 done

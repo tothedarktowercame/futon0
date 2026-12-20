@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# == 0 ]]; then
+  echo "usage: $0 KEY [...]" >&2
+  exit 2
+fi
+here=$(cd "$(dirname "$0")" && pwd)
+server=${TT_MIRROR_EMU_HOST_SERVER:-tt-mirror-emu-host}
+expected=$(printf '%s ' "$@")
+expected=${expected% }
+
+emacsclient -s "$server" -e '(clear-this-command-keys)' >/dev/null
+"$here/emu-key" --no-tap "$@"
+actual=$(emacsclient -s "$server" -e \
+  "(key-description (seq-subseq (recent-keys) (max 0 (- (length (recent-keys)) $(($# + 4))))))")
+if [[ $actual != *"$expected\"" ]]; then
+  echo "expected tail: $expected" >&2
+  echo "actual tail:   $actual" >&2
+  exit 1
+fi
+echo "$expected"

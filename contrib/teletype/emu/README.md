@@ -64,6 +64,12 @@ contrib/teletype/emu/emu-key M-x emacs-version RET
 contrib/teletype/emu/emu-key C-x b scratch RET
 ```
 
+Pass `--no-tap` when an existing minibuffer or point must not be disturbed.
+`emu-keys-check KEY ...` injects a sequence and exits nonzero unless the
+host's `recent-keys` tail has the same key description.  Emacs removes a
+handled `C-g` from that history, so use a behavioral assertion (such as the
+minibuffer closing) for sequences containing `C-g`.
+
 Run `emu-attach` to start the private `tt-mirror-emu-host` daemon on port
 37197, stage the current terminal Lisp and token, restart Android Emacs, and
 wait for one authenticated client.  The snapshot connection uses
