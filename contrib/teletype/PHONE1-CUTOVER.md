@@ -13,10 +13,10 @@ procedure.
   installs OpenSSH/Termux:API, authorizes Zone, starts sshd and requests a wake
   lock.  The tunnel script maintains `2222 -> localhost:8022`.
 - Joe confirms that Phone1 was backed up specifically in preparation for this
-  migration.  The backup's locator and restore-verification record are not yet
-  linked from this handoff; searches on Zone by `phone1`, `phone-1`, and Termux
-  backup names did not find them.  Locate that existing artifact first.  Do not
-  repeat a full backup merely because this document previously lost the link.
+  migration.  The backup is
+  `~/storage/phone1-termux-backup/2026-12-14/`; do not repeat it merely because
+  an earlier version of this handoff lost the locator.  `SHA256SUMS` and
+  `RESTORE-VERIFY.md` beside the archives record the 2026-12-20 verification.
 - Android Emacs and Termux do not inherently conflict.  Remove Termux only when
   changing from its present signing authority to the selected official build.
   Remove Android Emacs only if its installed signature cannot update to the
@@ -38,17 +38,27 @@ Official release indexes checked 2026-12-20:
 Record exact download URLs and SHA-256 values after downloading; “latest” is
 not a reproducible installation identity.
 
-## Phase 1: identify and verify the existing backup
+## Phase 1: existing backup — verified 2026-12-20
 
-Record the existing backup's physical/logical location, capture date, scope,
-checksum record, and the command or procedure used to create it.  If it is on
-external ext4 storage, record the device/filesystem identity and the exact
-`termux-usb` access path as well as the archive path.  This does not contact
-Phone2.
+The existing Zone backup contains:
 
-Extract the existing archive into a new scratch directory on Zone or another
-disposable location.  Never extract it over a live home.  Then perform the
-five checks in Phase 2.
+- `termux-files.tar` (10,997,760 bytes): Termux home, including the `dexphone`
+  SSH identity, SSH configuration and authorized keys, two GPG private keys,
+  a 120-entry password store with a clean `git fsck`, Termux properties and the
+  bootstrap/tunnel scripts;
+- `termux-downloads.tar` (5,975,019,520 bytes): 29 archived downloads entries,
+  including the recorded music/media and documents;
+- `packages-manual.txt`, 87-row `dpkg-selections.txt`, and
+  `remote-files.txt`; and
+- locally computed hashes
+  `a5dd52668f6567959676a3186e44e9335932432661dbd794e91c28cda54f161f`
+  and `7cef0c1e78519337ad1cc832af6677cf7aa1da8e4c0fc21aa5f8142920999010`
+  for the two archives respectively.
+
+Both tar streams passed a complete read.  `termux-files.tar` was extracted into
+`restore-rehearsal-20261220/`; selected security/configuration files were
+nonempty, and its SSH public key fingerprint is
+`SHA256:0xd8/6s8013+yjQu+I4LJYMgK1XQopmfLLpifyzwBeI dexphone`.
 
 `phone1-preflight` is a fallback and delta-capture tool, not the presumed first
 step.  Run it only if the existing backup cannot be located/verified, or if
@@ -157,14 +167,12 @@ host.  Port 7097 and Joe's desk Emacs are not part of Phone1 bring-up.
 
 ## Open questions at handoff
 
-1. Where is the existing Phone1 backup, when was it captured, and what did it
-   include?
-2. What Termux signing source is installed on Phone1 now, and which plug-ins
+1. What Termux signing source is installed on Phone1 now, and which plug-ins
    share it?
-3. What Android Emacs package/signature/version is installed now?
-4. Does Phone1 run Android 15+, making the API-35 Emacs APK appropriate?
-5. Which music files or player state changed after the backup capture?
-6. Which non-Termux adb route will remain available across uninstall?
+2. What Android Emacs package/signature/version is installed now?
+3. Does Phone1 run Android 15+, making the API-35 Emacs APK appropriate?
+4. Which music files or player state changed after the backup capture?
+5. Which non-Termux adb route will remain available across uninstall?
 
 Answer those from Phase 1 evidence, not memory.  Until then the task is ready
 for inventory but blocked from uninstall.
