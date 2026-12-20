@@ -126,8 +126,11 @@ Then, on the phone:
    reviewed home files from `termux-files.tar`.  Do not copy the old `usr/`
    prefix over the new one.  Restore the per-device GPG/pass material only
    after checking its fingerprint; do not substitute Phone2's key.
-5. Copy `early-init.el` into Emacs's `.emacs.d` (from Emacs itself, or from
-   Termux, since the two now share a uid).
+5. From Zone over the tunnel (Termux shares Emacs's uid, so it can write
+   `/data/data/org.gnu.emacs/files/.emacs.d/`): install `early-init.el`, then
+   `init.el` adapted from `phone2-init.el` with its `site-lisp/`
+   (tt-mirror-terminal, dramaturge-capture, emacs-extra-keys) copied from
+   Phone2.  Phone2 was checked on 2026-12-20 to run exactly the staged APKs.
 
 ## Phase 4: acceptance before tt-mirror
 
