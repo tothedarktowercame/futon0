@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+tap=1
+if [[ ${1:-} == --no-tap ]]; then tap=0; shift; fi
 if [[ $# == 0 ]]; then
   echo "usage: $0 TEXT|C-KEY|M-KEY|RET|TAB|ESC|DEL|LEFT|RIGHT|UP|DOWN [...]" >&2
   exit 2
@@ -11,9 +13,15 @@ serial=127.0.0.1:5581
 "$adb" -P 5049 -s "$serial" shell am start \
   -n org.gnu.emacs/.EmacsActivity >/dev/null
 # Android does not reliably give a newly launched Emacs window input focus.
-"$adb" -P 5049 -s "$serial" shell input tap 300 500
+[[ $tap == 0 ]] || "$adb" -P 5049 -s "$serial" shell input tap 300 500
 for item in "$@"; do
   case $item in
+    M-\<) "$adb" -P 5049 -s "$serial" shell input keycombination \
+             KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_COMMA ;;
+    M-\>) "$adb" -P 5049 -s "$serial" shell input keycombination \
+             KEYCODE_ALT_LEFT KEYCODE_SHIFT_LEFT KEYCODE_PERIOD ;;
+    C-M-?) keychar=${item:4:1}; "$adb" -P 5049 -s "$serial" shell input keycombination \
+           KEYCODE_CTRL_LEFT KEYCODE_ALT_LEFT "KEYCODE_${keychar^^}" ;;
     C-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination \
            KEYCODE_CTRL_LEFT "KEYCODE_${keychar^^}" ;;
     M-?) keychar=${item:2:1}; "$adb" -P 5049 -s "$serial" shell input keycombination \
@@ -23,6 +31,11 @@ for item in "$@"; do
     ESC) key=ESCAPE ;;
     DEL) key=DEL ;;
     LEFT|RIGHT|UP|DOWN) key=DPAD_$item ;;
+    C-SPC) "$adb" -P 5049 -s "$serial" shell input keycombination \
+             KEYCODE_CTRL_LEFT KEYCODE_SPACE ;;
+    C-/) "$adb" -P 5049 -s "$serial" shell input keycombination \
+           KEYCODE_CTRL_LEFT KEYCODE_SLASH ;;
+    F[1-9]|F1[0-2]) key=$item ;;
     *) text=${item// /%s}; "$adb" -P 5049 -s "$serial" shell input text "$text";
        continue ;;
   esac

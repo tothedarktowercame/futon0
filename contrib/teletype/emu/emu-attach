@@ -13,14 +13,29 @@ deploy=$root/terminal
 adb=$root/sdk/platform-tools/adb
 serial=127.0.0.1:5581
 relay=tt-mirror-emu-input-relay.service
+parity=0
+
+if [[ ${1:-} == --parity ]]; then
+  parity=1
+  shift
+fi
+[[ $# == 0 ]] || { echo "usage: $0 [--parity]" >&2; exit 2; }
 
 mkdir -p "$cache" "$deploy"
 if ! emacsclient -s "$server" -e t >/dev/null 2>&1; then
+  parity_args=()
+  [[ $parity == 0 ]] || parity_args=(-l "$here/parity-host.el")
   TT_MIRROR_CACHE_DIRECTORY=$cache \
     emacs -Q --daemon="$server" -l "$teletype/tt-mirror-host.el" \
+      "${parity_args[@]}" \
       --eval '(switch-to-buffer (get-buffer-create "*emu-mirror*"))' \
       --eval '(erase-buffer)' \
       --eval "(tt-mirror-host-start $port 150 45)" >/dev/null
+elif [[ $parity == 1 && $(emacsclient -s "$server" -e \
+    '(and (boundp (quote tt-mirror-emu-parity-host)) tt-mirror-emu-parity-host)' \
+    2>/dev/null) != t ]]; then
+  echo "existing host is not a parity host; run emu-detach first" >&2
+  exit 1
 fi
 
 for _ in $(seq 1 100); do

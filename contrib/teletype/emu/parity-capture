@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+here=$(cd "$(dirname "$0")" && pwd)
+root=${TT_MIRROR_EMU_ROOT:-/home/joe/storage/tt-mirror-emu}
+out=$root/parity
+fixtures=$root/fixtures
+server=tt-mirror-emu-host
+session=tt-mirror-parity
+mkdir -p "$out"
+
+tmux kill-session -t "$session" 2>/dev/null || true
+tmux new-session -d -s "$session" -x 135 -y 24
+tmux send-keys -t "$session" "emacsclient -t -s $server $fixtures/long.el" Enter
+sleep 2
+emacsclient -s "$server" -e \
+  "(with-selected-frame tt-mirror--frame (find-file \"$fixtures/long.el\") (goto-char (point-min)))" >/dev/null
+
+capture() {
+  local number=$1 name=$2
+  sleep 0.35
+  "$here/emu-shot" "$out/$number-$name-mirror.png"
+  tmux capture-pane -t "$session" -e -p > "$out/$number-$name-tty.txt"
+}
+
+# Completion and minibuffer states are driven through the public key paths.
+"$here/emu-key" C-x C-f; "$here/emu-key" --no-tap "$fixtures/uni"; capture 01 find-file
+"$here/emu-key" --no-tap C-g; "$here/emu-key" C-x b; capture 02 completion
+"$here/emu-key" --no-tap C-g; "$here/emu-key" paragraph RET; capture 03 editing
+"$here/emu-key" C-SPC C-n C-n C-n; capture 04 region
+"$here/emu-key" --no-tap C-g C-s target C-s RET; capture 05 search
+"$here/emu-key" 'M-<'; "$here/emu-key" C-v; capture 06 scroll
+emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (setq truncate-lines t) (goto-char (point-min)))' >/dev/null
+capture 07 long-lines
+"$here/emu-key" --no-tap C-g
+emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (delete-other-windows) (split-window-below) (split-window-right) (balance-windows))' >/dev/null
+capture 08 windows
+"$here/emu-key" M-x; capture 09 minibuffer
+"$here/emu-key" --no-tap C-g C-x; capture 10 prefix-feedback
+"$here/emu-key" --no-tap C-g M-x describe-function RET; capture 11 help-special
+emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (delete-other-windows) (font-lock-mode 1) (hl-line-mode 1) (goto-char (point-min)))' >/dev/null
+capture 12 faces
+emacsclient -s "$server" -e "(with-selected-frame tt-mirror--frame (find-file \"$fixtures/unicode.txt\"))" >/dev/null
+capture 13 non-ascii
+emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (let ((inhibit-read-only t)) (erase-buffer) (insert "before hidden after image") (add-text-properties 1 7 (quote (face bold before-string "<"))) (add-text-properties 8 14 (quote (invisible t))) (add-text-properties 15 20 (quote (display "DISPLAY" after-string ">")))))' >/dev/null
+capture 14 overlays
+emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (erase-buffer))' >/dev/null
+paste=$(printf 'p%.0s' $(seq 1 2000)); "$here/emu-key" "$paste"; capture 15 paste
+capture 16 screen-use
+capture 17 touch
+emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (message "parity final observation"))' >/dev/null
+capture 18 other
+
+tmux kill-session -t "$session"
