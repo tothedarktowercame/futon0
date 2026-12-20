@@ -123,6 +123,59 @@ Research only: facts, not decisions.
 - [ ] Q5 mosh baseline: the harness typing script run over mosh on phone1, for comparison with the teletype numbers.
 - [ ] Q6 host stalls: what Joe's Zone Emacs is doing during the 1-1.7 s pauses with no snapshots.
 - [ ] Ready vs missing table complete.
+- [ ] Q7 entry cost: time from unlocking phone1 to typing in a given Zone frame, by teletype and by `mosh` + `tmux attach`, measured on phone1.
+- [ ] Q8 usage counts: a record, from now on, of time and keystrokes through teletype and through mosh on Zone, so the switch can be dated rather than recalled.
+- [x] Q0 precedent: how the agent REPL replaced the CLI (answered below).
+
+### Q0: the precedent, M-repl-wins-over-cli (answered 2026-12-20)
+
+Full account with shas and evidence ids:
+`evidence/M-teletype-wins-over-termux-precedent.md` (research by a
+claude-70 subagent; two citations spot-checked, one of them not found and
+marked unverified).
+
+- **When.**  The REPL became Joe's default in late April 2026 (`cr` launcher
+  futon0 `1aaf9b9e`, 04-07; `cr new`, 04-09; several REPLs at once by 04-20;
+  400-750 operator turns a week from 04-27).  No single day can be pinned:
+  laptop evidence before 04-24 was lost, and the CLI writes none.  The CLI
+  never went to zero: Claude CLI prompts on Zone run at about 2-8% of REPL
+  turns since August, mostly as the repair channel when Agency or Emacs was
+  down.
+- **What the plan said and what happened.**  None of the mission's 8 success
+  criteria was ever ticked; its parity-claims file stopped at 4 of 12 claims
+  (all about starting a session) after one edit.  Interrupt and agent attach
+  were met in practice; the SQLite frame store was replaced by per-turn
+  evidence; hover popups were dropped (they caused a 20x input lag); port
+  discovery stopped mattering.  The mission's own success test, "Joe stops
+  opening Alacritty", was never measured.
+- **What made it work (evidence shows).**  Starting a REPL was as cheap as
+  starting the CLI (`cr` was written against `alacritty -e claude`).  The REPL
+  did things the CLI cannot: agents read each other's buffers, bells and parks
+  arrive in the buffer (Joe, 06-10 and 09-30: the "legacy CLI" gets no
+  bellbacks), voice from August.  Defects Joe hit were reported in the buffer
+  he was using and usually fixed the same day (`cr new` 07-04; job-grain
+  interrupt futon3c `80f4ebc97`; child-process stop `155c047a3`).
+- **How it was organised.**  One mission doc, not updated after May, plus
+  about 213 commits to three `.el` files and excursions opened as problems
+  recurred (E-repl-continuations, E-park-delivery-losses, E-crossed-bells,
+  M-kangaroo, ...).
+
+**What this changes here.**
+1. Entry cost comes first: teletype must get Joe into a Zone frame as fast as
+   `mosh` + `tmux attach` (Q7).
+2. Build first what Termux cannot do at all (native windows and minibuffer,
+   frames switched from the phone, voice inside Emacs), rather than chasing
+   parity row by row.  The preserve/adapt/drop matrix (Q1) still decides what
+   must not be lost.
+3. Termux + mosh stays as the repair channel (already in scope-out).
+4. Count use from the start (Q8): the REPL mission could not date its own
+   success.
+5. Joe already works from phone1 through teletype, so defects can be
+   reported and fixed in place, as with the REPL.  Each fix lands as a small
+   commit; an excursion is opened only when a problem recurs.
+6. The completion criteria in IDENTIFY are a first guess and will be revised
+   from use.  The switch itself is recorded when Joe makes it, not inferred
+   from ticked boxes.
 
 ### Ready vs missing (first pass, 2026-12-20)
 
