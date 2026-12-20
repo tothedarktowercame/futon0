@@ -1363,9 +1363,7 @@ EVENT is the key just sent, number `tt-mirror--sent'."
 
 (defun tt-mirror--rga-maybe-request (snapshot)
   "Request a grant for SNAPSHOT's selected ordinary input region."
-  (let* ((payload (tt-mirror--rga-selected-window snapshot))
-         (region (and payload (plist-get payload :input-region)))
-         (key (tt-mirror--rga-request-key snapshot)))
+  (let ((key (tt-mirror--rga-request-key snapshot)))
     (when (and tt-mirror-line-mode-enabled tt-mirror-native-frame-enabled
                (frame-live-p tt-mirror--native-frame)
                (eq tt-mirror--keyboard-role 'keyboard) key
@@ -1962,7 +1960,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
       (setq old-end (1- old-end) new-end (1- new-end)))
     (list prefix old-end new-end)))
 
-(defun tt-mirror--rga-paint-change (old new point bounds)
+(defun tt-mirror--rga-paint-change (_old new point bounds)
   "Paint the one changed run from OLD to NEW and place POINT locally."
   (let* ((state tt-mirror--rga-line)
          (window (tt-mirror--rga-projection-window (plist-get state :window)))
@@ -2108,10 +2106,16 @@ authoritative snapshot; reset the replacement origin and painted text from it."
   (let* ((start (event-start event))
          (window (posn-window start))
          (col-row (posn-col-row start))
-         (mirror (get-buffer-window "*tt-mirror*" t)))
-    (when (and (windowp window) (eq window mirror)
+         (mirror (get-buffer-window "*tt-mirror*" t))
+         (native (and (windowp window)
+                      (window-parameter window
+                                        'tt-mirror-remote-window-id))))
+    (when (and (windowp window) (or (eq window mirror) native)
                (consp col-row) (integerp (car col-row)) (integerp (cdr col-row)))
-      (let ((bytes (tt-mirror--mouse-sequence (car col-row) (cdr col-row) event)))
+      (let* ((edges (window-edges window))
+             (column (+ (nth 0 edges) (car col-row)))
+             (row (+ (nth 1 edges) (cdr col-row)))
+             (bytes (tt-mirror--mouse-sequence column row event)))
         (when bytes (tt-mirror--send-bytes-now bytes))))))
 
 (defun tt-mirror-type ()
