@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 1 ]]; then
+  echo "usage: $0 TEXT" >&2
+  exit 2
+fi
+root=${TT_MIRROR_EMU_ROOT:-/home/joe/storage/tt-mirror-emu}
+adb=$root/sdk/platform-tools/adb
+serial=127.0.0.1:5581
+text=${1// /%s}
+
+"$adb" -P 5049 -s "$serial" shell am start \
+  -n org.gnu.emacs/.EmacsActivity >/dev/null
+# Android does not reliably give a newly launched Emacs window input focus.
+"$adb" -P 5049 -s "$serial" shell input tap 300 500
+"$adb" -P 5049 -s "$serial" shell input text "$text"

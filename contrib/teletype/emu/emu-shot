@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# != 1 ]]; then
+  echo "usage: $0 FILE" >&2
+  exit 2
+fi
+root=${TT_MIRROR_EMU_ROOT:-/home/joe/storage/tt-mirror-emu}
+adb=$root/sdk/platform-tools/adb
+serial=127.0.0.1:5581
+mkdir -p "$(dirname "$1")"
+"$adb" -P 5049 -s "$serial" exec-out screencap -p > "$1"
