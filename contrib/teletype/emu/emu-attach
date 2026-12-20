@@ -16,8 +16,13 @@ serial=127.0.0.1:5581
 relay=tt-mirror-emu-input-relay.service
 parity=0
 line_mode=${TT_MIRROR_LINE_MODE:-nil}
+input_delay=${TT_MIRROR_INPUT_DELAY_MS:-0}
+line_trace=${TT_MIRROR_LINE_TRACE_FILE:-}
 [[ $line_mode == nil || $line_mode == t ]] || {
   echo "TT_MIRROR_LINE_MODE must be nil or t" >&2; exit 2;
+}
+[[ $input_delay =~ ^[0-9]+([.][0-9]+)?$ ]] || {
+  echo "TT_MIRROR_INPUT_DELAY_MS must be a non-negative number" >&2; exit 2;
 }
 
 if [[ ${1:-} == --parity ]]; then
@@ -62,7 +67,7 @@ emacsclient -s "$server" -e \
 if ! systemctl --user is-active --quiet "$relay"; then
   systemd-run --user --unit=tt-mirror-emu-input-relay --collect \
     --property=TasksMax=64 "$here/emu-input-relay.py" \
-    "$input_port" "$cache/$port.input.sock" >/dev/null
+    "$input_port" "$cache/$port.input.sock" "$input_delay" >/dev/null
 fi
 
 "$adb" -P 5049 connect "$serial" >/dev/null
@@ -78,6 +83,7 @@ cp "$together/futon4a-together.el" "$deploy/"
 sed -e "s|@DEPLOY@|/data/data/org.gnu.emacs/files/tt-mirror|g" \
     -e "s|@CACHE@|/data/data/org.gnu.emacs/files/tt-mirror-cache|g" \
     -e "s|@PORT@|$port|g" -e "s|@LINE_MODE@|$line_mode|g" \
+    -e "s|@LINE_TRACE@|$line_trace|g" \
     "$here/emu-init.el.in" > "$root/init.el"
 
 app_home=/data/data/org.gnu.emacs/files

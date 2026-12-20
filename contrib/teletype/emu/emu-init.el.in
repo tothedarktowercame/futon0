@@ -15,3 +15,10 @@
         (open-network-stream "tt-mirror-input" nil "127.0.0.1"
                              (+ port tt-mirror-input-port-offset))))
 (tt-mirror-start @PORT@)
+
+(let ((trace "@LINE_TRACE@"))
+  (unless (string-empty-p trace)
+    (add-hook 'tt-mirror-line-local-change-hook
+              (lambda (_state)
+                (write-region (format "%.6f\n" (float-time)) nil trace t
+                              'silent)))))

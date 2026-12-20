@@ -856,15 +856,20 @@
          (tt-mirror--rga-line
           (list :id "grant" :window "w" :doc doc :text "abc" :point 2
                 :undo nil :last-n 0))
-         (tt-mirror--connected t) (tt-mirror--sent 0) sent)
+         (tt-mirror--connected t) (tt-mirror--sent 0) sent painted)
     (cl-letf (((symbol-function 'tt-mirror--send-line-now)
                (lambda (kind payload)
                  (push (list kind payload) sent) (cl-incf tt-mirror--sent)))
               ((symbol-function 'tt-mirror--rga-restore) #'ignore))
-      (tt-mirror--rga-apply-operation '(:insert . ?X))
+      (let ((tt-mirror-line-local-change-hook
+             (list (lambda (state)
+                     (setq painted (plist-get state :text))
+                     (should-not sent)))))
+        (tt-mirror--rga-apply-operation '(:insert . ?X)))
       (tt-mirror--rga-finish)
       (push '("KEY" ?!) sent)
       (setq sent (nreverse sent))
+      (should (equal painted "abXc"))
       (should (equal (plist-get tt-mirror--rga-line :text) "abXc"))
       (should (equal (mapcar #'car sent) '("OP" "END" "KEY")))
       (should (equal (alist-get 'after
@@ -890,6 +895,7 @@
 
 (ert-deftest tt-mirror-rga-lost-grant-drops-only-line-replay ()
   (let ((tt-mirror--rga-line '(:id "grant" :text "local"))
+        (tt-mirror--rga-line-request '("w" "b" 1))
         (tt-mirror--inflight-items
          '((:n 1 :line-kind "OP") (:n 2 :bytes "x")))
         (tt-mirror--queued-events
@@ -897,11 +903,22 @@
         (tt-mirror--connection nil) (tt-mirror--input-connection nil)
         (tt-mirror--want nil))
     (tt-mirror--input-lost)
+    (should-not tt-mirror--rga-line-request)
     (should (eq (plist-get tt-mirror--rga-line :conflict) 'connection-lost))
     (should (equal (mapcar (lambda (item) (plist-get item :n))
                            tt-mirror--inflight-items)
                    '(2)))
     (should (equal tt-mirror--queued-events '((:bytes "y"))))))
+
+(ert-deftest tt-mirror-rga-request-identity-includes-buffer ()
+  (let ((first '(:windows ((:id "w" :buffer-id "first" :selected t
+                            :input-region (:revision 7)))))
+        (second '(:windows ((:id "w" :buffer-id "second" :selected t
+                             :input-region (:revision 7))))))
+    (should (equal (tt-mirror--rga-request-key first) '("w" "first" 7)))
+    (should (equal (tt-mirror--rga-request-key second) '("w" "second" 7)))
+    (should-not (equal (tt-mirror--rga-request-key first)
+                       (tt-mirror--rga-request-key second)))))
 
 (ert-deftest tt-native-relay-global-mode-owns-only-relay-buffer ()
   (unwind-protect

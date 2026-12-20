@@ -734,7 +734,9 @@ in ordinary snapshots."
 (defun tt-mirror--line-window (id)
   "Return the live projected window named ID, or nil."
   (let ((window (car (rassoc id tt-mirror--window-ids))))
-    (and (window-live-p window) window)))
+    (condition-case nil
+        (and (window-live-p window) window)
+      (wrong-type-argument nil))))
 
 (defun tt-mirror--line-end (reason)
   "End the current line grant for REASON and return non-nil when one existed."
