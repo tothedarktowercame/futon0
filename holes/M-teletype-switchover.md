@@ -1,7 +1,8 @@
 # M-teletype-switchover: build spec for leaving Termux + mosh + tmux
 
 Date: 2026-12-20.  Written by claude-70 with Joe (voice session).
-Status: DRAFT, waiting for Joe's answers to the open questions at the end.
+Status: DRAFT; packet list amended with claude-69 2026-12-20.  Owners in
+`E-teletype-switchover-readiness.md`.  Joe's open questions at the end.
 
 ## Goal
 
@@ -39,8 +40,13 @@ stops it.  Checkpoints are appended at the end, one per closed packet group.
   phone's minibuffer, line mode is on for REPL and minibuffer input.
 - The review residuals are closed (`holes/E-tt-mirror-residual.md`, closure
   ledger by codex-43): theme and line numbers, screen use 165x37, CJK and box
-  drawing, tap places point, parity rerun of 18 steps; pinned at `1fb20a9d`
-  on phone2 and the desk host.
+  drawing, tap places point, parity rerun of 18 steps.
+- Line mode under host grants (claude-69, `3ca5edb8`..`31c0de5d`): phone1 is
+  cut over and attached to Joe's Zone Emacs as his primary UI; 110 WPM typing
+  with corrections correct in two runs, medians 91-132 ms.  Phone1 runs the
+  terminal at `31c0de5d` and native-frame at `8add8b89` (`site-lisp/SOURCES.txt`);
+  Joe's main Emacs runs the host from `~/storage/tt-mirror-deploy/3ca5edb8/`.
+  Phone2 never got line mode (`futon4a-together.el` missing); see D3.
 - Voice works in Android Emacs (voxterm `9ced990` .. `5cb0e68`): the Mic
   button in the extra-keys row turns on always-listening, "rocket" sends,
   "Emacs Claude 69" and other spoken commands run on Zone
@@ -89,7 +95,9 @@ switch its projection to another host frame without reconnecting.
 Acceptance (emulator): attach to frame A, type, switch to B, type, switch back
 to A: host readback shows each text in its own frame; the phone's window tree
 after each switch equals the host's; a failed switch leaves the previous
-projection intact (D2c rollback).
+projection intact (D2c rollback); on a phone with line mode, a switch ends
+any open grant first, so rollback cannot leave a dangling grant (same class
+as `8add8b89`).
 
 **F3 phone commands.**  `M-x tt-mirror-select-frame` with completion over
 frame names, a key binding, the frame name in the phone's mode line, and an
@@ -121,10 +129,21 @@ replies carry them.  Find out whether a monochrome emoji font (Noto Emoji,
 non-colour) in the fontset is enough.  Acceptance: the 象 mark table and 🗣
 line render on the emulator and phone2.
 
-**G2 local echo for DEL and motion.**  README "Not yet": only printable keys
-echo locally; DEL, cursor motion and completion wait the full round trip.
-Measure on the real tunnel first; build only if it is noticeably slower than
-mosh.
+**G2 echo outside a grant, against a mosh baseline.**  Under a line grant
+DEL, M-DEL, M-b and M-f are already local line edits (`3ca5edb8`), measured on
+the real tunnel.  Missing: a mosh baseline for the same typing script, and
+echo for motion and completion outside a grant.  Build only what the
+comparison shows is slower than mosh.
+
+**G4 first keys in a new minibuffer; host pauses.**  The first one or two keys
+in a fresh minibuffer take 0.5-0.8 s while the grant is set up, and Joe's Zone
+Emacs stalls 1-1.7 s with no snapshots (the remaining p90 spikes).  Measure
+the stalls first.
+
+**G5 network change.**  Checklist item 5.  A grant lost on reconnect keeps
+its text (kill ring, `*tt-mirror lost lines*`, `3ca5edb8`); reconnect time and
+keys typed during the switch are untested.  Acceptance: wifi to mobile on
+phone1 mid-sentence, no typed text lost.
 
 **G3 touch.**  Drag scrolling, long press, taps on completion candidates.
 One packet each, in Joe's order of use.
@@ -147,8 +166,14 @@ queries whose failures say why.
 the voxmic files (`bin/voxrec` built by `voxterm/android/build.sh`,
 `site-lisp/voxmic.el`, `.netrc`, the extra-keys fix) on phone1 as on phone2.
 
-**D2 host in Joe's main Emacs** at the version that passes F and G, replacing
-the `1fb20a9d` pin.
+**D2 host in Joe's main Emacs** at the version that passes F and G.  Today it
+loads from a storage copy (`~/storage/tt-mirror-deploy/3ca5edb8/`); D2 decides
+one deploy path, and F packets are tested against that same host.
+
+**D3 phone2 catches up**: the same site-lisp set as phone1, with
+`SOURCES.txt`, after Joe allows a restart of phone2's Emacs.
+
+Owners and in-flight work: `E-teletype-switchover-readiness.md`.
 
 ## Switch-over checklist (for Joe to confirm)
 
