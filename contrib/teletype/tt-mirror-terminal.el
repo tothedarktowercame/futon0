@@ -1458,10 +1458,18 @@ whether it is selected."
     t))
 
 (defun tt-mirror--rga-hold-expired (since)
-  "Send keys held since SINCE as ordinary keys if no grant has come."
+  "Send keys held since SINCE as ordinary keys if no grant has come.
+Once a BEGIN is out, its answer (a grant or a refusal) releases the keys;
+sent as keys before it, they reached Zone after the grant and ended it
+(phone1, 2026-12-20, when Zone's snapshots paused for 1.5 s).  Keep
+waiting then, up to three times the limit."
   (when (and tt-mirror--rga-held (not tt-mirror--rga-line)
              (equal tt-mirror--rga-held-since since))
-    (tt-mirror--rga-release-held)))
+    (if (and tt-mirror--rga-begin-n
+             (< (- (float-time) since) (* 3 tt-mirror-rga-hold-limit)))
+        (run-at-time tt-mirror-rga-hold-limit nil
+                     #'tt-mirror--rga-hold-expired since)
+      (tt-mirror--rga-release-held))))
 
 (defun tt-mirror--rga-release-held ()
   "Apply held events under the current grant, or send them as keys."
@@ -2309,6 +2317,20 @@ authoritative snapshot; reset the replacement origin and painted text from it."
      ((tt-mirror--line-edit-event ev) t)
      (t (tt-mirror-send-event ev)))))
 
+(defvar tt-mirror--last-sent-size nil
+  "(CONNECTION COLS LINES) of the last SIZE sent on the input channel.")
+
+(defun tt-mirror--send-size-once (cols lines)
+  "Send SIZE COLS LINES unless this input connection already has it.
+Return non-nil if the input channel has the size.  Every SIZE makes
+phoneclient signal Zone's Emacs to resize and redraw the mirror frame;
+phone1 sent the same size about three times a second (2026-12-20)."
+  (let ((entry (list tt-mirror--input-connection cols lines)))
+    (or (equal entry tt-mirror--last-sent-size)
+        (when (tt-mirror--send-input-line (format "SIZE %d %d\n" cols lines))
+          (setq tt-mirror--last-sent-size entry)
+          t))))
+
 (defun tt-mirror-send-size (&optional _frame)
   "Tell the host the size of the window showing *tt-mirror*.
 The host frame is made that size: its windows fill this window, and its
@@ -2341,8 +2363,7 @@ window (see `tt-mirror-own-minibuffer')."
                                 (> (window-header-line-height w) 0))
                            1 0)
                          (if mw (window-total-height mw) 0)))))
-        (unless (tt-mirror--send-input-line
-                 (format "SIZE %d %d\n" cols lines))
+        (unless (tt-mirror--send-size-once cols lines)
           (let ((print-escape-newlines t))
             (process-send-string
              tt-mirror--connection
