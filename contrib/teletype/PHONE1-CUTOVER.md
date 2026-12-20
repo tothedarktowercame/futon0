@@ -17,26 +17,27 @@ procedure.
   `~/storage/phone1-termux-backup/2026-12-14/`; do not repeat it merely because
   an earlier version of this handoff lost the locator.  `SHA256SUMS` and
   `RESTORE-VERIFY.md` beside the archives record the 2026-12-20 verification.
-- Android Emacs and Termux do not inherently conflict.  Remove Termux only when
-  changing from its present signing authority to the selected official build.
-  Remove Android Emacs only if its installed signature cannot update to the
-  selected Android-port APK.  Android deletes an app's private data on
-  uninstall.
-- Prefer Termux stable `0.118.3`, not the `0.119.0-beta.3` prerelease.  Every
-  Termux plug-in (API, Boot, and any others inventory finds) must come from the
-  same signing source as the Termux app.
-- For an ARM64 phone on Android 15 or newer, the current Android-port candidate
-  is `emacs-32.0.50-35-arm64-v8a.apk`.  Use the ordinary build unless shared
-  Termux/Emacs Unix identity is an explicit requirement; tt-mirror itself does
-  not require that identity.
-
-Official release indexes checked 2026-12-20:
-
-- Termux: <https://github.com/termux/termux-app/releases>
-- Android Emacs: <https://sourceforge.net/projects/android-ports-for-gnu-emacs/files/>
-
-Record exact download URLs and SHA-256 values after downloading; “latest” is
-not a reproducible installation identity.
+- **Install the same pair as Phone2** (decided 2026-12-20; the earlier
+  official-Termux/SourceForge recommendation is withdrawn).  Native Emacs must
+  share Termux's Android user id so it can run Termux's git, ssh and rg; that
+  needs both apps signed with the same key and declaring `sharedUserId`
+  `com.termux`.  Play, F-Droid and GitHub Termux are each signed with other
+  keys and cannot share.  The pair, staged in `~/storage/phone1-termux-cutover/`
+  with `SHA256SUMS`:
+  - `termux-app_v0.118.3+emacs-termux-builder_arm64-v8a.apk` (sha256
+    `4001e77d…`), the Termux build from
+    github.com/gsilvers/emacs-termux-builder, signed with the GNU Emacs key.
+    Byte-identical to the APK recorded for Phone2 on 2026-12-13.
+  - `emacs-32.0.50-29-arm64-v8a.apk` (sha256 `f5c74f72…`), our own build
+    (`~/.cache/emacs-android-output/`, 2026-12-15), same key, `sharedUserId`
+    `com.termux`.
+  - `early-init.el`, which puts `/data/data/com.termux/files/usr/bin` on
+    Emacs's `PATH` and `exec-path`; it goes in
+    `/data/data/org.gnu.emacs/files/.emacs.d/`.
+- Phone1 inventory (read-only, 2026-12-20): Galaxy S21 `SM-G991B`, Android
+  15 / API 35, arm64-v8a; Termux is the Google Play build
+  (`googleplay.2026.10.09`), so it must be uninstalled; no Android Emacs and
+  no Termux plug-ins are installed, so there is no Emacs home to export.
 
 ## Phase 1: existing backup — verified 2026-12-20
 
@@ -56,7 +57,8 @@ The existing Zone backup contains:
   for the two archives respectively.
 
 Both tar streams passed a complete read.  `termux-files.tar` was extracted into
-`restore-rehearsal-20261220/`; selected security/configuration files were
+`restore-rehearsal-20261220/` (deleted afterwards: it was a plaintext second
+copy of the keys and password store); selected security/configuration files were
 nonempty, and its SSH public key fingerprint is
 `SHA256:0xd8/6s8013+yjQu+I4LJYMgK1XQopmfLLpifyzwBeI dexphone`.
 
@@ -81,67 +83,45 @@ When used, the script writes a timestamped directory below
 - `home.tar`, excluding only `.cache`; and
 - checksums verified on Zone after transfer.
 
-Android Emacs's private home is not readable from Termux.  Before uninstalling
-Emacs, use that Emacs to copy any wanted init, fonts, auth data and local files
-to a named shared-storage export directory.  Hash and copy that directory to
-the same Zone migration directory.  Do not assume the tt-mirror staging files
-in Downloads are a backup of Emacs home.
+Phone1 has no Android Emacs installed, so there is no Emacs home to export.
 
-## Phase 2: restore rehearsal — the uninstall gate
+## Phase 2: restore check — done
 
-On Zone, extract both archives into a new scratch directory under
-`~/storage/phone1-migration/`, never over a live home:
+The check of the existing backup above (both tars read completely, keys and
+password store present, `git fsck` clean) is the uninstall gate, and it passed
+on 2026-12-20; see `RESTORE-VERIFY.md` beside the backup.  Do not keep an
+extracted copy of the backup; extract into `/tmp` when a check needs one.
+
+## Phase 3: cutover (destructive; Joe at the phone)
+
+While the old Termux and its tunnel still work, stage the files on the phone's
+shared storage, which survives uninstalling Termux:
 
 ```sh
-run=~/storage/phone1-migration/phone1-YYYYMMDDTHHMMSSZ
-rehearsal="$run/rehearsal"
-mkdir "$rehearsal"
-tar -C "$rehearsal" -xf "$run/inventory.tar"
-mkdir "$rehearsal/home"
-tar -C "$rehearsal/home" -xf "$run/home.tar"
-(cd "$run" && sha256sum -c SHA256SUMS)
+# From Zone, before the cutover:
+scp ~/storage/phone1-termux-cutover/*.apk \
+    ~/storage/phone1-termux-cutover/early-init.el \
+    phone1:storage/downloads/
+ssh phone1 'cd storage/downloads && sha256sum *.apk early-init.el'
+# compare with ~/storage/phone1-termux-cutover/SHA256SUMS
 ```
 
-Then verify at least:
+Then, on the phone:
 
-1. `.ssh/id_ed25519`, `.ssh/config` and `authorized_keys` are present and their
-   fingerprints agree with the current Phone1/Zone records.
-2. `.password-store`, `.gnupg`, shell configuration, Termux properties, tunnel
-   scripts and any music/listening state expected on Phone1 are present.
-3. `termux-packages.txt` is readable and names `openssh`, `mosh`, `tmux`,
-   `termux-api`, `gnupg`, `pass`, and other packages actually relied on.
-4. The Android Emacs shared export is present and hashed.
-5. One selected file is restored from `home.tar` into a second empty directory
-   and is byte-identical to its manifest entry.
-
-Only a recorded pass of those five checks authorizes uninstall.  A tar command
-returning zero by itself is not a restore rehearsal.  This verifies the backup
-already made; it does not require making the same backup again.
-
-## Phase 3: cutover (destructive; schedule a window)
-
-Before this phase, download and hash the chosen APKs on Zone and make adb reach
-Phone1 through a path independent of the Termux instance being removed.  The
-reverse SSH tunnel dies with Termux, so it cannot be the installation channel.
-Use USB or Android wireless debugging and prove `adb shell getprop
-ro.product.cpu.abi` works first.
-
-During the window:
-
-1. Stop the Phone1 reverse tunnel and record that port 2222 is no longer the
-   active access path.
-2. Uninstall Termux and all signature-coupled Termux plug-ins together.
-3. Install stable Termux plus matching-source API and Boot plug-ins.
-4. If required by signature mismatch, uninstall old Android Emacs and install
-   the pinned ARM64 Android-port APK.
-5. Start Termux once, run `termux-setup-storage`, then use a temporary adb push
-   or shared-storage copy to place the bootstrap scripts in the new home.
-6. Reinstall packages from the recorded list.  Do not copy the old `usr/`
-   prefix over the new one; restore reviewed home files instead.
-7. Run `/home/joe/phone-setup.sh` with `PORT=2222`, then
-   `/home/joe/phone-tunnel.sh` with `PORT=2222`.
-8. Restore the per-device GPG/pass material only after checking its fingerprint;
-   do not substitute Phone2's key.
+1. Uninstall the Play-store Termux.  Its home (and the tunnel) goes with it;
+   the backup is `~/storage/phone1-termux-backup/2026-12-14/`.
+2. Install `termux-app_v0.118.3+emacs-termux-builder_arm64-v8a.apk` from
+   Downloads, then `emacs-32.0.50-29-arm64-v8a.apk`.  Termux first, so the
+   shared user id is created by Termux.
+3. Start Termux once, run `termux-setup-storage`, `pkg install openssh`, and
+   run the bootstrap (`/home/joe/phone-setup.sh`, then
+   `PORT=2222 sh t.sh`) so Zone can reach the phone again.
+4. From Zone, reinstall packages from `packages-manual.txt` and restore
+   reviewed home files from `termux-files.tar`.  Do not copy the old `usr/`
+   prefix over the new one.  Restore the per-device GPG/pass material only
+   after checking its fingerprint; do not substitute Phone2's key.
+5. Copy `early-init.el` into Emacs's `.emacs.d` (from Emacs itself, or from
+   Termux, since the two now share a uid).
 
 ## Phase 4: acceptance before tt-mirror
 
@@ -165,14 +145,9 @@ home, shared-storage permission, hardware keyboard, external display and font
 coverage.  Only then stage commit `0a5fabcc` and attach it to a private mirror
 host.  Port 7097 and Joe's desk Emacs are not part of Phone1 bring-up.
 
-## Open questions at handoff
+## Open questions
 
-1. What Termux signing source is installed on Phone1 now, and which plug-ins
-   share it?
-2. What Android Emacs package/signature/version is installed now?
-3. Does Phone1 run Android 15+, making the API-35 Emacs APK appropriate?
-4. Which music files or player state changed after the backup capture?
-5. Which non-Termux adb route will remain available across uninstall?
-
-Answer those from Phase 1 evidence, not memory.  Until then the task is ready
-for inventory but blocked from uninstall.
+Answered by the 2026-12-20 inventory: Termux source (Play), plug-ins (none),
+Android Emacs (none installed), Android version (15 / API 35).  Still open:
+which music files or player state changed on Phone1 after the 2026-12-14
+backup (copy anything new from `storage/` to Zone before step 1).
