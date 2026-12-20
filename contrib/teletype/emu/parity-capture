@@ -8,6 +8,8 @@ fixtures=$root/fixtures
 server=tt-mirror-emu-host
 session=tt-mirror-parity
 mkdir -p "$out"
+state_log=$out/host-state.tsv
+: > "$state_log"
 
 tmux kill-session -t "$session" 2>/dev/null || true
 tmux new-session -d -s "$session" -x 135 -y 24
@@ -18,36 +20,43 @@ emacsclient -s "$server" -e \
 
 capture() {
   local number=$1 name=$2
+  local readback=${3:-'(list (buffer-name (window-buffer (frame-selected-window tt-mirror--frame))) (window-point (frame-selected-window tt-mirror--frame)) (minibuffer-depth))'}
   sleep 0.35
+  printf '%s-%s\t%s\n' "$number" "$name" \
+    "$(emacsclient -s "$server" -e "$readback")" >> "$state_log"
   "$here/emu-shot" "$out/$number-$name-mirror.png"
   tmux capture-pane -t "$session" -e -p > "$out/$number-$name-tty.txt"
 }
 
 # Completion and minibuffer states are driven through the public key paths.
-"$here/emu-key" C-x C-f; "$here/emu-key" --no-tap "$fixtures/uni"; capture 01 find-file
-"$here/emu-key" --no-tap C-g; "$here/emu-key" C-x b; capture 02 completion
+"$here/emu-key" C-x C-f; "$here/emu-key" --no-tap uni; capture 01 find-file '(let ((m (minibuffer-window tt-mirror--frame))) (with-current-buffer (window-buffer m) (list (minibuffer-depth) (buffer-string) vertico--index vertico--total)))'
+"$here/emu-key" --no-tap C-g; "$here/emu-key" C-x b; capture 02 completion '(let ((m (minibuffer-window tt-mirror--frame))) (list (minibuffer-depth) (with-current-buffer (window-buffer m) (buffer-string)) (and (boundp (quote vertico--total)) vertico--total)))'
 "$here/emu-key" --no-tap C-g; "$here/emu-key" paragraph RET; capture 03 editing
 "$here/emu-key" C-SPC C-n C-n C-n; capture 04 region
-"$here/emu-key" --no-tap C-g C-s target C-s RET; capture 05 search
+"$here/emu-key" --no-tap C-g C-s target C-s; capture 05 search '(let ((w (frame-selected-window tt-mirror--frame))) (with-current-buffer (window-buffer w) (list isearch-mode isearch-string isearch-success (window-point w))))'
+"$here/emu-key" --no-tap RET
 "$here/emu-key" 'M-<'; "$here/emu-key" C-v; capture 06 scroll
 emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (setq truncate-lines t) (goto-char (point-min)))' >/dev/null
-capture 07 long-lines
+capture 07 long-lines '(let ((w (frame-selected-window tt-mirror--frame))) (list (window-hscroll w) (window-point w) (with-current-buffer (window-buffer w) truncate-lines)))'
 "$here/emu-key" --no-tap C-g
 emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (delete-other-windows) (split-window-below) (split-window-right) (balance-windows))' >/dev/null
 capture 08 windows
-"$here/emu-key" M-x; capture 09 minibuffer
+"$here/emu-key" M-x; capture 09 minibuffer '(let ((m (minibuffer-window tt-mirror--frame))) (list (minibuffer-depth) (eq (frame-selected-window tt-mirror--frame) m) (window-point m)))'
 "$here/emu-key" --no-tap C-g C-x; capture 10 prefix-feedback
-"$here/emu-key" --no-tap C-g M-x describe-function RET; capture 11 help-special
+"$here/emu-key" --no-tap C-g
+emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (describe-function (quote forward-char)))' >/dev/null
+capture 11 help-special
 emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (delete-other-windows) (font-lock-mode 1) (hl-line-mode 1) (goto-char (point-min)))' >/dev/null
 capture 12 faces
 emacsclient -s "$server" -e "(with-selected-frame tt-mirror--frame (find-file \"$fixtures/unicode.txt\"))" >/dev/null
 capture 13 non-ascii
 emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (let ((inhibit-read-only t)) (erase-buffer) (insert "before hidden after image") (add-text-properties 1 7 (quote (face bold before-string "<"))) (add-text-properties 8 14 (quote (invisible t))) (add-text-properties 15 20 (quote (display "DISPLAY" after-string ">")))))' >/dev/null
 capture 14 overlays
-emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (erase-buffer))' >/dev/null
-paste=$(printf 'p%.0s' $(seq 1 2000)); "$here/emu-key" "$paste"; capture 15 paste
+emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "*parity-paste*")) (erase-buffer))' >/dev/null
+paste=$(printf 'p%.0s' $(seq 1 2000)); for ((i=0; i<2000; i+=200)); do "$here/emu-key" --no-tap "${paste:i:200}"; done
+capture 15 paste '(with-current-buffer "*parity-paste*" (list (buffer-size) (= (buffer-size) 2000) (string-match-p "\\`p+\\'" (buffer-string))))'
 capture 16 screen-use
-capture 17 touch
+capture 17 touch '(let ((w (frame-selected-window tt-mirror--frame))) (list (plist-get (tt-mirror--window w) :id) (window-point w)))'
 emacsclient -s "$server" -e '(with-selected-frame tt-mirror--frame (message "parity final observation"))' >/dev/null
 capture 18 other
 
