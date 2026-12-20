@@ -168,7 +168,7 @@ PREVIOUS-LEAVES is the registry from before the successful update."
               (start (plist-get completion :start))
               (total (plist-get completion :total))
               (groups (plist-get completion :groups))
-              (prompt (if (string-match-p "[0-9]+/[0-9]+" prompt)
+              (prompt (if (string-match-p "[0-9!*]+/[0-9]+" prompt)
                           prompt
                         (concat prompt (format " %d/%d" (1+ (max -1 index)) total))))
               lines)
@@ -214,11 +214,8 @@ PREVIOUS-LEAVES is the registry from before the successful update."
          (buffer (tt-mirror-native--minibuffer-buffer frame snapshot))
          (text (tt-mirror-native--completion-text
                 snapshot (tt-mirror-native--minibuffer-text snapshot)))
-         ;; Completion frontends such as Vertico grow the host minibuffer with
-         ;; overlay-only candidate rows.  Those overlays are not in TEXT, so
-         ;; reserving their advertised height produces a large blank slab on
-         ;; the projection.  Until completion display is protocol state, cap
-         ;; the local height to rows the serialized text can actually draw.
+         ;; The height follows the rows TEXT draws, including completion rows
+         ;; from the snapshot's :completion record.
          (text-rows (max 1 (1+ (cl-count ?\n text))))
          (rows text-rows)
          (point (and (plist-get snapshot :minibuffer-selected)

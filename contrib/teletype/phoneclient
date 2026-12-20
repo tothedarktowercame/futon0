@@ -61,6 +61,15 @@ def remove_stale_socket(path):
 def set_size(master, cols, lines, emacs_pid):
     if not (1 <= cols <= 1000 and 1 <= lines <= 1000):
         raise ValueError("invalid terminal size")
+    # A terminal repeats its size whenever one of its own windows changes
+    # height, for example when its minibuffer shrinks as the user presses C-g.
+    # A SIGWINCH for an unchanged size makes Emacs run frame-resize Lisp; a
+    # C-g read during that Lisp becomes a plain quit, which does not close a
+    # minibuffer.  So an unchanged size is not signalled.
+    current = struct.unpack("HHHH", fcntl.ioctl(
+        master, termios.TIOCGWINSZ, struct.pack("HHHH", 0, 0, 0, 0)))
+    if current[0] == lines and current[1] == cols:
+        return
     fcntl.ioctl(master, termios.TIOCSWINSZ,
                 struct.pack("HHHH", lines, cols, 0, 0))
     os.kill(emacs_pid, signal.SIGWINCH)
