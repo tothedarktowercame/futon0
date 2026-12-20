@@ -15,6 +15,7 @@ import socket
 import stat
 import struct
 import subprocess
+import sys
 import termios
 import time
 
@@ -22,6 +23,7 @@ MAX_LINE = 16_384
 MAX_QUEUE = 65_536
 MAX_CLIENT_QUEUE = MAX_QUEUE // 2
 HEX_32 = re.compile(r"[0-9a-fA-F]{32}\Z")
+SYNC_SENTINEL = b"\x1e"  # C-^; temporarily reserved after SYNCREADY
 
 
 def remove_stale_socket(path):
@@ -82,6 +84,7 @@ def main():
     parser.add_argument("--lines", required=True, type=int)
     parser.add_argument("--emacs-pid", required=True, type=int)
     parser.add_argument("--hello-timeout", type=float, default=5.0)
+    parser.add_argument("--sync-timeout", type=float, default=2.0)
     parser.add_argument("--emacsclient", required=True)
     parser.add_argument("--server-name", required=True)
     args = parser.parse_args()
@@ -126,6 +129,8 @@ def main():
     token = None
     owner_id = None
     awaiting_select = None
+    awaiting_sync = None
+    expired_sync = None
     ready = False
     next_client_key = 0
     stdin_buffer = bytearray()
@@ -159,13 +164,41 @@ def main():
             if emacsclient.poll() is not None:
                 break
             now = time.monotonic()
+            if (awaiting_sync is not None
+                    and now >= awaiting_sync["deadline"]):
+                client_id = awaiting_sync["client_id"]
+                number = awaiting_sync["number"]
+                print(f"phoneclient: SYNC {client_id} {number} timed out; "
+                      "releasing queued input", file=sys.stderr, flush=True)
+                control = next(
+                    (client for client, state in clients.items()
+                     if state["kind"] == "control"), None)
+                if control is not None:
+                    control.sendall(
+                        f"CANCELSYNC {client_id} {number}\n".encode("ascii"))
+                expired_sync = (client_id, number)
+                entry = queue.popleft()
+                if entry["ack"]:
+                    acks[client_id] = max(acks.get(client_id, 0), number)
+                    publish_acks(args.acks, acks)
+                awaiting_sync = None
+                if queue:
+                    selector.modify(master, selectors.EVENT_READ |
+                                    selectors.EVENT_WRITE, "master")
+            if (awaiting_sync is not None and awaiting_sync["ready"]
+                    and now >= awaiting_sync["next_probe"]):
+                try:
+                    os.write(master, SYNC_SENTINEL)
+                    awaiting_sync["next_probe"] = now + 0.10
+                except BlockingIOError:
+                    pass
             for client, state in list(clients.items()):
                 if (not state["authenticated"]
                         and now - state["accepted_at"] >= args.hello_timeout):
                     selector.unregister(client)
                     clients.pop(client, None)
                     client.close()
-            for key, mask in selector.select(0.25):
+            for key, mask in selector.select(0.01 if awaiting_sync else 0.25):
                 if key.data == "stdin":
                     try:
                         data = os.read(0, 4096)
@@ -234,6 +267,27 @@ def main():
                             control.sendall(line)
                             awaiting_select = (entry["client_id"],
                                                entry["number"])
+                            selector.modify(master, selectors.EVENT_READ,
+                                            "master")
+                            continue
+                        if entry.get("kind") == "sync":
+                            control = next(
+                                (client for client, state in clients.items()
+                                 if state["kind"] == "control"), None)
+                            if control is None:
+                                running = False
+                                break
+                            line = (f"SYNC {entry['client_id']} "
+                                    f"{entry['number']}\n".encode("ascii"))
+                            control.sendall(line)
+                            now = time.monotonic()
+                            awaiting_sync = {
+                                "client_id": entry["client_id"],
+                                "number": entry["number"],
+                                "deadline": now + args.sync_timeout,
+                                "next_probe": now,
+                                "ready": False,
+                            }
                             selector.modify(master, selectors.EVENT_READ,
                                             "master")
                             continue
@@ -355,9 +409,26 @@ def main():
                                     close_client = True
                                     continue
                                 state["last_n"] = number
-                                queue.append({"data": payload, "offset": 0,
-                                              "client_id": state["client_id"],
-                                              "number": number, "owner": owner})
+                                pieces = payload.split(b"\x07")
+                                for index, piece in enumerate(pieces):
+                                    if index:
+                                        queue.append({
+                                            "kind": "sync", "data": b"",
+                                            "offset": 0,
+                                            "client_id": state["client_id"],
+                                            "number": number, "owner": None,
+                                            "ack": (index == len(pieces) - 1
+                                                    and not piece)})
+                                    if piece or index == 0:
+                                        data = piece + (b"\x07" if
+                                                        index < len(pieces) - 1
+                                                        else b"")
+                                        queue.append({
+                                            "data": data, "offset": 0,
+                                            "client_id": (state["client_id"]
+                                                          if index == len(pieces) - 1
+                                                          else None),
+                                            "number": number, "owner": owner})
                                 queued_bytes += len(payload)
                                 queued_by_client[owner] = (
                                     queued_by_client.get(owner, 0) + len(payload))
@@ -415,6 +486,56 @@ def main():
                                         master,
                                         selectors.EVENT_READ | selectors.EVENT_WRITE,
                                         "master")
+                            elif (state["kind"] == "control" and len(parts) == 3
+                                  and parts[0] == b"SYNCREADY"):
+                                client_id = parts[1].decode("ascii").lower()
+                                number = int(parts[2])
+                                if (awaiting_sync is None
+                                        or (awaiting_sync["client_id"],
+                                            awaiting_sync["number"])
+                                        != (client_id, number)):
+                                    close_client = True
+                                    continue
+                                awaiting_sync["ready"] = True
+                                awaiting_sync["next_probe"] = time.monotonic()
+                            elif (state["kind"] == "control" and len(parts) == 3
+                                  and parts[0] == b"SYNCED"):
+                                client_id = parts[1].decode("ascii").lower()
+                                number = int(parts[2])
+                                if expired_sync == (client_id, number):
+                                    expired_sync = None
+                                    continue
+                                if (awaiting_sync is None
+                                        or (awaiting_sync["client_id"],
+                                            awaiting_sync["number"])
+                                        != (client_id, number)):
+                                    close_client = True
+                                    continue
+                                control_line = (f"SYNCSTOP {client_id} "
+                                                f"{number}\n".encode("ascii"))
+                                client.sendall(control_line)
+                                awaiting_sync["ready"] = False
+                            elif (state["kind"] == "control" and len(parts) == 3
+                                  and parts[0] == b"SYNCSTOPPED"):
+                                client_id = parts[1].decode("ascii").lower()
+                                number = int(parts[2])
+                                if (awaiting_sync is None
+                                        or (awaiting_sync["client_id"],
+                                            awaiting_sync["number"])
+                                        != (client_id, number)):
+                                    close_client = True
+                                    continue
+                                entry = queue.popleft()
+                                if entry["ack"]:
+                                    acks[client_id] = max(
+                                        acks.get(client_id, 0), number)
+                                    publish_acks(args.acks, acks)
+                                awaiting_sync = None
+                                if queue:
+                                    selector.modify(
+                                        master,
+                                        selectors.EVENT_READ | selectors.EVENT_WRITE,
+                                        "master")
                             elif (len(parts) == 3 and parts[0] == b"SIZE"
                                   and (state["kind"] == "control"
                                        or owner_id is None
@@ -426,6 +547,8 @@ def main():
                         except (UnicodeError, ValueError, OSError):
                             close_client = True
                     if close_client:
+                        print(f"phoneclient: closing {state['kind']} client "
+                              f"after line {line!r}", file=sys.stderr, flush=True)
                         selector.unregister(client)
                         clients.pop(client, None)
                         client.close()

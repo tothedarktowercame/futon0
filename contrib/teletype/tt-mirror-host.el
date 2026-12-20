@@ -86,6 +86,10 @@
 (defvar tt-mirror--token-file nil "File holding the current host token.")
 (defvar tt-mirror--phoneclient-acks-file nil "Its written-key state file.")
 (defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
+(defvar tt-mirror--pending-input-sync nil
+  "Control process, client id and number waiting for a command boundary.")
+(defvar tt-mirror--input-sync-old-binding nil
+  "Global C-^ binding displaced temporarily for phoneclient's sync probe.")
 (defvar tt-mirror--phoneclient-stopping nil
   "Non-nil while deliberately tearing down the owned helper and frame.")
 (defvar tt-mirror-agency-url nil
@@ -1297,14 +1301,60 @@ phoneclient closes it when its bounded key queue overflows."
              (string-trim event))
     (tt-mirror-stop)))
 
+(defun tt-mirror--finish-input-sync ()
+  "Acknowledge a phoneclient barrier while retaining its probe binding."
+  (interactive)
+  (when tt-mirror--pending-input-sync
+    (let ((proc (nth 0 tt-mirror--pending-input-sync))
+          (client-id (nth 1 tt-mirror--pending-input-sync))
+          (number (nth 2 tt-mirror--pending-input-sync)))
+      (setq tt-mirror--pending-input-sync (list proc client-id number 'done))
+      (when (process-live-p proc)
+        (process-send-string proc
+                             (format "SYNCED %s %s\n" client-id number))))))
+
+(defun tt-mirror--dispatch-input-sync ()
+  "Finish a mirror sync, or preserve an unrelated terminal's C-^ command."
+  (interactive)
+  (let ((inhibit-quit t))
+    ;; C-g may leave `quit-flag' set while this first post-quit tty event is
+    ;; dispatched.  The event exists solely to close that ordering barrier.
+    (setq quit-flag nil)
+    (if (and (framep last-event-frame)
+             (eq (frame-terminal last-event-frame)
+                 (frame-terminal tt-mirror--frame)))
+        (when (= (length tt-mirror--pending-input-sync) 3)
+          (tt-mirror--finish-input-sync))
+      (let ((binding tt-mirror--input-sync-old-binding))
+        (when (commandp binding) (call-interactively binding))))))
+
+(defun tt-mirror--cancel-input-sync (client-id number)
+  "Cancel CLIENT-ID's NUMBER barrier and restore the displaced C-^ binding."
+  (when (equal (seq-take (cdr tt-mirror--pending-input-sync) 2)
+               (list client-id number))
+    (setq tt-mirror--pending-input-sync nil)
+    (define-key global-map "\C-^" tt-mirror--input-sync-old-binding)
+    (setq tt-mirror--input-sync-old-binding nil)))
+
+(defun tt-mirror--stop-input-sync (proc client-id number)
+  "Restore the probe binding for completed CLIENT-ID NUMBER on PROC."
+  (when (equal (seq-take (cdr tt-mirror--pending-input-sync) 2)
+               (list client-id number))
+    (setq tt-mirror--pending-input-sync nil)
+    (define-key global-map "\C-^" tt-mirror--input-sync-old-binding)
+    (setq tt-mirror--input-sync-old-binding nil)
+    (process-send-string proc
+                         (format "SYNCSTOPPED %s %s\n" client-id number))))
+
 (defun tt-mirror--phoneclient-control-filter (proc string)
-  "Apply ordered selection records arriving from phoneclient PROC."
+  "Apply ordered selection and synchronization records from phoneclient PROC."
   (let ((buffer (concat (or (process-get proc 'tt-mirror-partial) "") string)))
     (while (string-match "\n" buffer)
       (let* ((line (substring buffer 0 (match-beginning 0)))
              (parts (split-string line " " t)))
         (setq buffer (substring buffer (match-end 0)))
-        (when (and (= (length parts) 4) (equal (car parts) "SELECT")
+        (cond
+         ((and (= (length parts) 4) (equal (car parts) "SELECT")
                    (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'" (nth 1 parts))
                    (string-match-p "\\`[1-9][0-9]*\\'" (nth 2 parts))
                    (string-match-p "\\`\\(?:[[:xdigit:]]\\{2\\}\\)+\\'"
@@ -1326,7 +1376,27 @@ phoneclient closes it when its bounded key queue overflows."
             ;; later keys proceed instead of being swallowed behind it.
             (process-send-string proc
                                  (format "SELECTED %s %d\n"
-                                         client-id number))))))
+                                         client-id number))))
+         ((and (= (length parts) 3) (equal (car parts) "SYNC")
+               (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'" (nth 1 parts))
+               (string-match-p "\\`[1-9][0-9]*\\'" (nth 2 parts)))
+          ;; Later user input is held, so C-^ can be reserved until this
+          ;; private tty probe runs after C-g and restores the old binding.
+          (setq tt-mirror--pending-input-sync
+                (list proc (downcase (nth 1 parts)) (nth 2 parts)))
+          (setq tt-mirror--input-sync-old-binding
+                (lookup-key global-map "\C-^"))
+          (define-key global-map "\C-^" #'tt-mirror--dispatch-input-sync)
+          (process-send-string proc
+                               (format "SYNCREADY %s %s\n"
+                                       (downcase (nth 1 parts))
+                                       (nth 2 parts))))
+         ((and (= (length parts) 3) (equal (car parts) "CANCELSYNC"))
+          (tt-mirror--cancel-input-sync (downcase (nth 1 parts))
+                                        (nth 2 parts)))
+         ((and (= (length parts) 3) (equal (car parts) "SYNCSTOP"))
+          (tt-mirror--stop-input-sync proc (downcase (nth 1 parts))
+                                      (nth 2 parts))))))
     (process-put proc 'tt-mirror-partial buffer)))
 
 (defun tt-mirror--stop-phoneclient ()
@@ -1337,6 +1407,10 @@ phoneclient closes it when its bounded key queue overflows."
         (input-socket tt-mirror--phoneclient-input-socket)
         (acks-file tt-mirror--phoneclient-acks-file)
         (tt-mirror--phoneclient-stopping t))
+    (when tt-mirror--pending-input-sync
+      (define-key global-map "\C-^" tt-mirror--input-sync-old-binding)
+      (setq tt-mirror--pending-input-sync nil
+            tt-mirror--input-sync-old-binding nil))
     (when tt-mirror--mouse-terminal
       (ignore-errors
         (require 'xt-mouse)
