@@ -106,6 +106,26 @@ the exact `futon4a-together.el` engine beside the terminal files.
 continued-typing check with 75 ms in each direction and records 50 phone-local
 display samples in `~/storage/tt-mirror-emu/parity/tt11-line-latency.tsv`.
 
+Line grants and live REPLs (2026-12-20).  An agent REPL changes about once
+a second (status line, output above the prompt, prompt redraws).  The host now
+ends a grant only when the granted input text itself changes, after the
+change, not on every edit to the buffer.  On the terminal:
+
+- a grant the host ends releases the keyboard at once; the local text goes to
+  the kill ring and `*tt-mirror lost lines*` and is never submitted;
+- keys typed while a grant request is unanswered are held and applied under
+  the grant, or sent as keys if the host refuses it;
+- ESC DEL, ESC b and ESC f are line edits under a grant, and C-x b ends the
+  grant before both keys are sent;
+- acknowledged input is retired on every snapshot, including the native
+  frame (it used to be retired only by the text renderer).
+
+A 110 WPM run with word and character corrections, across two stand-in REPLs
+and two C-x b switches, is kept with its harness in
+`~/storage/phone1-linemode-test-20261220/` (`run-emu.sh`).  Keys there are
+injected as `(t . EVENT)` so that `this-command-keys-vector` sees a whole
+prefix sequence, as it does for typed keys.
+
 To test a modified terminal tree without changing the working copy, put
 `tt-mirror-model.el`, `tt-mirror-native-frame.el`, and
 `tt-mirror-terminal.el` together and set `TT_MIRROR_TERMINAL_SOURCE`:

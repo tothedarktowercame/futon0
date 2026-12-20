@@ -96,12 +96,13 @@
     (tt-mirror--line-begin tt-line-test-client
                            (list :window window-id :revision revision))
     (let ((grant-id (plist-get tt-mirror--line-grant :id)))
-      (add-hook 'before-change-functions #'tt-mirror--line-before-change)
+      (add-hook 'after-change-functions #'tt-mirror--line-after-change)
       (unwind-protect
           (with-current-buffer buffer
             (goto-char 10)
             (insert "H"))
-        (remove-hook 'before-change-functions #'tt-mirror--line-before-change))
+        (remove-hook 'after-change-functions #'tt-mirror--line-after-change))
+      (tt-mirror--line-reconcile)
       (should-not tt-mirror--line-grant)
       (should (equal (plist-get tt-mirror--line-ended :id) grant-id))
       (should (eq (plist-get tt-mirror--line-ended :reason) 'host-edit)))))
@@ -110,12 +111,80 @@
   (tt-line-test-with-region
     (tt-mirror--line-begin tt-line-test-client
                            (list :window window-id :revision revision))
-    (add-hook 'before-change-functions #'tt-mirror--line-before-change)
+    (add-hook 'after-change-functions #'tt-mirror--line-after-change)
     (unwind-protect
         (with-current-buffer buffer
           (goto-char (point-min))
           (insert "outside "))
-      (remove-hook 'before-change-functions #'tt-mirror--line-before-change))
+      (remove-hook 'after-change-functions #'tt-mirror--line-after-change))
+    (tt-mirror--line-reconcile)
     (should tt-mirror--line-grant)))
+
+(defun tt-line-test-insert-x-after-b (grant-id)
+  "Apply the phone's insertion of X after host character 2 (\"b\")."
+  (tt-mirror--line-apply
+   tt-line-test-client
+   `(:grant ,grant-id :point 3
+     :op ((op . "insert") (id "phone" 4) (after "host" 2)
+          (text . "X") (attrs (author . "phone"))))))
+
+(defmacro tt-line-test-host-change (&rest body)
+  "Run BODY in the test buffer as an unowned host change, then reconcile."
+  (declare (indent 0))
+  `(progn
+     (add-hook 'after-change-functions #'tt-mirror--line-after-change)
+     (unwind-protect (with-current-buffer buffer ,@body)
+       (remove-hook 'after-change-functions #'tt-mirror--line-after-change))
+     (tt-mirror--line-reconcile)))
+
+(ert-deftest tt-line-host-agent-output-above-prompt-keeps-grant ()
+  ;; 2026-12-20, phone1: agent output arriving in a REPL ended every grant.
+  (tt-line-test-with-region
+    (tt-mirror--line-begin tt-line-test-client
+                           (list :window window-id :revision revision))
+    (let ((grant-id (plist-get tt-mirror--line-grant :id)))
+      (tt-line-test-host-change
+        (goto-char (point-min))
+        (insert "reply from agent\n")
+        (set-marker agent-chat--input-start (+ 9 17)))
+      (should (equal (plist-get tt-mirror--line-grant :id) grant-id))
+      (should (tt-line-test-insert-x-after-b grant-id))
+      (should (equal (with-current-buffer buffer (buffer-string))
+                     "reply from agent\nprompt> abXc")))))
+
+(ert-deftest tt-line-host-prompt-redraw-with-same-input-keeps-grant ()
+  ;; agent-chat's prompt repair deletes prompt+input and reinserts both.
+  (tt-line-test-with-region
+    (tt-mirror--line-begin tt-line-test-client
+                           (list :window window-id :revision revision))
+    (let ((grant-id (plist-get tt-mirror--line-grant :id)))
+      (tt-line-test-host-change
+        (delete-region 1 (point-max))
+        (insert "status line\nprompt> ")
+        (set-marker agent-chat--input-start (point))
+        (insert "abc"))
+      (should (equal (plist-get tt-mirror--line-grant :id) grant-id))
+      (should (tt-line-test-insert-x-after-b grant-id))
+      (should (equal (with-current-buffer buffer (buffer-string))
+                     "status line\nprompt> abXc")))))
+
+(ert-deftest tt-line-host-property-repair-keeps-grant ()
+  (tt-line-test-with-region
+    (tt-mirror--line-begin tt-line-test-client
+                           (list :window window-id :revision revision))
+    (tt-line-test-host-change
+      (put-text-property 9 (point-max) 'face 'bold))
+    (should tt-mirror--line-grant)))
+
+(ert-deftest tt-line-host-input-text-change-ends-grant ()
+  ;; The bad case the reconcile exists for: the host edits the input itself.
+  (tt-line-test-with-region
+    (tt-mirror--line-begin tt-line-test-client
+                           (list :window window-id :revision revision))
+    (tt-line-test-host-change
+      (goto-char (point-max))
+      (insert "Z"))
+    (should-not tt-mirror--line-grant)
+    (should (eq (plist-get tt-mirror--line-ended :reason) 'host-edit))))
 
 ;;; test-line-mode.el ends here

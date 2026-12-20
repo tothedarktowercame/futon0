@@ -717,33 +717,38 @@ the host wraps them."
        (cl-loop for pos from start below end
                 always (get-char-property pos 'display))))
 
+(defun tt-mirror--input-start ()
+  "Return (KIND . START) for the current buffer's editable prompt region.
+The region runs from START to `point-max'.  Return nil when the buffer has no
+eligible region.  Password minibuffers are never eligible: their underlying
+text must remain host-only even though P7 masks it in ordinary snapshots."
+  (unless (or buffer-read-only (bound-and-true-p read-passwd-mode))
+    (cond
+     ((minibufferp)
+      (let ((start (condition-case nil (minibuffer-prompt-end) (error nil))))
+        (and start (cons 'minibuffer start))))
+     ((and (boundp 'agent-chat--input-start)
+           (markerp agent-chat--input-start)
+           (eq (marker-buffer agent-chat--input-start) (current-buffer)))
+      (cons 'agent-chat (marker-position agent-chat--input-start)))
+     ((derived-mode-p 'comint-mode)
+      (let ((process (get-buffer-process (current-buffer))))
+        (when (process-live-p process)
+          (cons 'comint (marker-position (process-mark process)))))))))
+
 (defun tt-mirror--input-region ()
   "Describe the editable prompt region at point in the current buffer.
-The returned :point is relative to :start.  Password minibuffers are never
-eligible: their underlying text must remain host-only even though P7 masks it
-in ordinary snapshots."
-  (unless (or buffer-read-only (bound-and-true-p read-passwd-mode))
-    (let (kind start)
-      (cond
-       ((minibufferp)
-        (setq kind 'minibuffer
-              start (condition-case nil (minibuffer-prompt-end) (error nil))))
-       ((and (boundp 'agent-chat--input-start)
-             (markerp agent-chat--input-start)
-             (eq (marker-buffer agent-chat--input-start) (current-buffer)))
-        (setq kind 'agent-chat start (marker-position agent-chat--input-start)))
-       ((derived-mode-p 'comint-mode)
-        (let ((process (get-buffer-process (current-buffer))))
-          (when (process-live-p process)
-            (setq kind 'comint start (marker-position (process-mark process)))))))
-      (let ((end (point-max)) (position (point)))
-        (when (and kind (integer-or-marker-p start)
-                   (<= (point-min) start position end)
-                   (not (tt-mirror--display-masked-p start end)))
-          (let ((text (buffer-substring-no-properties start end)))
-            (list :kind kind :prompt t :start start :end end
-                  :point (- position start) :text text
-                  :revision (secure-hash 'sha1 text))))))))
+The returned :point is relative to :start.  See `tt-mirror--input-start'."
+  (let* ((found (tt-mirror--input-start))
+         (kind (car found)) (start (cdr found))
+         (end (point-max)) (position (point)))
+    (when (and kind (integer-or-marker-p start)
+               (<= (point-min) start position end)
+               (not (tt-mirror--display-masked-p start end)))
+      (let ((text (buffer-substring-no-properties start end)))
+        (list :kind kind :prompt t :start start :end end
+              :point (- position start) :text text
+              :revision (secure-hash 'sha1 text))))))
 
 (defun tt-mirror--window-input-region (window)
   "Return the prompt input descriptor at WINDOW's point, if eligible."
@@ -771,15 +776,39 @@ in ordinary snapshots."
       (set-marker (plist-get grant :end) nil)
       t)))
 
-(defun tt-mirror--line-before-change (beg end)
-  "End a grant before an unowned host change from BEG to END intersects it."
+(defvar tt-mirror--line-dirty nil
+  "Non-nil when the granted buffer changed since the grant was last checked.")
+
+(defun tt-mirror--line-after-change (_beg _end _length)
+  "Note an unowned change to the granted buffer; check it once the host settles.
+Agent REPLs redraw their prompt and status around the input, and text
+property repairs run the change hooks too, so a change near the region is not
+by itself a competing edit.  `tt-mirror--line-reconcile' decides."
   (when (and tt-mirror--line-grant (not tt-mirror--line-applying)
-             (eq (current-buffer) (plist-get tt-mirror--line-grant :buffer)))
-    (let ((start (marker-position (plist-get tt-mirror--line-grant :start)))
-          (finish (marker-position (plist-get tt-mirror--line-grant :end))))
-      ;; Insertions exactly at either boundary compete for the same region.
-      (when (and start finish (<= beg finish) (>= end start))
-        (tt-mirror--line-end 'host-edit)))))
+             (eq (current-buffer) (plist-get tt-mirror--line-grant :buffer))
+             (not tt-mirror--line-dirty))
+    (setq tt-mirror--line-dirty t)
+    (run-at-time 0 nil #'tt-mirror--line-reconcile)))
+
+(defun tt-mirror--line-reconcile ()
+  "Keep the grant if its buffer's input text still equals the granted text.
+A host edit that changed the input text itself ends the grant as `host-edit'.
+Otherwise the grant's markers move to the input region as it now stands."
+  (when tt-mirror--line-dirty
+    (setq tt-mirror--line-dirty nil)
+    (when-let* ((grant tt-mirror--line-grant)
+                (buffer (plist-get grant :buffer)))
+      (if (not (buffer-live-p buffer))
+          (tt-mirror--line-end 'context-lost)
+        (with-current-buffer buffer
+          (let* ((start (cdr (tt-mirror--input-start)))
+                 (end (point-max))
+                 (granted (futon4a-together-text (plist-get grant :doc))))
+            (if (and (integer-or-marker-p start) (<= (point-min) start end)
+                     (equal (buffer-substring-no-properties start end) granted))
+                (progn (set-marker (plist-get grant :start) start)
+                       (set-marker (plist-get grant :end) end))
+              (tt-mirror--line-end 'host-edit))))))))
 
 (defun tt-mirror--line-seed-document (text)
   "Return a Together document seeded from TEXT with stable host ids."
@@ -821,6 +850,7 @@ in ordinary snapshots."
 
 (defun tt-mirror--line-apply (client payload)
   "Apply CLIENT's Together operation in PAYLOAD to its grant."
+  (tt-mirror--line-reconcile)
   (let ((grant tt-mirror--line-grant))
     (when (and grant (equal client (plist-get grant :client))
                (equal (plist-get payload :grant) (plist-get grant :id)))
@@ -861,6 +891,7 @@ in ordinary snapshots."
 
 (defun tt-mirror--line-check-live ()
   "End a grant whose owner, window, buffer, or markers have disappeared."
+  (tt-mirror--line-reconcile)
   (when tt-mirror--line-grant
     (let* ((grant tt-mirror--line-grant)
            (window (tt-mirror--line-window (plist-get grant :window-id))))
@@ -1415,7 +1446,7 @@ ARGS are the ordinary optional arguments to `browse-url'."
     (advice-add 'suspend-tty :around #'tt-mirror--suspend))
   (add-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (add-hook 'post-command-hook #'tt-mirror--after-command)
-  (add-hook 'before-change-functions #'tt-mirror--line-before-change)
+  (add-hook 'after-change-functions #'tt-mirror--line-after-change)
   (setq tt-mirror-host-mode t)
   tt-mirror--server)
 
@@ -1447,7 +1478,7 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
     (advice-remove 'suspend-tty #'tt-mirror--suspend))
   (remove-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
-  (remove-hook 'before-change-functions #'tt-mirror--line-before-change)
+  (remove-hook 'after-change-functions #'tt-mirror--line-after-change)
   (tt-mirror--line-end 'host-stopped)
   ;; Tell each terminal this is deliberate, so it detaches instead of
   ;; reconnecting to nothing (2026-12-14: run from the phone itself, the

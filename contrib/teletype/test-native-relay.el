@@ -391,6 +391,31 @@
       (tt-mirror--ack-inflight-items 1)
       (should-not tt-mirror--inflight-items))))
 
+;; The native frame does not go through `tt-mirror-render', which used to be
+;; the only place acknowledged input was retired (emulator, 2026-12-20).
+(ert-deftest tt-mirror-native-frame-snapshot-retires-acked-input ()
+  (let ((tt-mirror-native-frame-enabled t)
+        (tt-mirror--native-frame 'test-frame)
+        (tt-mirror--queued-events nil)
+        (tt-mirror--inflight-items
+         (list (list :n 1 :bytes "a") (list :n 2 :bytes "b")
+               (list :n 3 :bytes "c")))
+        rendered plain)
+    (cl-letf (((symbol-function 'frame-live-p) (lambda (_f) t))
+              ((symbol-function 'tt-mirror-native-apply-frame)
+               (lambda (_f snap) (setq rendered snap)))
+              ((symbol-function 'tt-mirror-render)
+               (lambda (_snap) (setq plain t))))
+      (tt-mirror--render-snapshot '(:acked 2))
+      (should rendered)
+      (should-not plain)
+      (should (equal (mapcar (lambda (i) (plist-get i :n))
+                             tt-mirror--inflight-items)
+                     '(3)))
+      (should (tt-mirror--ordinary-keys-pending-p))
+      (tt-mirror--render-snapshot '(:acked 3))
+      (should-not (tt-mirror--ordinary-keys-pending-p)))))
+
 (ert-deftest tt-mirror-replays-retained-bytes-with-the-same-number ()
   (let ((tt-mirror--input-connection 'test-process)
         (tt-mirror--inflight-items
@@ -915,7 +940,9 @@
                                 (plist-get (cadr (car sent)) :op))
                      '("host" 2))))))
 
-(ert-deftest tt-mirror-rga-lost-grant-keeps-edit-local ()
+(ert-deftest tt-mirror-rga-paint-failure-still-sends-the-operation ()
+  ;; Emulator, 2026-12-20: painting raised args-out-of-range after a host
+  ;; redraw, the OP was never sent, and Zone refused every later one.
   (require 'futon4a-together)
   (let* ((doc (futon4a-together-from-runs
                '(((id . ("host" 1)) (text . "abc")
@@ -923,17 +950,240 @@
          (tt-mirror--client-id "11111111111111111111111111111111")
          (tt-mirror--rga-line
           (list :id "grant" :window "w" :doc doc :text "abc" :point 3
-                :conflict 'connection-lost :undo nil)))
+                :undo nil :last-n 0))
+         (tt-mirror--connected t) (tt-mirror--sent 0) sent)
     (cl-letf (((symbol-function 'tt-mirror--send-line-now)
-               (lambda (&rest _) (ert-fail "conflicted text was sent")))
+               (lambda (kind payload)
+                 (push (list kind payload) sent) (cl-incf tt-mirror--sent)))
+              ((symbol-function 'tt-mirror--rga-paint-change)
+               (lambda (&rest _) (signal 'args-out-of-range '(100 100))))
               ((symbol-function 'tt-mirror--rga-restore) #'ignore))
-      (tt-mirror--rga-apply-operation '(:insert . ?X))
-      (should (equal (plist-get tt-mirror--rga-line :text) "abcX"))
-      (should (eq (plist-get tt-mirror--rga-line :conflict)
-                  'connection-lost)))))
+      (should (tt-mirror--rga-apply-operation '(:insert . ?d)))
+      (should (equal (mapcar #'car sent) '("OP")))
+      (should (equal (plist-get tt-mirror--rga-line :text) "abcd")))))
+
+(ert-deftest tt-mirror-rga-paint-repaints-whole-when-the-line-moved ()
+  ;; The host redraw moved the line; the remembered offset is past the end.
+  (let* ((restored nil)
+         (buffer (generate-new-buffer " *tt-paint-test*"))
+         (tt-mirror--rga-line (list :window "w" :buffer-start 100
+                                    :text "abc")))
+    (unwind-protect
+        (cl-letf (((symbol-function 'tt-mirror--rga-projection-window)
+                   (lambda (&rest _) 'win))
+                  ((symbol-function 'window-buffer) (lambda (_) buffer))
+                  ((symbol-function 'set-window-point) #'ignore)
+                  ((symbol-function 'tt-mirror--rga-restore)
+                   (lambda (&rest _) (setq restored t))))
+          (with-current-buffer buffer (insert "> abc"))
+          (tt-mirror--rga-paint-change "abc" "abcd" 4 '(3 3 4))
+          (should restored)
+          (should (equal (with-current-buffer buffer (buffer-string)) "> abc"))
+          ;; In range, but the redraw put other text there.
+          (setq restored nil)
+          (setq tt-mirror--rga-line (plist-put tt-mirror--rga-line :buffer-start 1))
+          (tt-mirror--rga-paint-change "abc" "abcd" 4 '(3 3 4))
+          (should restored)
+          (should (equal (with-current-buffer buffer (buffer-string)) "> abc"))
+          ;; At the right offset it paints in place.
+          (setq restored nil)
+          (setq tt-mirror--rga-line (plist-put tt-mirror--rga-line :buffer-start 3))
+          (tt-mirror--rga-paint-change "abc" "abcd" 4 '(3 3 4))
+          (should-not restored)
+          (should (equal (with-current-buffer buffer (buffer-string)) "> abcd")))
+      (kill-buffer buffer))))
+
+(ert-deftest tt-mirror-rga-lost-grant-releases-keys-and-keeps-text ()
+  ;; 2026-12-20, phone1: a grant ended by a host edit kept capturing every
+  ;; key, so nothing more reached Zone.
+  (require 'futon4a-together)
+  (let* ((doc (futon4a-together-from-runs
+               '(((id . ("host" 1)) (text . "abc")
+                  (attrs . ((author . "host"))) (deleted . nil)))))
+         (tt-mirror-line-mode-enabled t)
+         (kill-ring nil)
+         (tt-mirror-lost-lines-buffer " *tt-lost-test*")
+         (tt-mirror--rga-line
+          (list :id "grant" :window "w" :doc doc :text "abc" :point 3 :undo nil)))
+    (unwind-protect
+        (cl-letf (((symbol-function 'tt-mirror--send-line-now)
+                   (lambda (&rest _) (ert-fail "lost text was sent"))))
+          (tt-mirror--rga-mark-conflict 'host-edit)
+          (should-not tt-mirror--rga-line)
+          (should (equal (car kill-ring) "abc"))
+          (should (string-match-p "host-edit: abc"
+                                  (with-current-buffer tt-mirror-lost-lines-buffer
+                                    (buffer-string))))
+          (should-not (tt-mirror--rga-line-event ?X)))
+      (when (get-buffer tt-mirror-lost-lines-buffer)
+        (kill-buffer tt-mirror-lost-lines-buffer)))))
+
+(ert-deftest tt-mirror-rga-ending-line-passes-keys-through ()
+  ;; C-x ended the grant; the b that follows must reach Zone as a key, or the
+  ;; host waits in the C-x prefix (phone1 and emulator, 2026-12-20).
+  (let ((tt-mirror-line-mode-enabled t)
+        (tt-mirror--rga-line (list :id "grant" :window "w" :text "abc"
+                                   :point 3 :ending 7)))
+    (cl-letf (((symbol-function 'tt-mirror--rga-apply-operation)
+               (lambda (&rest _) (ert-fail "key applied to an ending line"))))
+      (should-not (tt-mirror--rga-line-event ?b)))))
+
+(ert-deftest tt-mirror-rga-no-grant-request-while-ordinary-key-in-flight ()
+  ;; A key in flight lands after the grant and ends it as a host edit.
+  (let ((tt-mirror-line-mode-enabled t) (tt-mirror-native-frame-enabled t)
+        (tt-mirror--native-frame (selected-frame))
+        (tt-mirror--keyboard-role 'keyboard)
+        (tt-mirror--rga-line nil) (tt-mirror--rga-line-request nil)
+        (tt-mirror--connected t) (tt-mirror--input-connection 'fake)
+        (tt-mirror--queued-events nil)
+        (tt-mirror--inflight-items (list (list :n 4 :bytes "i")))
+        (requests 0))
+    (cl-letf (((symbol-function 'tt-mirror--rga-request-key)
+               (lambda (_) (list "w" "b" "rev")))
+              ((symbol-function 'process-live-p) (lambda (_) t))
+              ((symbol-function 'tt-mirror--send-line-now)
+               (lambda (&rest _) (cl-incf requests) 9)))
+      (tt-mirror--rga-maybe-request nil)
+      (should (= requests 0))
+      (setq tt-mirror--inflight-items (list (list :n 5 :line-kind "OP")))
+      (tt-mirror--rga-maybe-request nil)
+      (should (= requests 1)))))
+
+;; ESC DEL arrives through the native ESC prefix map; under a grant it is the
+;; line edit M-DEL, not a key for Zone (emulator, 2026-12-20).
+(ert-deftest tt-mirror-native-esc-del-is-a-line-edit-under-a-grant ()
+  (let (line-events sent)
+    (cl-letf (((symbol-function 'tt-mirror-native--ensure-remote-selection) #'ignore)
+              ((symbol-function 'this-command-keys-vector) (lambda () [27 127]))
+              ((symbol-function 'tt-mirror--rga-hold-event) #'ignore)
+              ((symbol-function 'tt-mirror--rga-line-event)
+               (lambda (ev) (push ev line-events)
+                 (eq (tt-mirror--line-edit-operation ev) :delete-backward-word)))
+              ((symbol-function 'tt-mirror-send-event) (lambda (ev) (push ev sent))))
+      (let ((tt-mirror--rga-held nil)) (tt-mirror-native-type-sequence))
+      (should (equal line-events (list (aref (kbd "M-DEL") 0))))
+      (should-not sent))))
+
+;; C-x b is an ordinary command: the grant is ended (through the first key)
+;; before both keys are sent.
+(ert-deftest tt-mirror-native-prefix-sequence-ends-grant-then-sends ()
+  (let (line-events sent)
+    (cl-letf (((symbol-function 'tt-mirror-native--ensure-remote-selection) #'ignore)
+              ((symbol-function 'this-command-keys-vector) (lambda () [24 98]))
+              ((symbol-function 'tt-mirror--rga-line-event)
+               (lambda (ev) (push ev line-events) nil))
+              ((symbol-function 'tt-mirror-send-event) (lambda (ev) (push ev sent))))
+      (let ((tt-mirror--rga-held nil)) (tt-mirror-native-type-sequence))
+      (should (equal line-events '(24)))
+      (should (equal (reverse sent) '(24 98))))))
+
+;; Keys typed while a BEGIN is unanswered are held, then applied under the
+;; grant in order; a key the grant does not take is sent normally.
+(ert-deftest tt-mirror-rga-holds-keys-until-grant-then-applies-in-order ()
+  (let ((tt-mirror--rga-begin-n 9) (tt-mirror--rga-line nil)
+        (tt-mirror--rga-line-request '("w" "b" "rev"))
+        (tt-mirror--rga-held nil) applied sent)
+    (cl-letf (((symbol-function 'window-parameter) (lambda (&rest _) "w")))
+      (should (tt-mirror--rga-hold-event ?a))
+      (should (tt-mirror--rga-hold-event ?b))
+      (should-not (tt-mirror--rga-hold-event ?\C-m))
+      (should-not (tt-mirror--rga-hold-event ?\C-x)))
+    (should (equal tt-mirror--rga-held '(?a ?b)))
+    (cl-letf (((symbol-function 'tt-mirror--rga-line-event)
+               (lambda (ev) (push ev applied) (eq ev ?a)))
+              ((symbol-function 'tt-mirror-send-event) (lambda (ev) (push ev sent))))
+      (tt-mirror--rga-release-held))
+    (should (equal (reverse applied) '(?a ?b)))
+    (should (equal sent '(?b)))
+    (should-not tt-mirror--rga-held)
+    (should-not tt-mirror--rga-begin-n)))
+
+;; Not holding when the selected window is not the requested one.
+(ert-deftest tt-mirror-rga-holds-only-in-the-requested-window ()
+  (let ((tt-mirror--rga-begin-n 9) (tt-mirror--rga-line nil)
+        (tt-mirror--rga-line-request '("w" "b" "rev"))
+        (tt-mirror--rga-held nil))
+    (cl-letf (((symbol-function 'window-parameter) (lambda (&rest _) "other")))
+      (should-not (tt-mirror--rga-hold-event ?a)))))
+
+;; The host read the BEGIN and granted nothing: held keys go out as keys.
+;; The host minibuffer is selected through the snapshot, not a window.
+(ert-deftest tt-mirror-rga-holds-in-the-host-minibuffer ()
+  (let ((tt-mirror--rga-begin-n 9) (tt-mirror--rga-line nil)
+        (tt-mirror--rga-line-request '("w33" "b" "rev"))
+        (tt-mirror-last-snapshot '(:minibuffer-window-id "w33"
+                                   :minibuffer-selected t))
+        (tt-mirror--rga-held nil))
+    (cl-letf (((symbol-function 'window-parameter) (lambda (&rest _) nil)))
+      (should (tt-mirror--rga-hold-event ?a)))))
+
+;; A plain character after C-x is not a meta edit: C-x b sends both keys.
+(ert-deftest tt-mirror-native-single-plain-key-is-not-taken-as-meta ()
+  (let (sent held)
+    (cl-letf (((symbol-function 'tt-mirror-native--ensure-remote-selection) #'ignore)
+              ((symbol-function 'this-command-keys-vector) (lambda () [98]))
+              ((symbol-function 'tt-mirror--rga-hold-event)
+               (lambda (ev) (push ev held) t))
+              ((symbol-function 'tt-mirror--rga-line-event) #'ignore)
+              ((symbol-function 'tt-mirror-send-event) (lambda (ev) (push ev sent))))
+      (let ((tt-mirror--rga-held nil)) (tt-mirror-native-type-sequence))
+      (should-not held)
+      (should (equal sent '(98))))))
+
+(ert-deftest tt-mirror-rga-refused-begin-sends-held-keys ()
+  (let ((tt-mirror--rga-begin-n 9) (tt-mirror--rga-line nil)
+        (tt-mirror--rga-line-request '("w" "b" "rev"))
+        (tt-mirror--rga-held (list ?a ?b)) sent)
+    (cl-letf (((symbol-function 'tt-mirror--rga-restore) #'ignore)
+              ((symbol-function 'tt-mirror--rga-maybe-request) #'ignore)
+              ((symbol-function 'tt-mirror-send-event) (lambda (ev) (push ev sent))))
+      (tt-mirror--rga-reconcile '(:acked 8))
+      (should-not sent)
+      (tt-mirror--rga-reconcile '(:acked 9))
+      (should (equal (reverse sent) '(?a ?b)))
+      (should-not tt-mirror--rga-begin-n))))
+
+;; M-DEL typed as one event keeps a one-event key vector.
+(ert-deftest tt-mirror-native-single-event-meta-del-is-a-line-edit ()
+  (let (line-events sent)
+    (cl-letf (((symbol-function 'tt-mirror-native--ensure-remote-selection) #'ignore)
+              ((symbol-function 'this-command-keys-vector)
+               (lambda () (vector (aref (kbd "M-DEL") 0))))
+              ((symbol-function 'tt-mirror--rga-hold-event) #'ignore)
+              ((symbol-function 'tt-mirror--rga-line-event)
+               (lambda (ev) (push ev line-events) t))
+              ((symbol-function 'tt-mirror-send-event) (lambda (ev) (push ev sent))))
+      (let ((tt-mirror--rga-held nil)) (tt-mirror-native-type-sequence))
+      (should (equal line-events (list (aref (kbd "M-DEL") 0))))
+      (should-not sent))))
+
+;; A line edit is consumed whatever the painter returns.
+(ert-deftest tt-mirror-rga-line-event-consumes-an-applied-edit ()
+  (let ((tt-mirror-line-mode-enabled t)
+        (tt-mirror--rga-line (list :window "w" :text "ab"))
+        (tt-mirror-last-snapshot nil) applied)
+    (cl-letf (((symbol-function 'window-parameter) (lambda (&rest _) "w"))
+              ((symbol-function 'tt-mirror--rga-apply-operation)
+               (lambda (op) (push op applied) nil)))
+      (should (eq t (tt-mirror--rga-line-event (aref (kbd "M-DEL") 0))))
+      (should (equal applied '(:delete-backward-word))))))
+
+;; With the native frame, a RET that ends a grant is not retyped through the
+;; prompt-edit path.
+(ert-deftest tt-mirror-native-ret-after-grant-skips-prompt-edit ()
+  (let ((tt-mirror-line-mode-enabled t) (tt-mirror-native-frame-enabled t)
+        (tt-mirror--rga-line-request nil)
+        (tt-mirror--rga-line (list :window "w" :ending 7))
+        (tt-mirror--line-edit nil) started)
+    (cl-letf (((symbol-function 'tt-mirror--start-line-edit)
+               (lambda () (setq started t))))
+      (should-not (tt-mirror--line-edit-event ?\C-m))
+      (should-not started))))
 
 (ert-deftest tt-mirror-rga-lost-grant-drops-only-line-replay ()
-  (let ((tt-mirror--rga-line '(:id "grant" :text "local"))
+  (let ((tt-mirror--rga-line (list :id "grant" :text "local"))
+        (kill-ring nil)
+        (tt-mirror-lost-lines-buffer " *tt-lost-test*")
         (tt-mirror--rga-line-request '("w" "b" 1))
         (tt-mirror--inflight-items
          '((:n 1 :line-kind "OP") (:n 2 :bytes "x")))
@@ -943,7 +1193,8 @@
         (tt-mirror--want nil))
     (tt-mirror--input-lost)
     (should-not tt-mirror--rga-line-request)
-    (should (eq (plist-get tt-mirror--rga-line :conflict) 'connection-lost))
+    (should-not tt-mirror--rga-line)
+    (should (equal (car kill-ring) "local"))
     (should (equal (mapcar (lambda (item) (plist-get item :n))
                            tt-mirror--inflight-items)
                    '(2)))
