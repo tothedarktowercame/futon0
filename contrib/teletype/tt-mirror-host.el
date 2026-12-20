@@ -108,10 +108,10 @@
 (defvar tt-mirror--frame-ids nil "Identity alist for published frames.")
 (defvar tt-mirror--window-ids nil "Identity alist for published windows.")
 (defvar tt-mirror--buffer-ids nil "Identity alist for published buffers.")
-(defcustom tt-mirror-line-mode-enabled nil
+(defcustom tt-mirror-line-mode-enabled t
   "Non-nil permits the keyboard owner to request an RGA input-region grant.
-The feature remains experimental and off until the delayed-acknowledgement
-re-arm checks in `holes/E-tt-mirror-residual.md' pass."
+This is enabled by default for eligible REPL and minibuffer input regions.
+Set it to nil on either end to retain key-at-a-time input."
   :type 'boolean :group 'tt-mirror)
 (defvar tt-mirror--line-grant nil "The one active phone-owned input grant.")
 (defvar tt-mirror--line-ended nil
@@ -1021,6 +1021,13 @@ not reach it."
                                                 (tt-mirror--window-input-region w)))))
                            windows)
           :minibuffer (car mini-display)
+          :minibuffer-window-id
+          (and (eq selected mini)
+               (tt-mirror--protocol-id mini 'tt-mirror--window-ids "w"))
+          :minibuffer-buffer-id
+          (and (eq selected mini)
+               (tt-mirror--protocol-id (window-buffer mini)
+                                       'tt-mirror--buffer-ids "b"))
           :completion (tt-mirror--completion frame mini mini-display)
           :minibuffer-active (minibuffer-window-active-p mini)
           ;; How many lines the bottom area has: a long message makes the

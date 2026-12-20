@@ -7,6 +7,9 @@
 (defconst tt-line-test-client "11111111111111111111111111111111")
 (defconst tt-line-test-viewer "22222222222222222222222222222222")
 
+(ert-deftest tt-line-mode-is-enabled-by-default ()
+  (should (default-value 'tt-mirror-line-mode-enabled)))
+
 (defmacro tt-line-test-with-region (&rest body)
   "Run BODY with an agent-style input region displayed in a window."
   (declare (indent 0))

@@ -444,10 +444,11 @@ buffer is unknown until the host says.")
 (defvar tt-mirror--pings nil "Round-trip times in ms, newest first.")
 (defvar tt-mirror-line-mode-idle-delay 0.6
   "Seconds of local prompt inactivity before line mode updates the host.")
-(defcustom tt-mirror-line-mode-enabled nil
+(defcustom tt-mirror-line-mode-enabled t
   "Non-nil permits native-frame editing under an explicit host line grant.
-It is off by default and must be enabled explicitly on both ends.  Edits are
-Together operations naming character ids, never replacement keys."
+It is enabled by default for eligible REPL and minibuffer input regions.
+Edits are Together operations naming character ids, never replacement keys;
+set this to nil to retain key-at-a-time input."
   :type 'boolean
   :group 'tt-mirror)
 (defvar tt-mirror--line-edit nil
@@ -1355,14 +1356,23 @@ EVENT is the key just sent, number `tt-mirror--sent'."
 
 (defun tt-mirror--rga-request-key (snapshot)
   "Return SNAPSHOT's selected grant identity, including its buffer."
-  (let* ((payload (tt-mirror--rga-selected-window snapshot))
-         (region (and payload (plist-get payload :input-region))))
-    (and region (list (plist-get payload :id)
-                      (plist-get payload :buffer-id)
-                      (plist-get region :revision)))))
+  (let* ((mini-region (plist-get snapshot :input-region))
+         (payload (and (not mini-region)
+                       (tt-mirror--rga-selected-window snapshot)))
+         (region (or mini-region
+                     (and payload (plist-get payload :input-region))))
+         (window-id (if mini-region
+                        (plist-get snapshot :minibuffer-window-id)
+                      (plist-get payload :id)))
+         (buffer-id (if mini-region
+                        (plist-get snapshot :minibuffer-buffer-id)
+                      (plist-get payload :buffer-id))))
+    (and region window-id buffer-id
+         (list window-id buffer-id
+               (plist-get region :revision)))))
 
 (defun tt-mirror--rga-maybe-request (snapshot)
-  "Request a grant for SNAPSHOT's selected ordinary input region."
+  "Request a grant for SNAPSHOT's selected eligible input region."
   (let ((key (tt-mirror--rga-request-key snapshot)))
     (when (and tt-mirror-line-mode-enabled tt-mirror-native-frame-enabled
                (frame-live-p tt-mirror--native-frame)
@@ -1375,14 +1385,27 @@ EVENT is the key just sent, number `tt-mirror--sent'."
              "BEGIN" (list :window (car key) :revision (nth 2 key)))
         (setq tt-mirror--rga-line-request key)))))
 
-(defun tt-mirror--rga-projection-window (window-id)
+(defun tt-mirror--rga-projection-window (window-id &optional snapshot)
   "Return the native projection window for remote WINDOW-ID."
-  (and (frame-live-p tt-mirror--native-frame)
-       (seq-find
-        (lambda (window)
-          (equal (window-parameter window 'tt-mirror-remote-window-id)
-                 window-id))
-        (window-list tt-mirror--native-frame 'no-minibuf))))
+  (when (frame-live-p tt-mirror--native-frame)
+    (let ((snapshot (or snapshot tt-mirror-last-snapshot)))
+      (if (equal window-id (plist-get snapshot :minibuffer-window-id))
+          (minibuffer-window tt-mirror--native-frame)
+        (seq-find
+         (lambda (window)
+           (equal (window-parameter window 'tt-mirror-remote-window-id)
+                  window-id))
+         (window-list tt-mirror--native-frame 'no-minibuf))))))
+
+(defun tt-mirror--rga-region (snapshot window-id)
+  "Return SNAPSHOT's input region for remote WINDOW-ID."
+  (if (equal window-id (plist-get snapshot :minibuffer-window-id))
+      (plist-get snapshot :input-region)
+    (plist-get (seq-find
+                (lambda (payload)
+                  (equal (plist-get payload :id) window-id))
+                (plist-get snapshot :windows))
+               :input-region)))
 
 (defun tt-mirror--rga-mark-conflict (reason)
   "Retain the granted local line and visibly mark it conflicted for REASON."
@@ -1395,10 +1418,10 @@ EVENT is the key just sent, number `tt-mirror--sent'."
   "Paint retained granted line state over its native projection region."
   (when-let* ((state tt-mirror--rga-line)
               (window (tt-mirror--rga-projection-window
-                       (plist-get state :window)))
+                       (plist-get state :window) tt-mirror-last-snapshot))
               (buffer (window-buffer window))
-              (payload (buffer-local-value 'tt-mirror-native--payload buffer))
-              (region (plist-get payload :input-region)))
+              (region (tt-mirror--rga-region
+                       tt-mirror-last-snapshot (plist-get state :window))))
     (with-current-buffer buffer
       (let* ((painted (if fresh-snapshot (or (plist-get region :text) "")
                         (or (plist-get state :painted)
@@ -1447,12 +1470,8 @@ EVENT is the key just sent, number `tt-mirror--sent'."
                (not (equal (plist-get wire :id)
                            (plist-get tt-mirror--rga-line :id)))))
       (when (require 'futon4a-together nil t)
-        (let* ((payload (seq-find
-                         (lambda (candidate)
-                           (equal (plist-get candidate :id)
-                                  (plist-get wire :window)))
-                         (plist-get snapshot :windows)))
-               (region (and payload (plist-get payload :input-region)))
+        (let* ((region (tt-mirror--rga-region snapshot
+                                              (plist-get wire :window)))
                (doc (futon4a-together-from-runs (plist-get wire :runs))))
           (when region
             (setq tt-mirror--rga-line
@@ -2066,11 +2085,16 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror--rga-line-event (event)
   "Handle EVENT under a native RGA line grant; return non-nil if consumed."
   (when (and tt-mirror-line-mode-enabled tt-mirror--rga-line
-             (not (plist-get tt-mirror-last-snapshot :minibuffer-active))
-             (not (minibufferp (current-buffer)))
-             (equal (window-parameter (selected-window)
-                                      'tt-mirror-remote-window-id)
-                    (plist-get tt-mirror--rga-line :window)))
+             (let ((window-id (plist-get tt-mirror--rga-line :window)))
+               (if (equal window-id
+                          (plist-get tt-mirror-last-snapshot
+                                     :minibuffer-window-id))
+                   (plist-get tt-mirror-last-snapshot :minibuffer-selected)
+                 (and (not (minibufferp (current-buffer)))
+                      (equal (window-parameter
+                              (selected-window)
+                              'tt-mirror-remote-window-id)
+                             window-id)))))
     (let ((operation (tt-mirror--line-edit-operation event)))
       (cond
        ((and operation (not (eq operation :return)))

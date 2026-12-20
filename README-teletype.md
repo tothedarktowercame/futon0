@@ -214,15 +214,15 @@ character of the remembered host input, the draft text, and `RET`.  Those bytes
 cannot verify what the host holds when they arrive, so direct Zone-authoritative
 key delivery is the safe default.
 
-ID-based line mode is also off by default.  With
-`tt-mirror-line-mode-enabled` non-nil on both ends, the keyboard owner may
-receive an explicit grant for one ordinary input region.  The phone then sends
+ID-based line mode is on by default for eligible REPL and minibuffer input
+regions.  The keyboard owner receives an explicit grant for one such region;
+setting `tt-mirror-line-mode-enabled` to nil on either end restores direct
+key-at-a-time delivery.  The phone sends
 Together insert/delete operations naming `(EDITOR COUNTER)` character ids;
 motion is an ordered point update, and an unhandled key ends the grant before
 travelling through the ordinary numbered key stream.  A competing host edit or
 lost connection ends the grant: the phone keeps its local text in the `error`
-face and never submits it automatically.  Minibuffers continue to use ordinary
-Zone-authoritative key delivery.
+face and never submits it automatically.
 
 `C-x C-c` from the mirrored frame stops the mirror and
 detaches its terminals; it never exits the host Emacs. `C-z` reports that the
@@ -590,8 +590,8 @@ swapped later.
 - One host frame per host Emacs. Several terminals can watch it, but only the
   explicit keyboard owner may send keys, resize the frame, select a window or
   hold a line-editing grant.
-- Native drafts and granted line editing remain off by default pending the final
-  real-phone pass. Ordinary direct keys remain the default input path.
+- Native drafts remain off by default. Granted line editing is on by default
+  for eligible REPL and minibuffer regions; other input uses direct keys.
 - Android Emacs's sfnt backend cannot draw the tested colour-emoji font; emoji
   therefore remains a missing-glyph box even though CJK, box drawing and Nerd
   Font private-use symbols have configured fallbacks.

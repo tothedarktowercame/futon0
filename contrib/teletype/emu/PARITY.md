@@ -71,5 +71,5 @@ updates to be sent as larger deltas/full refreshes.
 The earlier completion, minibuffer cursor/status, theme, line-number, CJK,
 screen-use, paste and tap-placement gaps are closed by the captures and
 readbacks in this rerun. Granted line mode separately measured 21.7 ms median
-at 150 ms shaped RTT, but remains off by default and is not used to improve the
-direct-key latency row above.
+at 150 ms shaped RTT. It is now on by default for eligible input regions; the
+table above retains the earlier direct-key latency measurement for comparison.

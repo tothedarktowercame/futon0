@@ -66,6 +66,9 @@ whatever followed. Packet text and its acceptance list:
      `tt-mirror-native-drafts-enabled` stay nil until all of that passes.
      Two earlier attempts (Q7 line replacement, D2f drafts) failed for lack of
      an ownership rule; do not build a third without one.
+   - Follow-up (2026-12-20): those ownership, re-arm, competing-edit and
+     shaped-latency checks passed. Line mode is now enabled by default for
+     eligible REPL and minibuffer regions; drafts remain disabled.
 4. **Screen use** (small). Tool bar off on the phone; more than 24 rows at
    2992 x 1344; the unused strip at the bottom.
 5. **Non-ASCII** (size unknown). CJK, box-drawing and private-use characters
@@ -176,7 +179,8 @@ commit or retained artifact rather than relying on the session transcript.
 3. Line mode: discovery `d78ddef0`, host `65a8d649`, phone `f171e7dc`, re-arm
    `d42419f6`; `tt11-line-rearm.png` and `tt11-line-latency.tsv`.  The shaped
    150 ms RTT run measured 21.7 ms median, 43.5 ms p90, 111.5 ms max; both
-   line mode and drafts remain off by default.
+   line mode subsequently became the default for eligible REPL and minibuffer
+   regions; drafts remain off by default.
 4. Screen use: `90f317b7`; `tt12-screen-use-cold.png`, 165x37 with 35 body rows.
 5. Non-ASCII: `2c8b78ce`; `tt13-unicode-fonts.png`.  CJK, box drawing and
    private-use glyphs render; colour emoji remains unsupported by the tested

@@ -702,6 +702,45 @@
       (when (buffer-live-p buffer) (kill-buffer buffer))
       (tt-mirror--cancel-line-edit))))
 
+(ert-deftest tt-native-relay-minibuffer-uses-granted-line-by-default ()
+  (let* ((buffer (generate-new-buffer " *tt-line-mini-test*"))
+         (window (selected-window))
+         (old-buffer (window-buffer window))
+         (snapshot '(:minibuffer-selected t :minibuffer-active t
+                     :minibuffer-window-id "mw1" :minibuffer-buffer-id "mb1"
+                     :input-region (:kind minibuffer :text "abc" :point 3
+                                    :revision "r1")))
+         (doc (futon4a-together-from-runs
+               '(((id . ("host" 1)) (text . "abc")
+                  (attrs . ((author . "host"))) (deleted . nil)))))
+         (tt-mirror-last-snapshot snapshot)
+         (tt-mirror--rga-line
+          (list :id "g1" :window "mw1" :doc doc :text "abc"
+                :point 3 :undo nil :last-n 0 :buffer-start 5 :painted "abc"))
+         (tt-mirror--client-id "phone")
+         (tt-mirror--connected t)
+         sent)
+    (unwind-protect
+        (progn
+          (set-window-buffer window buffer)
+          (with-current-buffer buffer (insert "M-x abc"))
+          (set-window-point window 8)
+          (should (equal (tt-mirror--rga-request-key snapshot)
+                         '("mw1" "mb1" "r1")))
+          (cl-letf (((symbol-function 'tt-mirror--rga-projection-window)
+                     (lambda (&rest _) window))
+                    ((symbol-function 'tt-mirror--send-line-now)
+                     (lambda (kind payload)
+                       (push (list kind payload) sent)
+                       1)))
+            (should (tt-mirror--rga-line-event ?d))
+            (should (equal (with-current-buffer buffer (buffer-string))
+                           "M-x abcd"))
+            (should (equal (plist-get tt-mirror--rga-line :text) "abcd"))
+            (should (equal (caar sent) "OP"))))
+      (set-window-buffer window old-buffer)
+      (kill-buffer buffer))))
+
 (ert-deftest tt-native-relay-snapshot-between-keys-preserves-one-draft ()
   (let ((buffer (get-buffer-create "*tt-mirror*"))
         (tt-native-relay-idle-handover nil)
