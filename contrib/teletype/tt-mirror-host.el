@@ -706,6 +706,68 @@ not reach it."
   "Return a snapshot of FRAME as a plist."
   (tt-mirror--minibuffer-stays (tt-mirror--snapshot-1 frame)))
 
+(defun tt-mirror--completion-face-spans (string)
+  "Return printable face spans from STRING as (BEGIN END FACE)."
+  (let ((pos 0) spans)
+    (while (< pos (length string))
+      (let* ((next (next-single-property-change pos 'face string
+                                                 (length string)))
+             (face (get-text-property pos 'face string)))
+        (when face (push (list pos next face) spans))
+        (setq pos next)))
+    (nreverse spans)))
+
+(defun tt-mirror--completion (_frame mini mini-display)
+  "Return structured completion state for FRAME's minibuffer MINI."
+  (when (minibuffer-window-active-p mini)
+    (with-current-buffer (window-buffer mini)
+      (cond
+       ((and (boundp 'vertico--input) vertico--input
+             (boundp 'vertico--candidates) (fboundp 'vertico--affixate))
+        (let* ((start (or (and (boundp 'vertico--scroll) vertico--scroll) 0))
+               (count (if (boundp 'vertico-count) vertico-count 10))
+               (raw (seq-take (nthcdr start vertico--candidates) count))
+               (affixed (vertico--affixate
+                         (mapcar (lambda (c)
+                                   (if (fboundp 'vertico--hilit)
+                                       (vertico--hilit c) c)) raw)))
+               (group-fun (and (boundp 'vertico-group-format)
+                               vertico-group-format
+                               (fboundp 'vertico--metadata-get)
+                               (vertico--metadata-get 'group-function)))
+               groups candidates last-group)
+          (cl-loop for item in affixed for offset from 0 do
+                   (let* ((text (nth 0 item))
+                          (prefix (nth 1 item))
+                          (annotation (nth 2 item))
+                          (group (and group-fun (funcall group-fun text nil)))
+                          (shown (if group-fun
+                                     (funcall group-fun text 'transform) text)))
+                     (when (and group (not (equal group last-group)))
+                       (push (list :offset offset :title group) groups)
+                       (setq last-group group))
+                     (push (list :text (substring-no-properties shown)
+                                 :prefix (and prefix (substring-no-properties prefix))
+                                 :suffix nil
+                                 :annotation (and annotation
+                                                  (substring-no-properties annotation))
+                                 :faces (tt-mirror--completion-face-spans shown))
+                           candidates)))
+          (list :ui 'vertico :total (or (symbol-value 'vertico--total)
+                                        (length vertico--candidates))
+                :index (or (symbol-value 'vertico--index) -1) :start start
+                :candidates (nreverse candidates) :groups (nreverse groups))))
+       ((> (window-height mini) 1)
+        (let ((rows (cdr (split-string (car mini-display) "\n"))))
+          (and rows (list :ui 'rows :rows rows))))))))
+
+(defun tt-mirror--delete-nil-plist-member (key plist)
+  "Return PLIST without KEY when its value is nil."
+  (if (plist-get plist key)
+      plist
+    (cl-loop for (k v) on plist by #'cddr
+             unless (eq k key) append (list k v))))
+
 (defun tt-mirror--snapshot-1 (frame)
   "The body of `tt-mirror-snapshot'."
   (let* ((mini (minibuffer-window frame))
@@ -720,7 +782,9 @@ not reach it."
                             (or (< (nth 1 ea) (nth 1 eb))
                                 (and (= (nth 1 ea) (nth 1 eb))
                                      (< (nth 0 ea) (nth 0 eb)))))))))
-    (list :host-id tt-mirror--host-id
+    (tt-mirror--delete-nil-plist-member
+     :completion
+     (list :host-id tt-mirror--host-id
           :frame-id (tt-mirror--protocol-id frame 'tt-mirror--frame-ids "f")
           :size (cons (frame-width frame) (frame-height frame))
           :tree (tt-mirror--window-tree-node (car (window-tree frame)))
@@ -735,6 +799,7 @@ not reach it."
                                                 (tt-mirror--window-input-region w)))))
                            windows)
           :minibuffer (car mini-display)
+          :completion (tt-mirror--completion frame mini mini-display)
           :minibuffer-active (minibuffer-window-active-p mini)
           ;; How many lines the bottom area has: a long message makes the
           ;; minibuffer window grow (`resize-mini-windows').
@@ -767,7 +832,7 @@ not reach it."
                                          (and (> pt (point-min))
                                               (get-char-property
                                                (1- pt) 'display)))))
-                              (eq (key-binding "a") 'self-insert-command))))))
+                              (eq (key-binding "a") 'self-insert-command)))))))
 
 (defun tt-mirror--client-snapshot (proc snapshot)
   "Return SNAPSHOT with PROC's executed key number."

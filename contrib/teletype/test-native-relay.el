@@ -3,6 +3,25 @@
 (require 'ert)
 (require 'cl-lib)
 (require 'tt-native-relay)
+(require 'tt-mirror-native-frame)
+
+(ert-deftest tt-mirror-native-structured-completion-text ()
+  (let* ((completion
+          '(:ui vertico :total 5 :index 2 :start 0
+            :candidates ((:text "one" :annotation " first" :faces nil)
+                         (:text "two" :annotation " second" :faces nil)
+                         (:text "three" :annotation " chosen" :faces nil)
+                         (:text "four" :annotation nil :faces nil)
+                         (:text "five" :annotation nil :faces nil))))
+         (text (tt-mirror-native--completion-text
+                (list :completion completion) "M-x t")))
+    (should (= (cl-count ?\n text) 5))
+    (should (string-match-p "three chosen" text))
+    (let ((start (string-match "three" text)))
+      (should (memq 'highlight (ensure-list (get-text-property start 'face text)))))))
+
+(ert-deftest tt-mirror-native-completion-disappears ()
+  (should (equal (tt-mirror-native--completion-text nil "M-x ") "M-x ")))
 
 (ert-deftest tt-native-relay-edit-events ()
   (let (edited)

@@ -156,6 +156,44 @@ PREVIOUS-LEAVES is the registry from before the successful update."
         mini
       (if (string-empty-p echo) mini echo))))
 
+(defun tt-mirror-native--completion-text (snapshot prompt)
+  "Return PROMPT with SNAPSHOT's structured completion rows appended."
+  (let ((completion (plist-get snapshot :completion)))
+    (pcase (plist-get completion :ui)
+      ('rows
+       (concat prompt (and (plist-get completion :rows) "\n")
+               (string-join (plist-get completion :rows) "\n")))
+      ('vertico
+       (let* ((index (plist-get completion :index))
+              (start (plist-get completion :start))
+              (total (plist-get completion :total))
+              (groups (plist-get completion :groups))
+              (prompt (if (string-match-p "[0-9]+/[0-9]+" prompt)
+                          prompt
+                        (concat prompt (format " %d/%d" (1+ (max -1 index)) total))))
+              lines)
+         (cl-loop for candidate in (plist-get completion :candidates)
+                  for offset from 0 do
+                  (dolist (group groups)
+                    (when (= (plist-get group :offset) offset)
+                      (push (propertize (plist-get group :title) 'face 'shadow)
+                            lines)))
+                  (let* ((text (concat (or (plist-get candidate :prefix) "")
+                                       (or (plist-get candidate :text) "")
+                                       (or (plist-get candidate :suffix) "")))
+                         (annotation (plist-get candidate :annotation)))
+                    (dolist (span (plist-get candidate :faces))
+                      (when (<= (nth 1 span) (length text))
+                        (add-face-text-property (nth 0 span) (nth 1 span)
+                                                (nth 2 span) t text)))
+                    (when annotation
+                      (setq text (concat text (propertize annotation 'face 'shadow))))
+                    (when (= (+ start offset) index)
+                      (add-face-text-property 0 (length text) 'highlight t text))
+                    (push text lines)))
+         (concat prompt (and lines "\n") (string-join (nreverse lines) "\n"))))
+      (_ prompt))))
+
 (defun tt-mirror-native--minibuffer-buffer (frame snapshot)
   "Return FRAME's private minibuffer projection buffer for SNAPSHOT."
   (or (frame-parameter frame 'tt-mirror-projection-minibuffer-buffer)
@@ -172,15 +210,15 @@ PREVIOUS-LEAVES is the registry from before the successful update."
   "Draw SNAPSHOT's bottom-area object in FRAME's real minibuffer window."
   (let* ((window (minibuffer-window frame))
          (buffer (tt-mirror-native--minibuffer-buffer frame snapshot))
-         (text (tt-mirror-native--minibuffer-text snapshot))
+         (text (tt-mirror-native--completion-text
+                snapshot (tt-mirror-native--minibuffer-text snapshot)))
          ;; Completion frontends such as Vertico grow the host minibuffer with
          ;; overlay-only candidate rows.  Those overlays are not in TEXT, so
          ;; reserving their advertised height produces a large blank slab on
          ;; the projection.  Until completion display is protocol state, cap
          ;; the local height to rows the serialized text can actually draw.
          (text-rows (max 1 (1+ (cl-count ?\n text))))
-         (rows (min text-rows
-                    (max 1 (or (plist-get snapshot :mini-rows) 1))))
+         (rows text-rows)
          (point (and (plist-get snapshot :minibuffer-selected)
                      (plist-get snapshot :minibuffer-point))))
     (with-current-buffer buffer

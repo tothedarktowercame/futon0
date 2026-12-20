@@ -205,6 +205,9 @@ pre-attachment window state.  For one release, setting
 monolithic `*tt-mirror*` renderer; direct `tt-mirror-connect` calls also retain
 that legacy behaviour unless a native frame was explicitly attached.
 
+Vertico candidates are sent as structured snapshot data and laid out in the
+native phone minibuffer.  The older monolithic renderer ignores that record.
+
 Phone-local native drafts are off by default.  Enabling
 `tt-mirror-native-drafts-enabled` makes submission send `C-e`, one `DEL` per
 character of the remembered host input, the draft text, and `RET`.  Those bytes
