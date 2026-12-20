@@ -461,6 +461,13 @@ set this to nil to retain key-at-a-time input."
   "The (WINDOW-ID BUFFER-ID REVISION) grant request awaiting a snapshot.")
 (defvar tt-mirror--rga-begin-n nil
   "Number of the BEGIN sent for `tt-mirror--rga-line-request', until answered.")
+(defvar tt-mirror--rga-begin-wanted nil
+  "Request key for a BEGIN that waits only for ordinary keys in flight.")
+(defvar tt-mirror--rga-held-since nil
+  "When the oldest of `tt-mirror--rga-held' was held.")
+(defcustom tt-mirror-rga-hold-limit 1.5
+  "Seconds to hold keys for a line grant before sending them as keys."
+  :type 'number :group 'tt-mirror)
 (defvar tt-mirror--rga-held nil
   "Line-edit events typed while a BEGIN is unanswered, oldest first.
 Sent as keys they would reach Zone after the grant and end it as a host edit;
@@ -1393,22 +1400,33 @@ EVENT is the key just sent, number `tt-mirror--sent'."
 (defun tt-mirror--rga-maybe-request (snapshot)
   "Request a grant for SNAPSHOT's selected eligible input region."
   (let ((key (tt-mirror--rga-request-key snapshot)))
-    (when (and tt-mirror-line-mode-enabled tt-mirror-native-frame-enabled
-               (frame-live-p tt-mirror--native-frame)
-               (eq tt-mirror--keyboard-role 'keyboard) key
-               (not tt-mirror--rga-line)
-               (not (equal key tt-mirror--rga-line-request))
-               ;; An ordinary key still on its way would land after the host
-               ;; grants and end the grant as a host edit, losing what was
-               ;; typed under it (emulator, 2026-12-20).
-               (not (tt-mirror--ordinary-keys-pending-p))
-               tt-mirror--connected
-               (process-live-p tt-mirror--input-connection))
-      (let ((number (tt-mirror--send-line-now
-                     "BEGIN" (list :window (car key) :revision (nth 2 key)))))
-        (when number
-          (setq tt-mirror--rga-line-request key
-                tt-mirror--rga-begin-n number))))))
+    (cond
+     ((and tt-mirror-line-mode-enabled tt-mirror-native-frame-enabled
+           (frame-live-p tt-mirror--native-frame)
+           (eq tt-mirror--keyboard-role 'keyboard) key
+           (not tt-mirror--rga-line)
+           (not (equal key tt-mirror--rga-line-request))
+           tt-mirror--connected
+           (process-live-p tt-mirror--input-connection))
+      (if (tt-mirror--ordinary-keys-pending-p)
+          ;; A key acknowledged by phoneclient may still be unread by Zone's
+          ;; command loop, so a BEGIN now could overtake it and the key would
+          ;; end the grant (emulator, 2026-12-20).  Wait for the acks, and
+          ;; hold new line-edit keys meanwhile; on phone1's 200 ms round trip
+          ;; continuous typing otherwise never left a gap for the BEGIN.
+          (setq tt-mirror--rga-begin-wanted key)
+        (let ((number (tt-mirror--send-line-now
+                       "BEGIN" (list :window (car key) :revision (nth 2 key)))))
+          (setq tt-mirror--rga-begin-wanted nil)
+          (when number
+            (setq tt-mirror--rga-line-request key
+                  tt-mirror--rga-begin-n number)))))
+     (t
+      (setq tt-mirror--rga-begin-wanted nil)
+      ;; Nothing is being asked for: held keys are ordinary keys.
+      (when (and tt-mirror--rga-held (not tt-mirror--rga-begin-n)
+                 (not tt-mirror--rga-line))
+        (tt-mirror--rga-release-held))))))
 
 (defun tt-mirror--rga-window-selected-p (window-id)
   "Non-nil if keys typed now go to Zone window WINDOW-ID.
@@ -1424,18 +1442,32 @@ whether it is selected."
 
 (defun tt-mirror--rga-hold-event (event)
   "Hold line-edit EVENT while a BEGIN is unanswered; return non-nil if held."
-  (when (and tt-mirror--rga-begin-n (not tt-mirror--rga-line)
+  (when (and (or tt-mirror--rga-begin-n tt-mirror--rga-begin-wanted)
+             (not tt-mirror--rga-line)
              (let ((operation (tt-mirror--line-edit-operation event)))
                (and operation (not (eq operation :return))))
              (tt-mirror--rga-window-selected-p
-              (car tt-mirror--rga-line-request)))
+              (car (if tt-mirror--rga-begin-n tt-mirror--rga-line-request
+                     tt-mirror--rga-begin-wanted))))
+    (unless tt-mirror--rga-held
+      (let ((now (float-time)))
+        (setq tt-mirror--rga-held-since now)
+        (run-at-time tt-mirror-rga-hold-limit nil
+                     #'tt-mirror--rga-hold-expired now)))
     (setq tt-mirror--rga-held (nconc tt-mirror--rga-held (list event)))
     t))
+
+(defun tt-mirror--rga-hold-expired (since)
+  "Send keys held since SINCE as ordinary keys if no grant has come."
+  (when (and tt-mirror--rga-held (not tt-mirror--rga-line)
+             (equal tt-mirror--rga-held-since since))
+    (tt-mirror--rga-release-held)))
 
 (defun tt-mirror--rga-release-held ()
   "Apply held events under the current grant, or send them as keys."
   (let ((held tt-mirror--rga-held))
-    (setq tt-mirror--rga-held nil tt-mirror--rga-begin-n nil)
+    (setq tt-mirror--rga-held nil tt-mirror--rga-begin-n nil
+          tt-mirror--rga-begin-wanted nil tt-mirror--rga-held-since nil)
     (dolist (event held)
       (unless (tt-mirror--rga-line-event event)
         (tt-mirror-send-event event)))))
@@ -1987,12 +2019,14 @@ authoritative snapshot; reset the replacement origin and painted text from it."
   "Handle EVENT locally in an advertised prompt; return non-nil if owned."
   (let ((operation (tt-mirror--line-edit-operation event)))
     (when (and tt-mirror-line-mode-enabled
-               ;; With the native frame, line mode is the grant.  The
-               ;; prompt-edit path also took the RET that ended a grant and
-               ;; retyped the line as C-e, DELs and text (2026-12-20).
+               ;; With the native frame, line mode is the grant; until one
+               ;; arrives keys go to Zone directly.  The prompt-edit path
+               ;; took the RET that ended a grant and retyped the line, and
+               ;; on phone1 it took the keys typed before the minibuffer
+               ;; snapshot arrived and rebuilt them on a stale base
+               ;; (C-e, DELs, "*ce-repl:..."; 2026-12-20).
                (not (and tt-mirror-native-frame-enabled
-                         (or tt-mirror--rga-line-request
-                             tt-mirror--rga-line)))
+                         (frame-live-p tt-mirror--native-frame)))
                operation
                ;; Do not replace a committed edit with a new one built from
                ;; the still-stale snapshot.  Let the ordinary numbered key
@@ -2740,7 +2774,7 @@ on, and reconnects whenever the transport or connection drops."
         tt-mirror--tunnel-failure-reported nil
         tt-mirror--connected nil
         tt-mirror--queued-events nil
-        tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-held nil
+        tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-begin-wanted nil tt-mirror--rga-held nil
         tt-mirror--client-id (tt-mirror--new-client-id)
         tt-mirror--sent 0
         tt-mirror--last-host-activity (float-time))
@@ -2796,7 +2830,7 @@ screen read as still being attached (2026-12-14)."
         tt-mirror--keyboard-role nil
         tt-mirror--queued-events nil tt-mirror-last-snapshot nil
         tt-mirror--remote-model nil
-        tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-held nil tt-mirror--client-id nil
+        tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-begin-wanted nil tt-mirror--rga-held nil tt-mirror--client-id nil
         tt-mirror--sent 0 tt-mirror--last-snapshot-seq nil
         tt-mirror--last-host-activity nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
