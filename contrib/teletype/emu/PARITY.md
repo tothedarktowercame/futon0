@@ -1,5 +1,27 @@
 # tt-mirror parity discovery
 
+> **Review note (claude-67, 2026-12-20).** Read this table with these
+> corrections, found by checking the captures and rerunning parts by hand:
+>
+> - **Step 15 (paste) is not established.** The host did not hang on the
+>   paste. Its backtrace showed `dired` looping on a directory named
+>   `escribe-function`: in step 11 the harness sent `C-x`, `C-g`, `M-x`,
+>   `describe-function`, the `C-g` and `M-x` did not take effect, and
+>   `C-x d` ran. Paste is untested.
+> - **Keys are lost.** `emu-key --no-tap C-x C-g M-x`, 15 attempts: the host's
+>   `recent-keys` showed `C-g` missing in 4 and `M-x` missing in 1. Whether
+>   adb injection or the mirror drops them is not yet known. Until that is
+>   settled, any step driven by several modified keys may have run with a key
+>   missing, and `parity-capture` does not check host state per step.
+> - **Captures 01, 02, 05 and 09 do not show the state their rows describe**
+>   (no minibuffer prompt or isearch is visible in them), so those rows rest
+>   on the author's unrecorded trials. Step 1's finding is confirmed
+>   separately: with `M-x desc` the host minibuffer was 11 rows tall and the
+>   mirror drew one line, `1/51 M-x desc`, with no candidates.
+> - **Step 12:** line numbers are on in the parity host and are absent from
+>   every mirror capture; the row says they are visible.
+> - **Step 4 (region) is confirmed** by its capture.
+
 Run on 2026-12-20 against the private `tt-mirror-emu-host` daemon.  Paired
 artifacts are in `~/storage/tt-mirror-emu/parity/` as
 `NN-name-mirror.png` and `NN-name-tty.txt`; tty captures retain ANSI SGR.
