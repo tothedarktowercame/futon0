@@ -847,6 +847,62 @@
       (should (= delay 0))
       (should (= repeat 0.1)))))
 
+(ert-deftest tt-mirror-rga-line-operation-precedes-ordinary-key ()
+  (require 'futon4a-together)
+  (let* ((doc (futon4a-together-from-runs
+               '(((id . ("host" 1)) (text . "abc")
+                  (attrs . ((author . "host"))) (deleted . nil)))))
+         (tt-mirror--client-id "11111111111111111111111111111111")
+         (tt-mirror--rga-line
+          (list :id "grant" :window "w" :doc doc :text "abc" :point 2
+                :undo nil :last-n 0))
+         (tt-mirror--connected t) (tt-mirror--sent 0) sent)
+    (cl-letf (((symbol-function 'tt-mirror--send-line-now)
+               (lambda (kind payload)
+                 (push (list kind payload) sent) (cl-incf tt-mirror--sent)))
+              ((symbol-function 'tt-mirror--rga-restore) #'ignore))
+      (tt-mirror--rga-apply-operation '(:insert . ?X))
+      (tt-mirror--rga-finish)
+      (push '("KEY" ?!) sent)
+      (setq sent (nreverse sent))
+      (should (equal (plist-get tt-mirror--rga-line :text) "abXc"))
+      (should (equal (mapcar #'car sent) '("OP" "END" "KEY")))
+      (should (equal (alist-get 'after
+                                (plist-get (cadr (car sent)) :op))
+                     '("host" 2))))))
+
+(ert-deftest tt-mirror-rga-lost-grant-keeps-edit-local ()
+  (require 'futon4a-together)
+  (let* ((doc (futon4a-together-from-runs
+               '(((id . ("host" 1)) (text . "abc")
+                  (attrs . ((author . "host"))) (deleted . nil)))))
+         (tt-mirror--client-id "11111111111111111111111111111111")
+         (tt-mirror--rga-line
+          (list :id "grant" :window "w" :doc doc :text "abc" :point 3
+                :conflict 'connection-lost :undo nil)))
+    (cl-letf (((symbol-function 'tt-mirror--send-line-now)
+               (lambda (&rest _) (ert-fail "conflicted text was sent")))
+              ((symbol-function 'tt-mirror--rga-restore) #'ignore))
+      (tt-mirror--rga-apply-operation '(:insert . ?X))
+      (should (equal (plist-get tt-mirror--rga-line :text) "abcX"))
+      (should (eq (plist-get tt-mirror--rga-line :conflict)
+                  'connection-lost)))))
+
+(ert-deftest tt-mirror-rga-lost-grant-drops-only-line-replay ()
+  (let ((tt-mirror--rga-line '(:id "grant" :text "local"))
+        (tt-mirror--inflight-items
+         '((:n 1 :line-kind "OP") (:n 2 :bytes "x")))
+        (tt-mirror--queued-events
+         '((:line-kind "OP") (:bytes "y")))
+        (tt-mirror--connection nil) (tt-mirror--input-connection nil)
+        (tt-mirror--want nil))
+    (tt-mirror--input-lost)
+    (should (eq (plist-get tt-mirror--rga-line :conflict) 'connection-lost))
+    (should (equal (mapcar (lambda (item) (plist-get item :n))
+                           tt-mirror--inflight-items)
+                   '(2)))
+    (should (equal tt-mirror--queued-events '((:bytes "y"))))))
+
 (ert-deftest tt-native-relay-global-mode-owns-only-relay-buffer ()
   (unwind-protect
       (let ((base (get-buffer-create tt-native-relay-view-buffer-name)))

@@ -802,8 +802,11 @@ in ordinary snapshots."
     (when (and grant (equal client (plist-get grant :client))
                (equal (plist-get payload :grant) (plist-get grant :id)))
       (let* ((old-doc (plist-get grant :doc))
-             (new-doc (futon4a-together-apply-op old-doc
-                                                  (plist-get payload :op)))
+             ;; A nil op is an ordered point update after local motion.
+             (new-doc (if (plist-get payload :op)
+                          (futon4a-together-apply-op
+                           old-doc (plist-get payload :op))
+                        old-doc))
              (text (futon4a-together-text new-doc))
              (point (plist-get payload :point))
              (buffer (plist-get grant :buffer))
@@ -814,12 +817,13 @@ in ordinary snapshots."
           (signal 'futon4a-together-error (list :invalid-point)))
         (when (and (buffer-live-p buffer) (marker-position start)
                    (marker-position end) window)
-          (with-current-buffer buffer
-            (let ((tt-mirror--line-applying t)
-                  (inhibit-read-only t))
-              (save-excursion
-                (replace-region-contents start end (lambda () text))
-                (set-marker end (+ (marker-position start) (length text))))))
+          (when (plist-get payload :op)
+            (with-current-buffer buffer
+              (let ((tt-mirror--line-applying t)
+                    (inhibit-read-only t))
+                (save-excursion
+                  (replace-region-contents start end (lambda () text))
+                  (set-marker end (+ (marker-position start) (length text)))))))
           (set-window-point window (+ (marker-position start) point))
           (plist-put grant :doc new-doc)
           t)))))

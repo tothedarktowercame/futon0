@@ -8,6 +8,7 @@
       tt-mirror-ssh-host nil
       tt-mirror-agency-url nil
       tt-mirror-native-frame-enabled t
+      tt-mirror-line-mode-enabled @LINE_MODE@
       tt-mirror-native-drafts-enabled nil
       tt-mirror-input-open-function
       (lambda (port)

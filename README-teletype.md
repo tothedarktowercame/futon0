@@ -214,6 +214,16 @@ character of the remembered host input, the draft text, and `RET`.  Those bytes
 cannot verify what the host holds when they arrive, so direct Zone-authoritative
 key delivery is the safe default.
 
+ID-based line mode is also off by default.  With
+`tt-mirror-line-mode-enabled` non-nil on both ends, the keyboard owner may
+receive an explicit grant for one ordinary input region.  The phone then sends
+Together insert/delete operations naming `(EDITOR COUNTER)` character ids;
+motion is an ordered point update, and an unhandled key ends the grant before
+travelling through the ordinary numbered key stream.  A competing host edit or
+lost connection ends the grant: the phone keeps its local text in the `error`
+face and never submits it automatically.  Minibuffers continue to use ordinary
+Zone-authoritative key delivery.
+
 `C-x C-c` from the mirrored frame stops the mirror and
 detaches its terminals; it never exits the host Emacs. `C-z` reports that the
 mirror frame cannot be suspended, because suspending its private tty would end

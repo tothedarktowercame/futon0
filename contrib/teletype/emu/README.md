@@ -78,6 +78,9 @@ which `emu-input-relay.py` forwards to phoneclient's Unix socket.  The staged
 init leaves the normal SSH default untouched: it locally sets the existing
 token cache and input-open seams for this already-forwarded transport.
 `emu-detach` stops that exact daemon and relay and removes their private cache.
+For the still-disabled line-mode acceptance checks, run
+`TT_MIRROR_LINE_MODE=t emu-attach --parity`; the harness enables both ends and
+stages the exact `futon4a-together.el` engine beside the terminal files.
 
 To test a modified terminal tree without changing the working copy, put
 `tt-mirror-model.el`, `tt-mirror-native-frame.el`, and

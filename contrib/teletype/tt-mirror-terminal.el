@@ -7,6 +7,13 @@
 (require 'tt-mirror-model)
 (require 'tt-mirror-native-frame)
 
+(declare-function futon4a-together-apply-op "futon4a-together" (doc op))
+(declare-function futon4a-together-from-runs "futon4a-together" (runs))
+(declare-function futon4a-together-ids "futon4a-together" (doc))
+(declare-function futon4a-together-left-id-for-insert "futon4a-together" (doc i))
+(declare-function futon4a-together-next-counter "futon4a-together" (doc))
+(declare-function futon4a-together-text "futon4a-together" (doc))
+
 (defgroup tt-mirror nil
   "Show one Emacs frame inside another Emacs."
   :group 'convenience)
@@ -438,15 +445,19 @@ buffer is unknown until the host says.")
 (defvar tt-mirror-line-mode-idle-delay 0.6
   "Seconds of local prompt inactivity before line mode updates the host.")
 (defcustom tt-mirror-line-mode-enabled nil
-  "Non-nil enables experimental terminal-local prompt replacement.
-Keep this disabled until the handover protocol is proven not to corrupt text;
-ordinary exact numbered key delivery and single-key prediction remain active."
+  "Non-nil permits native-frame editing under an explicit host line grant.
+It remains off until the delayed-acknowledgement and latency re-arm checks pass.
+Edits are Together operations naming character ids, never replacement keys."
   :type 'boolean
   :group 'tt-mirror)
 (defvar tt-mirror--line-edit nil
   "Terminal-local prompt edit state, or nil.")
 (defvar tt-mirror--line-edit-timer nil
   "Timer which flushes `tt-mirror--line-edit' to the host.")
+(defvar tt-mirror--rga-line nil
+  "Native granted line state, retained as a visible conflict after grant loss.")
+(defvar tt-mirror--rga-line-request nil
+  "The (WINDOW-ID . REVISION) line grant request awaiting a snapshot.")
 (defvar tt-mirror-native--drafts (make-hash-table :test #'equal)
   "Native leaf drafts keyed by (REMOTE-WINDOW-ID . REVISION).")
 (defcustom tt-mirror-native-drafts-enabled nil
@@ -881,6 +892,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
             (tt-mirror--render-snapshot latest)
             (setq tt-mirror-last-snapshot latest)
             (setq tt-mirror--last-snapshot-seq (plist-get latest :seq))
+            (tt-mirror--rga-reconcile latest)
             (unless tt-mirror--connected
               (setq tt-mirror--connected t)
               (tt-mirror--set-local-status nil)
@@ -977,6 +989,18 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 (defun tt-mirror--input-lost (&optional proc)
   "Mark input PROC unavailable and reconnect both mirror channels."
   (when (or (null proc) (eq proc tt-mirror--input-connection))
+    (when (and tt-mirror--rga-line
+               (not (plist-get tt-mirror--rga-line :conflict)))
+      (tt-mirror--rga-mark-conflict 'connection-lost)
+      ;; A lost grant is not replayable authority.  Keep the local document,
+      ;; but never resend an operation merely because its ack was lost.
+      (setq tt-mirror--inflight-items
+            (seq-remove (lambda (item) (plist-get item :line-kind))
+                        tt-mirror--inflight-items))
+      (setq tt-mirror--queued-events
+            (seq-remove (lambda (item)
+                          (and (listp item) (plist-get item :line-kind)))
+                        tt-mirror--queued-events)))
     (setq tt-mirror--input-connection nil)
     (setq tt-mirror--connected nil)
     (when tt-mirror--want (message "tt-mirror: connecting…"))
@@ -1104,12 +1128,19 @@ different local file.")
 
 (defun tt-mirror--input-item-line (item)
   "Return phoneclient's wire line for retained input ITEM."
-  (if-let* ((window-id (plist-get item :select-window)))
-      (format "SELECT %d %s\n" (plist-get item :n)
-              (tt-mirror--hex-bytes
-               (encode-coding-string window-id 'utf-8)))
-    (format "KEY %d %s\n" (plist-get item :n)
-            (tt-mirror--hex-bytes (plist-get item :bytes)))))
+  (cond
+   ((plist-get item :line-kind)
+    (format "LINE %d %s %s\n" (plist-get item :n)
+            (plist-get item :line-kind)
+            (tt-mirror--hex-bytes
+             (encode-coding-string
+              (prin1-to-string (plist-get item :line-payload)) 'utf-8))))
+   ((plist-get item :select-window)
+    (format "SELECT %d %s\n" (plist-get item :n)
+            (tt-mirror--hex-bytes
+             (encode-coding-string (plist-get item :select-window) 'utf-8))))
+   (t (format "KEY %d %s\n" (plist-get item :n)
+              (tt-mirror--hex-bytes (plist-get item :bytes))))))
 
 (defun tt-mirror--replay-inflight-items ()
   "Replay retained numbered input in order on the current input channel.
@@ -1169,6 +1200,18 @@ an ordered selection item; replay uses the retained item kind and payload."
       (tt-mirror--send-input-line (tt-mirror--input-item-line item))
       t)))
 
+(defun tt-mirror--send-line-now (kind payload)
+  "Send ordered line-mode KIND and PAYLOAD, returning its number or nil."
+  (when (process-live-p tt-mirror--input-connection)
+    (let ((item (list :n (cl-incf tt-mirror--sent)
+                      :line-kind kind :line-payload payload
+                      :time (float-time))))
+      (setq tt-mirror--inflight-items
+            (nconc tt-mirror--inflight-items (list item)))
+      (when (tt-mirror--send-input-line (tt-mirror--input-item-line item))
+        (setq tt-mirror--hold tt-mirror--sent)
+        tt-mirror--sent))))
+
 (defun tt-mirror--submit-bytes (bytes &optional line-edit)
   "Submit encoded BYTES without blocking local editing.
 When LINE-EDIT is non-nil, a reconnect assigns its eventual number back to
@@ -1201,8 +1244,12 @@ the active local edit.  Return the number, `queued', or nil."
            (bytes (and (listp entry) (plist-get entry :bytes)))
            (selection (and (listp entry)
                            (plist-get entry :select-window)))
+           (line-kind (and (listp entry) (plist-get entry :line-kind)))
            (sent (cond (selection
                         (tt-mirror--send-selection-now selection))
+                       (line-kind
+                        (tt-mirror--send-line-now
+                         line-kind (plist-get entry :line-payload)))
                        (bytes (tt-mirror--send-bytes-now bytes))
                        (t (tt-mirror--send-event-now entry)))))
       (if sent
@@ -1295,6 +1342,125 @@ EVENT is the key just sent, number `tt-mirror--sent'."
         (plist-get (seq-find (lambda (w) (plist-get w :selected))
                              (plist-get snap :windows))
                    :input-region))))
+
+(defun tt-mirror--rga-selected-window (&optional snapshot)
+  "Return SNAPSHOT's selected ordinary window payload."
+  (seq-find (lambda (payload) (plist-get payload :selected))
+            (plist-get (or snapshot tt-mirror-last-snapshot) :windows)))
+
+(defun tt-mirror--rga-maybe-request (snapshot)
+  "Request a grant for SNAPSHOT's selected ordinary input region."
+  (let* ((payload (tt-mirror--rga-selected-window snapshot))
+         (region (and payload (plist-get payload :input-region)))
+         (key (and region (cons (plist-get payload :id)
+                                (plist-get region :revision)))))
+    (when (and tt-mirror-line-mode-enabled tt-mirror-native-frame-enabled
+               (frame-live-p tt-mirror--native-frame)
+               (eq tt-mirror--keyboard-role 'keyboard) key
+               (not tt-mirror--rga-line)
+               (not (equal key tt-mirror--rga-line-request))
+               tt-mirror--connected
+               (process-live-p tt-mirror--input-connection))
+      (when (tt-mirror--send-line-now
+             "BEGIN" (list :window (car key) :revision (cdr key)))
+        (setq tt-mirror--rga-line-request key)))))
+
+(defun tt-mirror--rga-projection-window (window-id)
+  "Return the native projection window for remote WINDOW-ID."
+  (and (frame-live-p tt-mirror--native-frame)
+       (seq-find
+        (lambda (window)
+          (equal (window-parameter window 'tt-mirror-remote-window-id)
+                 window-id))
+        (window-list tt-mirror--native-frame 'no-minibuf))))
+
+(defun tt-mirror--rga-mark-conflict (reason)
+  "Retain the granted local line and visibly mark it conflicted for REASON."
+  (when tt-mirror--rga-line
+    (setq tt-mirror--rga-line
+          (plist-put tt-mirror--rga-line :conflict reason))
+    (message "tt-mirror: line grant lost; local text retained (%s)" reason)))
+
+(defun tt-mirror--rga-restore (&optional fresh-snapshot)
+  "Paint retained granted line state over its native projection region."
+  (when-let* ((state tt-mirror--rga-line)
+              (window (tt-mirror--rga-projection-window
+                       (plist-get state :window)))
+              (buffer (window-buffer window))
+              (payload (buffer-local-value 'tt-mirror-native--payload buffer))
+              (region (plist-get payload :input-region)))
+    (with-current-buffer buffer
+      (let* ((painted (if fresh-snapshot (or (plist-get region :text) "")
+                        (or (plist-get state :painted)
+                            (plist-get region :text) "")))
+             (start (if fresh-snapshot
+                        (- (window-point window)
+                           (or (plist-get region :point) 0))
+                      (or (plist-get state :buffer-start)
+                          (- (window-point window)
+                             (or (plist-get region :point) 0)))))
+             (end (+ start (length painted)))
+             (text (plist-get state :text))
+             (point (min (plist-get state :point) (length text))))
+        (when (<= (point-min) start end (point-max))
+          (let ((inhibit-read-only t))
+            (delete-region start end)
+            (goto-char start)
+            (insert text)
+            (when (plist-get state :conflict)
+              (add-text-properties start (point) '(face error)))
+            (goto-char (+ start point))
+            (set-window-point window (point))
+            (setq tt-mirror--rga-line
+                  (plist-put tt-mirror--rga-line :buffer-start start))
+            (setq tt-mirror--rga-line
+                  (plist-put tt-mirror--rga-line :painted text))))))))
+
+(defun tt-mirror--rga-reconcile (snapshot)
+  "Reconcile local granted line state with authoritative SNAPSHOT."
+  (let* ((wire (plist-get snapshot :line-grant))
+         (ended (plist-get snapshot :line-grant-ended))
+         (acked (or (plist-get snapshot :acked) 0)))
+    (cond
+     ((and tt-mirror--rga-line ended
+           (equal (plist-get ended :id) (plist-get tt-mirror--rga-line :id)))
+      (if (eq (plist-get ended :reason) 'client-ended)
+          (setq tt-mirror--rga-line nil tt-mirror--rga-line-request nil)
+        (tt-mirror--rga-mark-conflict (plist-get ended :reason))))
+     ((and wire
+           (or (not tt-mirror--rga-line)
+               (not (equal (plist-get wire :id)
+                           (plist-get tt-mirror--rga-line :id)))))
+      (when (require 'futon4a-together nil t)
+        (let* ((payload (seq-find
+                         (lambda (candidate)
+                           (equal (plist-get candidate :id)
+                                  (plist-get wire :window)))
+                         (plist-get snapshot :windows)))
+               (region (and payload (plist-get payload :input-region)))
+               (doc (futon4a-together-from-runs (plist-get wire :runs))))
+          (when region
+            (setq tt-mirror--rga-line
+                  (list :id (plist-get wire :id)
+                        :window (plist-get wire :window) :doc doc
+                        :text (futon4a-together-text doc)
+                        :point (plist-get region :point) :undo nil :last-n 0)
+                  tt-mirror--rga-line-request nil)))))
+     ((and tt-mirror--rga-line (not wire)
+           (not (plist-get tt-mirror--rga-line :conflict)))
+      (tt-mirror--rga-mark-conflict 'grant-disappeared))
+     ((and tt-mirror--rga-line wire
+           (>= acked (or (plist-get tt-mirror--rga-line :last-n) 0)))
+      ;; Once all local operations are acknowledged, adopt the host's compact
+      ;; run representation.  While any are in flight, repaint the local doc.
+      (let ((doc (futon4a-together-from-runs (plist-get wire :runs))))
+        (setq tt-mirror--rga-line
+              (plist-put tt-mirror--rga-line :doc doc))
+        (setq tt-mirror--rga-line
+              (plist-put tt-mirror--rga-line :text
+                         (futon4a-together-text doc))))))
+    (tt-mirror--rga-restore t)
+    (tt-mirror--rga-maybe-request snapshot)))
 
 (defun tt-mirror--cancel-line-edit ()
   "Discard terminal-local prompt state and its pending timer."
@@ -1707,7 +1873,10 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror--line-edit-event (event)
   "Handle EVENT locally in an advertised prompt; return non-nil if owned."
   (let ((operation (tt-mirror--line-edit-operation event)))
-    (when (and tt-mirror-line-mode-enabled operation
+    (when (and tt-mirror-line-mode-enabled
+               (not (and tt-mirror-native-frame-enabled
+                         tt-mirror--rga-line-request))
+               operation
                ;; Do not replace a committed edit with a new one built from
                ;; the still-stale snapshot.  Let the ordinary numbered key
                ;; path handle input until this commit is acknowledged.
@@ -1720,6 +1889,147 @@ authoritative snapshot; reset the replacement origin and painted text from it."
           (tt-mirror--line-edit-flush t)
         (tt-mirror--line-edit-apply operation))
       t)))
+
+(defun tt-mirror--rga-transform (text point undo operation)
+  "Return (TEXT POINT UNDO) after applying local OPERATION."
+  (let ((old (cons text point)))
+    (pcase operation
+      (`(:insert . ,char)
+       (setq text (concat (substring text 0 point) (string char)
+                          (substring text point))
+             point (1+ point)))
+      (:delete-backward
+       (when (> point 0)
+         (setq text (concat (substring text 0 (1- point))
+                            (substring text point))
+               point (1- point))))
+      (:delete-forward
+       (when (< point (length text))
+         (setq text (concat (substring text 0 point)
+                            (substring text (1+ point))))))
+      (:kill-line
+       (when (< point (length text))
+         (kill-new (substring text point))
+         (setq text (substring text 0 point))))
+      (:backward (setq point (max 0 (1- point))))
+      (:forward (setq point (min (length text) (1+ point))))
+      (:beginning (setq point 0))
+      (:end (setq point (length text)))
+      (:backward-word
+       (setq point (tt-mirror--line-edit-move-word point -1 text)))
+      (:forward-word
+       (setq point (tt-mirror--line-edit-move-word point 1 text)))
+      (:delete-backward-word
+       (let ((before (tt-mirror--line-edit-move-word point -1 text)))
+         (setq text (concat (substring text 0 before) (substring text point))
+               point before)))
+      (:yank
+       (let ((yank (condition-case nil (current-kill 0 t) (error ""))))
+         (setq text (concat (substring text 0 point) yank (substring text point))
+               point (+ point (length yank)))))
+      (:undo
+       (when-let* ((prior (car undo)))
+         (setq text (car prior) point (cdr prior) undo (cdr undo)))))
+    (unless (or (eq operation :undo) (equal old (cons text point)))
+      (setq undo (cons old undo)))
+    (list text point undo)))
+
+(defun tt-mirror--rga-common-change (old new)
+  "Return (PREFIX OLD-END NEW-END) bounding OLD's and NEW's one changed run."
+  (let ((prefix 0) (old-end (length old)) (new-end (length new)))
+    (while (and (< prefix old-end) (< prefix new-end)
+                (= (aref old prefix) (aref new prefix)))
+      (setq prefix (1+ prefix)))
+    (while (and (> old-end prefix) (> new-end prefix)
+                (= (aref old (1- old-end)) (aref new (1- new-end))))
+      (setq old-end (1- old-end) new-end (1- new-end)))
+    (list prefix old-end new-end)))
+
+(defun tt-mirror--rga-send-op (op point)
+  "Apply OP locally and send it with POINT when the grant is live."
+  (let* ((state tt-mirror--rga-line)
+         (doc (if op (futon4a-together-apply-op (plist-get state :doc) op)
+                (plist-get state :doc)))
+         (number (and (not (plist-get state :conflict))
+                      tt-mirror--connected
+                      (tt-mirror--send-line-now
+                       "OP" (list :grant (plist-get state :id)
+                                  :point point :op op)))))
+    (setq tt-mirror--rga-line (plist-put state :doc doc))
+    (when number
+      (setq tt-mirror--rga-line
+            (plist-put tt-mirror--rga-line :last-n number)))
+    doc))
+
+(defun tt-mirror--rga-apply-operation (operation)
+  "Apply local line OPERATION and emit Together id operations in order."
+  (let* ((state tt-mirror--rga-line)
+         (old (plist-get state :text))
+         (result (tt-mirror--rga-transform
+                  old (plist-get state :point) (plist-get state :undo)
+                  operation))
+         (new (nth 0 result)) (point (nth 1 result))
+         (bounds (tt-mirror--rga-common-change old new))
+         (prefix (nth 0 bounds)) (old-end (nth 1 bounds))
+         (new-end (nth 2 bounds))
+         (doc (plist-get state :doc)))
+    (cond
+     ((and (= prefix old-end) (= prefix new-end))
+      (tt-mirror--rga-send-op nil point))
+     (t
+      (when (> old-end prefix)
+        (let ((op `((op . "delete")
+                    (ids . ,(cl-subseq (futon4a-together-ids doc)
+                                       prefix old-end)))))
+          (setq doc (tt-mirror--rga-send-op op (min point prefix)))))
+      (when (> new-end prefix)
+        (let* ((text (substring new prefix new-end))
+               (id (list tt-mirror--client-id
+                         (futon4a-together-next-counter doc)))
+               (after (futon4a-together-left-id-for-insert doc prefix))
+               (op `((op . "insert") (id . ,id) (after . ,after)
+                     (text . ,text)
+                     (attrs . ((author . ,tt-mirror--client-id))))))
+          (setq doc (tt-mirror--rga-send-op op point))))))
+    (setq tt-mirror--rga-line
+          (plist-put tt-mirror--rga-line :doc doc))
+    (setq tt-mirror--rga-line
+          (plist-put tt-mirror--rga-line :text new))
+    (setq tt-mirror--rga-line
+          (plist-put tt-mirror--rga-line :point point))
+    (setq tt-mirror--rga-line
+          (plist-put tt-mirror--rga-line :undo (nth 2 result)))
+    (tt-mirror--rga-restore)
+    t))
+
+(defun tt-mirror--rga-finish ()
+  "End the current live grant before an ordinary key is numbered."
+  (when (and tt-mirror--rga-line
+             (not (plist-get tt-mirror--rga-line :conflict))
+             (not (plist-get tt-mirror--rga-line :ending)))
+    (let ((number (tt-mirror--send-line-now
+                   "END" (list :grant (plist-get tt-mirror--rga-line :id)))))
+      (when number
+        (setq tt-mirror--rga-line
+              (plist-put tt-mirror--rga-line :ending number))))))
+
+(defun tt-mirror--rga-line-event (event)
+  "Handle EVENT under a native RGA line grant; return non-nil if consumed."
+  (when (and tt-mirror-line-mode-enabled tt-mirror--rga-line
+             (not (plist-get tt-mirror-last-snapshot :minibuffer-active))
+             (not (minibufferp (current-buffer)))
+             (equal (window-parameter (selected-window)
+                                      'tt-mirror-remote-window-id)
+                    (plist-get tt-mirror--rga-line :window)))
+    (let ((operation (tt-mirror--line-edit-operation event)))
+      (cond
+       ((and operation (not (eq operation :return)))
+        (tt-mirror--rga-apply-operation operation))
+       ((plist-get tt-mirror--rga-line :conflict)
+        ;; A conflict keeps editing keys local but never submits them.
+        (when operation
+          (tt-mirror--rga-apply-operation operation)))
+       (t (tt-mirror--rga-finish) nil)))))
 
 (defun tt-mirror--mouse-sequence (column row event)
   "Return xterm SGR bytes for EVENT at zero-based COLUMN and ROW."
@@ -1774,6 +2084,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
       (tt-mirror--mouse-event ev))
      ((memq (car-safe ev) '(touchscreen-begin touchscreen-update mouse-movement))
       nil)
+     ((tt-mirror--rga-line-event ev) t)
      ((tt-mirror-native-draft-event ev) t)
      ((tt-mirror--line-edit-event ev) t)
      (t (tt-mirror-send-event ev)))))
