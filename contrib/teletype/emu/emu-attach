@@ -3,6 +3,7 @@ set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
 teletype=$(cd "$here/.." && pwd)
+together=$(cd "$here/../../../../futon4a/lisp" && pwd)
 terminal_source=${TT_MIRROR_TERMINAL_SOURCE:-$teletype}
 root=${TT_MIRROR_EMU_ROOT:-/home/joe/storage/tt-mirror-emu}
 server=tt-mirror-emu-host
@@ -26,7 +27,8 @@ if ! emacsclient -s "$server" -e t >/dev/null 2>&1; then
   parity_args=()
   [[ $parity == 0 ]] || parity_args=(-l "$here/parity-host.el")
   TT_MIRROR_CACHE_DIRECTORY=$cache \
-    emacs -Q --daemon="$server" -l "$teletype/tt-mirror-host.el" \
+    emacs -Q --daemon="$server" -L "$together" \
+      -l "$teletype/tt-mirror-host.el" \
       "${parity_args[@]}" \
       --eval '(switch-to-buffer (get-buffer-create "*emu-mirror*"))' \
       --eval '(erase-buffer)' \

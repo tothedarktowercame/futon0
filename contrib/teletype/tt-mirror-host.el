@@ -44,6 +44,11 @@
                   (&optional terminal))
 (declare-function turn-off-xterm-mouse-tracking-on-terminal "xt-mouse"
                   (terminal))
+(declare-function futon4a-together-empty-document "futon4a-together")
+(declare-function futon4a-together-from-runs "futon4a-together" (runs))
+(declare-function futon4a-together-apply-op "futon4a-together" (doc op))
+(declare-function futon4a-together-text "futon4a-together" (doc))
+(declare-function futon4a-together-runs "futon4a-together" (doc))
 
 (defgroup tt-mirror nil
   "Show one Emacs frame inside another Emacs."
@@ -103,6 +108,16 @@
 (defvar tt-mirror--frame-ids nil "Identity alist for published frames.")
 (defvar tt-mirror--window-ids nil "Identity alist for published windows.")
 (defvar tt-mirror--buffer-ids nil "Identity alist for published buffers.")
+(defcustom tt-mirror-line-mode-enabled nil
+  "Non-nil permits the keyboard owner to request an RGA input-region grant.
+The feature remains experimental and off until the delayed-acknowledgement
+re-arm checks in `holes/E-tt-mirror-residual.md' pass."
+  :type 'boolean :group 'tt-mirror)
+(defvar tt-mirror--line-grant nil "The one active phone-owned input grant.")
+(defvar tt-mirror--line-ended nil
+  "Last ended line grant as (:client CLIENT :id ID :reason REASON).")
+(defvar tt-mirror--line-applying nil
+  "Dynamically non-nil while applying a granted Together operation.")
 
 (defun tt-mirror--protocol-id (object table prefix)
   "Return OBJECT's stable host-scoped id from TABLE, using PREFIX if new."
@@ -149,6 +164,9 @@
                                   client-id)))
                     tt-mirror--clients)
     (user-error "No authenticated tt-mirror client %s" client-id))
+  (when (and tt-mirror--line-grant
+             (not (equal client-id (plist-get tt-mirror--line-grant :client))))
+    (tt-mirror--line-end 'keyboard-transferred))
   (setq tt-mirror--keyboard-owner client-id
         tt-mirror--keyboard-requests
         (delete client-id tt-mirror--keyboard-requests))
@@ -713,6 +731,121 @@ in ordinary snapshots."
       (goto-char (window-point window))
       (tt-mirror--input-region))))
 
+(defun tt-mirror--line-window (id)
+  "Return the live projected window named ID, or nil."
+  (let ((window (car (rassoc id tt-mirror--window-ids))))
+    (and (window-live-p window) window)))
+
+(defun tt-mirror--line-end (reason)
+  "End the current line grant for REASON and return non-nil when one existed."
+  (when tt-mirror--line-grant
+    (let ((grant tt-mirror--line-grant))
+      (setq tt-mirror--line-ended
+            (list :client (plist-get grant :client)
+                  :id (plist-get grant :id) :reason reason)
+            tt-mirror--line-grant nil)
+      (set-marker (plist-get grant :start) nil)
+      (set-marker (plist-get grant :end) nil)
+      t)))
+
+(defun tt-mirror--line-before-change (beg end)
+  "End a grant before an unowned host change from BEG to END intersects it."
+  (when (and tt-mirror--line-grant (not tt-mirror--line-applying)
+             (eq (current-buffer) (plist-get tt-mirror--line-grant :buffer)))
+    (let ((start (marker-position (plist-get tt-mirror--line-grant :start)))
+          (finish (marker-position (plist-get tt-mirror--line-grant :end))))
+      ;; Insertions exactly at either boundary compete for the same region.
+      (when (and start finish (<= beg finish) (>= end start))
+        (tt-mirror--line-end 'host-edit)))))
+
+(defun tt-mirror--line-seed-document (text)
+  "Return a Together document seeded from TEXT with stable host ids."
+  (unless (require 'futon4a-together nil t)
+    (error "tt-mirror line mode needs futon4a-together on load-path"))
+  (if (string-empty-p text) (futon4a-together-empty-document)
+    (futon4a-together-from-runs
+     `(((id . ("host" 1)) (text . ,text)
+        (attrs . ((author . "host"))) (deleted . nil))))))
+
+(defun tt-mirror--line-begin (client payload)
+  "Grant CLIENT the input region described by PAYLOAD, or return nil."
+  (let* ((window-id (plist-get payload :window))
+         (revision (plist-get payload :revision))
+         (window (and (stringp window-id) (tt-mirror--line-window window-id)))
+         (region (and window (tt-mirror--window-input-region window))))
+    (when (and tt-mirror-line-mode-enabled
+               (equal client tt-mirror--keyboard-owner)
+               (stringp revision) region
+               (equal revision (plist-get region :revision)))
+      (tt-mirror--line-end 'replaced)
+      (let* ((buffer (window-buffer window))
+             ;; The control filter need not run with WINDOW's buffer current.
+             (start (set-marker (make-marker)
+                                (plist-get region :start) buffer))
+             (end (let ((marker (make-marker)))
+                    (set-marker-insertion-type marker t)
+                    (set-marker marker (plist-get region :end) buffer)))
+             (id (secure-hash 'sha1
+                              (format "%s:%s:%s:%s" client window-id revision
+                                      (float-time)))))
+        (setq tt-mirror--line-ended nil
+              tt-mirror--line-grant
+              (list :id id :client client :window-id window-id :buffer buffer
+                    :start start :end end
+                    :doc (tt-mirror--line-seed-document
+                          (plist-get region :text))))
+        id))))
+
+(defun tt-mirror--line-apply (client payload)
+  "Apply CLIENT's Together operation in PAYLOAD to its grant."
+  (let ((grant tt-mirror--line-grant))
+    (when (and grant (equal client (plist-get grant :client))
+               (equal (plist-get payload :grant) (plist-get grant :id)))
+      (let* ((old-doc (plist-get grant :doc))
+             (new-doc (futon4a-together-apply-op old-doc
+                                                  (plist-get payload :op)))
+             (text (futon4a-together-text new-doc))
+             (point (plist-get payload :point))
+             (buffer (plist-get grant :buffer))
+             (start (plist-get grant :start))
+             (end (plist-get grant :end))
+             (window (tt-mirror--line-window (plist-get grant :window-id))))
+        (unless (and (integerp point) (<= 0 point (length text)))
+          (signal 'futon4a-together-error (list :invalid-point)))
+        (when (and (buffer-live-p buffer) (marker-position start)
+                   (marker-position end) window)
+          (with-current-buffer buffer
+            (let ((tt-mirror--line-applying t)
+                  (inhibit-read-only t))
+              (save-excursion
+                (replace-region-contents start end (lambda () text))
+                (set-marker end (+ (marker-position start) (length text))))))
+          (set-window-point window (+ (marker-position start) point))
+          (plist-put grant :doc new-doc)
+          t)))))
+
+(defun tt-mirror--line-wire-grant (client)
+  "Return CLIENT's public line grant, with no buffers or markers."
+  (let ((grant tt-mirror--line-grant))
+    (when (and grant (equal client (plist-get grant :client)))
+      (list :id (plist-get grant :id)
+            :window (plist-get grant :window-id)
+            :runs (futon4a-together-runs (plist-get grant :doc))))))
+
+(defun tt-mirror--line-check-live ()
+  "End a grant whose owner, window, buffer, or markers have disappeared."
+  (when tt-mirror--line-grant
+    (let* ((grant tt-mirror--line-grant)
+           (window (tt-mirror--line-window (plist-get grant :window-id))))
+      (unless (and (equal (plist-get grant :client) tt-mirror--keyboard-owner)
+                   window
+                   (eq (window-frame window) tt-mirror--frame)
+                   (eq (window-buffer window) (plist-get grant :buffer))
+                   (buffer-live-p (plist-get grant :buffer))
+                   (marker-position (plist-get grant :start))
+                   (marker-position (plist-get grant :end)))
+        (tt-mirror--line-end 'context-lost)))))
+
 (defconst tt-mirror--predictable-bindings
   `((,(aref (kbd "DEL") 0) :backward-delete
      backward-delete-char-untabify backward-delete-char delete-backward-char)
@@ -897,7 +1030,15 @@ not reach it."
 
 (defun tt-mirror--client-snapshot (proc snapshot)
   "Return SNAPSHOT with PROC's executed key number."
-  (append snapshot (list :acked (or (process-get proc 'tt-mirror-key-acked) 0))))
+  (let* ((client (process-get proc 'tt-mirror-client-id))
+         (grant (tt-mirror--line-wire-grant client))
+         (ended (and tt-mirror--line-ended
+                     (equal client (plist-get tt-mirror--line-ended :client))
+                     (list :id (plist-get tt-mirror--line-ended :id)
+                           :reason (plist-get tt-mirror--line-ended :reason)))))
+    (append snapshot
+            (list :acked (or (process-get proc 'tt-mirror-key-acked) 0)
+                  :line-grant grant :line-grant-ended ended))))
 
 (defun tt-mirror--plist-delta (old new &optional rows)
   "Return changed properties from plist OLD to NEW.
@@ -1061,6 +1202,7 @@ for the heartbeat's answer before its snapshot could go."
 (defun tt-mirror--tick-1 ()
   "Offer the latest snapshot to clients and enforce client liveness."
   (when (and tt-mirror--clients (frame-live-p tt-mirror--frame))
+    (tt-mirror--line-check-live)
     ;; phoneclient publishes only after write(2) completes; a very fast Emacs
     ;; command can reach post-command-hook just before the atomic rename.  The
     ;; delayed tick closes that race, under the same complete-input guard.
@@ -1178,6 +1320,7 @@ continues to describe the last completed command in a timer."
       (when (timerp timer) (cancel-timer timer)))
     (when (equal (process-get proc 'tt-mirror-client-id)
                  tt-mirror--keyboard-owner)
+      (tt-mirror--line-end 'owner-disconnected)
       (setq tt-mirror--keyboard-owner nil)
       (message "tt-mirror: keyboard owner disconnected; grant a viewer explicitly"))
     (setq tt-mirror--clients (delq proc tt-mirror--clients))))
@@ -1237,6 +1380,7 @@ ARGS are the ordinary optional arguments to `browse-url'."
     (advice-add 'suspend-tty :around #'tt-mirror--suspend))
   (add-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (add-hook 'post-command-hook #'tt-mirror--after-command)
+  (add-hook 'before-change-functions #'tt-mirror--line-before-change)
   (setq tt-mirror-host-mode t)
   tt-mirror--server)
 
@@ -1268,6 +1412,8 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
     (advice-remove 'suspend-tty #'tt-mirror--suspend))
   (remove-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
+  (remove-hook 'before-change-functions #'tt-mirror--line-before-change)
+  (tt-mirror--line-end 'host-stopped)
   ;; Tell each terminal this is deliberate, so it detaches instead of
   ;; reconnecting to nothing (2026-12-14: run from the phone itself, the
   ;; stop left the phone retrying with its keys going nowhere).
@@ -1280,7 +1426,8 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
         tt-mirror--token nil tt-mirror--token-file nil
         tt-mirror--ack-refresh-pending nil
-        tt-mirror--keyboard-owner nil tt-mirror--keyboard-requests nil))
+        tt-mirror--keyboard-owner nil tt-mirror--keyboard-requests nil
+        tt-mirror--line-ended nil))
 
 (defun tt-mirror-stop ()
   "Stop serving and stop an owned `phoneclient', if any."
@@ -1458,6 +1605,55 @@ phoneclient closes it when its bounded key queue overflows."
              (parts (split-string line " " t)))
         (setq buffer (substring buffer (match-end 0)))
         (cond
+         ((and (= (length parts) 5) (equal (car parts) "LINE")
+               (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'" (nth 1 parts))
+               (string-match-p "\\`[1-9][0-9]*\\'" (nth 2 parts))
+               (member (nth 3 parts) '("BEGIN" "OP" "END"))
+               (<= (length (nth 4 parts)) 131072)
+               (string-match-p "\\`\\(?:[[:xdigit:]]\\{2\\}\\)+\\'"
+                               (nth 4 parts)))
+          (let* ((client-id (downcase (nth 1 parts)))
+                 (number (string-to-number (nth 2 parts)))
+                 (kind (nth 3 parts))
+                 (decoded (decode-coding-string
+                           (apply #'unibyte-string
+                                  (cl-loop for i from 0
+                                           below (length (nth 4 parts)) by 2
+                                           collect (string-to-number
+                                                    (substring (nth 4 parts)
+                                                               i (+ i 2)) 16)))
+                           'utf-8))
+                 (read-result (let ((read-circle nil))
+                                (condition-case nil
+                                    (read-from-string decoded)
+                                  (error nil))))
+                 (payload (and read-result
+                               (= (cdr read-result) (length decoded))
+                               (car read-result)))
+                 (status
+                  (condition-case nil
+                      (cond
+                       ((not (listp payload)) "REFUSED")
+                       ((equal kind "BEGIN")
+                        (if (tt-mirror--line-begin client-id payload)
+                            "GRANTED" "REFUSED"))
+                       ((equal kind "OP")
+                        (if (tt-mirror--line-apply client-id payload)
+                            "APPLIED" "REFUSED"))
+                       ((and tt-mirror--line-grant
+                             (equal client-id
+                                    (plist-get tt-mirror--line-grant :client))
+                             (equal (plist-get payload :grant)
+                                    (plist-get tt-mirror--line-grant :id)))
+                        (tt-mirror--line-end 'client-ended)
+                        "ENDED")
+                       (t "REFUSED"))
+                    (error "REFUSED"))))
+            ;; Refusal is ordered and acknowledged too: a malformed/stale
+            ;; operation cannot swallow the ordinary keys behind it.
+            (process-send-string proc
+                                 (format "LINEDONE %s %d %s\n"
+                                         client-id number status))))
          ((and (= (length parts) 4) (equal (car parts) "SELECT")
                    (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'" (nth 1 parts))
                    (string-match-p "\\`[1-9][0-9]*\\'" (nth 2 parts))
