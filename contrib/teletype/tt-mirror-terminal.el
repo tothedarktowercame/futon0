@@ -1533,6 +1533,52 @@ line kept capturing every editing key, and on phone1 no key reached Zone)."
        (= (- pos (save-excursion (goto-char pos) (line-beginning-position)))
           gutter)))
 
+;; Agent REPLs on Zone (agent-chat with `agent-chat-hide-markup') hide the
+;; `*' and `\=`' of markdown emphasis in the input line and show the text in
+;; italic, bold or code faces.  The host's screen rows then hold fewer
+;; characters than the line, so the locator could not find a line containing
+;; *shell* and painted nothing, and the locally painted line showed the stars
+;; and no italics (Joe, phone2, 2026-12-21).  The locator skips delimiters the
+;; host hides, and once it has had to, the painted line is decorated the same
+;; way as agent-chat does.
+(defconst tt-mirror--rga-markup-delimiters '(?* ?`)
+  "Characters the host may hide in a granted line.")
+
+(defvar tt-mirror--rga-markup-seen nil
+  "Non-nil when the last locate skipped a delimiter the host hides.")
+
+(defun tt-mirror--rga-decorate (start end)
+  "Show markdown emphasis between START and END as agent-chat does on Zone.
+Hide the delimiters with an empty `display' and apply the faces.  The
+patterns are agent-chat's: **bold**, *italic* (not touching another star),
+and `code`."
+  (let ((inhibit-read-only t)
+        (from (max (point-min) (1- start)))
+        (to (min (point-max) (1+ end))))
+    (remove-text-properties start end '(display nil face nil))
+    (save-excursion
+      (goto-char from)
+      (while (re-search-forward "\\(\\*\\*\\)\\([^*]+?\\)\\(\\*\\*\\)" to t)
+        (put-text-property (match-beginning 1) (match-end 1) 'display "")
+        (put-text-property (match-beginning 3) (match-end 3) 'display "")
+        (put-text-property (match-beginning 2) (match-end 2) 'face 'bold))
+      (goto-char from)
+      (while (re-search-forward "\\([^*]\\*\\)\\([^*\n]+?\\)\\(\\*[^*]\\)" to t)
+        (unless (eq (char-before (match-beginning 1)) ?*)
+          (put-text-property (1- (match-end 1)) (match-end 1) 'display "")
+          (put-text-property (match-beginning 3) (1+ (match-beginning 3))
+                             'display "")
+          (put-text-property (match-beginning 2) (match-end 2) 'face 'italic))
+        (goto-char (1- (match-end 0))))
+      (goto-char from)
+      (while (re-search-forward "\\(`\\)\\([^`\n]+?\\)\\(`\\)" to t)
+        (unless (or (eq (char-before (match-beginning 1)) ?`)
+                    (eq (char-after (match-end 3)) ?`))
+          (put-text-property (match-beginning 1) (match-end 1) 'display "")
+          (put-text-property (match-beginning 3) (match-end 3) 'display "")
+          (put-text-property (match-beginning 2) (match-end 2)
+                             'face '(:background "#3a3a3a" :foreground "#a9dc76")))))))
+
 (defun tt-mirror--rga-locate-text (window text point)
   "Return (START . END) of TEXT in WINDOW's projection, or nil.
 WINDOW's point stands POINT characters into TEXT, as the host drew it.  The
@@ -1573,6 +1619,9 @@ one character per row break: phone2 showed \"MyMy one sentence\"."
                    (save-excursion (goto-char p) (eolp)))
               ;; A trailing space the row does not show.
               (setq i (1- i)))
+             ((memq c tt-mirror--rga-markup-delimiters)
+              ;; A markdown delimiter the host hides (agent-chat REPLs).
+              (setq tt-mirror--rga-markup-seen t i (1- i)))
              (t (throw 'fail nil)))))
         (let ((start p) (j 0))
           ;; Forward over the whole of TEXT to its end.
@@ -1594,6 +1643,8 @@ one character per row break: phone2 showed \"MyMy one sentence\"."
                   (setq j (1+ j))))
                ((and (memq c '(?\s ?\t)) (= p (point-max)))
                 (setq j (1+ j)))
+               ((memq c tt-mirror--rga-markup-delimiters)
+                (setq tt-mirror--rga-markup-seen t j (1+ j)))
                (t (throw 'fail nil)))))
           (cons start p))))))
 
@@ -1620,9 +1671,14 @@ other, and when neither text is in the buffer nothing is painted."
               (region (tt-mirror--rga-region
                        tt-mirror-last-snapshot (plist-get state :window))))
     (let* ((host (lambda ()
-                   (tt-mirror--rga-locate-text
-                    window (or (plist-get region :text) "")
-                    (or (plist-get region :point) 0))))
+                   (let* ((tt-mirror--rga-markup-seen nil)
+                          (found (tt-mirror--rga-locate-text
+                                  window (or (plist-get region :text) "")
+                                  (or (plist-get region :point) 0))))
+                     (when (and found tt-mirror--rga-markup-seen)
+                       (setq tt-mirror--rga-line
+                             (plist-put tt-mirror--rga-line :markup t)))
+                     found)))
            (span (if fresh-snapshot
                      (or (funcall host)
                          (tt-mirror--rga-painted-span buffer state))
@@ -1637,6 +1693,8 @@ other, and when neither text is in the buffer nothing is painted."
             (delete-region start (cdr span))
             (goto-char start)
             (insert text)
+            (when (plist-get tt-mirror--rga-line :markup)
+              (tt-mirror--rga-decorate start (point)))
             (when (plist-get state :conflict)
               (add-text-properties start (point) '(face error)))
             (goto-char (+ start point))
@@ -2216,6 +2274,8 @@ authoritative snapshot; reset the replacement origin and painted text from it."
             (delete-region (+ start prefix) (+ start old-end))
             (goto-char (+ start prefix))
             (insert (substring new prefix new-end)))
+          (when (plist-get state :markup)
+            (tt-mirror--rga-decorate start (+ start (length new))))
           (when (plist-get state :conflict)
             (add-text-properties start (+ start (length new)) '(face error)))
           (set-window-point window (+ start point))

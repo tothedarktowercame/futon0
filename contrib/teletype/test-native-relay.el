@@ -1523,6 +1523,34 @@
                         :point 18))))
     (should (equal (car result) "> My one sentenceis!"))))
 
+(ert-deftest tt-mirror-rga-restore-finds-a-line-with-hidden-stars ()
+  ;; An agent-chat REPL hides the stars of *shell*, so Zone's screen row
+  ;; reads "go to shell now" while the line is "go to *shell* now" (Joe,
+  ;; phone2, 2026-12-21: typing *shell* made line mode glitch).
+  (let* ((contents "> go to shell now")
+         (result (tt-mirror-test--restore-in
+                  contents (1+ (length contents))
+                  '(:text "go to *shell* now" :point 17)
+                  (list :id "g" :window "w" :text "go to *shell* now!"
+                        :point 18))))
+    (should (equal (car result) "> go to *shell* now!"))))
+
+(ert-deftest tt-mirror-rga-decorate-matches-agent-chat ()
+  (with-temp-buffer
+    (insert "> see *shell* and **this** and `code` and 2*3")
+    (tt-mirror--rga-decorate 3 (point-max))
+    (goto-char (point-min))
+    (search-forward "shell")
+    (should (eq (get-text-property (1- (point)) 'face) 'italic))
+    (should (equal (get-text-property (point) 'display) ""))
+    (should (equal (get-text-property (- (point) 6) 'display) ""))
+    (search-forward "this")
+    (should (eq (get-text-property (1- (point)) 'face) 'bold))
+    (search-forward "code")
+    (should (get-text-property (1- (point)) 'face))
+    (search-forward "2*3")
+    (should-not (get-text-property (- (point) 2) 'display))))
+
 (ert-deftest tt-mirror-rga-restore-skips-the-line-number-gutter ()
   (let* ((contents "  1 > My one\n    sentence")
          (result (tt-mirror-test--restore-in
