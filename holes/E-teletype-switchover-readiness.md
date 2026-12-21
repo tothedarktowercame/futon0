@@ -25,7 +25,7 @@ owner edits their own rows.
 | MAP Q8 | count teletype and mosh use from now on | claude-70 | | open |
 | F1-F6 | host frame registry, attach, phone commands, voice switch, dictation follows frame, agent frames | claude-70 | Codex Sol seats, one packet each | after F0 |
 | G1 | emoji legible | claude-69 | | open |
-| G2 | echo outside a grant, mosh baseline | claude-69 | | open |
+| G2 | echo outside a grant, mosh baseline | claude-69 | | open. Phone2 fixes 2026-12-21: backspace key cbf19949, wrapped-line locate 808df57e + c559c438, one-line scroll (no recentre) fa9d0d33; font keys C-M--/+ 9e8c5718 |
 | G3 | touch: drag, long press, completion taps | claude-69 | | open |
 | G4 | slow first minibuffer keys; host stalls | claude-69 | | open |
 | G5 | network change without lost text | claude-69 | | open |
