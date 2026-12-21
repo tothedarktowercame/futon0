@@ -257,7 +257,7 @@ changed or dropped as the log reaches them.
 
 | When | What Joe hit (his words) | Answers / creates | Decision |
 |---|---|---|---|
-| | | | |
+| 2026-12-21 | "you use phone1 for your testing and I use phone2 ... whether two teletypes can connect to the one port or not" | Answers part of Q3/Q4.  Two phones *can* connect to one host port (README-teletype "Several viewers"; `tt-mirror-host.el:1913-1918`), but they share the one mirrored frame (F36): same windows, same buffer, one keyboard lease.  The first client holds the keyboard; the other is a viewer and must `tt-mirror-request-keyboard`, then someone on Zone runs `tt-mirror-grant-keyboard`; if the owner disconnects nobody holds it until a grant (`:1386-1391`).  So agent tests on phone1 against port 7097 would type into the frame Joe is using from phone2.  Creates D4 (below). | Near term: agents test phone1 against their own host (D4), never against 7097 while Joe is attached.  Phone roles: phone2 is Joe's, phone1 is the agents' test phone (Joe, 2026-12-21; reverses the 2026-12-20 cutover that made phone1 Joe's primary).  Longer term the F packets remove the conflict: each phone attaches to its own frame (F1/F2), and the keyboard lease belongs to a frame, not to the whole host (added to F2).  Phone2 needs D3 (line mode) before Joe works there. |
 
 ### Capability Preservation Matrix (donor: Termux + mosh + tmux + tty Emacs)
 
@@ -287,7 +287,7 @@ switch its projection to another host frame without reconnecting.
 Acceptance (emulator): attach to frame A, type, switch to B, type, switch back
 to A: host readback shows each text in its own frame; the phone's window tree
 after each switch equals the host's; a failed switch leaves the previous
-projection intact (D2c rollback); on a phone with line mode, a switch ends
+projection intact (D2c rollback); two phones attached to different frames each hold their own keyboard lease; on a phone with line mode, a switch ends
 any open grant first, so rollback cannot leave a dangling grant (same class
 as `8add8b89`).
 
@@ -361,6 +361,14 @@ the voxmic files (`bin/voxrec` built by `voxterm/android/build.sh`,
 **D2 host in Joe's main Emacs** at the version that passes F and G.  Today it
 loads from a storage copy (`~/storage/tt-mirror-deploy/3ca5edb8/`); D2 decides
 one deploy path, and F packets are tested against that same host.
+
+**D4 an agent test host.**  A second Emacs daemon on Zone serving teletype on
+its own port (not 7097), loading the same host files Joe's Emacs loads, with
+its own REPL buffers for test typing.  Phone1 attaches to it for agent tests,
+including claude-69's harness, which today types into Joe's Emacs
+(`~/storage/phone1-linemode-test-20261220/run-phone.sh:2`).  Acceptance:
+phone1 connected to the test host while phone2 is attached to 7097; a harness
+run changes nothing in Joe's Emacs.
 
 **D3 phone2 catches up**: the same site-lisp set as phone1, with
 `SOURCES.txt`, after Joe allows a restart of phone2's Emacs.
