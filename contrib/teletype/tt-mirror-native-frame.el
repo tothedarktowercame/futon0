@@ -255,6 +255,27 @@ PREVIOUS-LEAVES is the registry from before the successful update."
                              buffer)
         buffer)))
 
+;; While a projection is attached the phone's own Emacs must not resize the
+;; minibuffer window.  Each key typed on the phone runs a local command that
+;; clears the echo area, and with `resize-mini-windows' non-nil that shrank
+;; the projected Vertico list to one row until the next redraw grew it back:
+;; one bounce per C-n (emulator, 2026-12-21).  The height is set explicitly
+;; from the snapshot below, so automatic resizing is off until detach.
+(defvar tt-mirror-native--saved-resize-mini-windows 'unset
+  "Value of `resize-mini-windows' before a projection turned it off.")
+
+(defun tt-mirror-native--hold-mini-window-size ()
+  "Turn off automatic minibuffer resizing, remembering the old value."
+  (when (eq tt-mirror-native--saved-resize-mini-windows 'unset)
+    (setq tt-mirror-native--saved-resize-mini-windows resize-mini-windows))
+  (setq resize-mini-windows nil))
+
+(defun tt-mirror-native--release-mini-window-size ()
+  "Restore `resize-mini-windows' as it was before the projection."
+  (unless (eq tt-mirror-native--saved-resize-mini-windows 'unset)
+    (setq resize-mini-windows tt-mirror-native--saved-resize-mini-windows
+          tt-mirror-native--saved-resize-mini-windows 'unset)))
+
 (defun tt-mirror-native--draw-minibuffer (frame snapshot)
   "Draw SNAPSHOT's bottom-area object in FRAME's real minibuffer window."
   (let* ((window (minibuffer-window frame))
@@ -267,6 +288,7 @@ PREVIOUS-LEAVES is the registry from before the successful update."
          (rows text-rows)
          (point (and (plist-get snapshot :minibuffer-selected)
                      (plist-get snapshot :minibuffer-point))))
+    (tt-mirror-native--hold-mini-window-size)
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
@@ -477,6 +499,7 @@ projection-buffer changes are rolled back together if embodiment fails."
     (set-frame-parameter frame 'tt-mirror-projection-selected-window-id nil)
     (set-frame-parameter frame 'tt-mirror-projection-minibuffer-buffer nil)
     (set-frame-parameter frame 'tt-mirror-saved-minibuffer-buffer nil)
+    (tt-mirror-native--release-mini-window-size)
     frame))
 
 (provide 'tt-mirror-native-frame)

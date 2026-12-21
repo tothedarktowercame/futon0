@@ -105,6 +105,20 @@
           (should (= (face-attribute 'default :height nil t) 100)))
       (set-face-attribute 'default nil :height (if (integerp old) old 100)))))
 
+(ert-deftest tt-mirror-native-projection-holds-mini-window-size ()
+  ;; A local key clears the echo area; with automatic resizing on, that
+  ;; shrank the projected Vertico list to one row on every C-n.
+  (let ((resize-mini-windows 'grow-only)
+        (tt-mirror-native--saved-resize-mini-windows 'unset)
+        (frame (selected-frame)))
+    (tt-mirror-native--draw-minibuffer
+     frame (list :host-id "h" :frame-id "f" :minibuffer "prompt"
+                 :minibuffer-active t))
+    (should-not resize-mini-windows)
+    (tt-mirror-native-detach-frame frame)
+    (should (eq resize-mini-windows 'grow-only))
+    (should (eq tt-mirror-native--saved-resize-mini-windows 'unset))))
+
 (ert-deftest tt-mirror-local-status-does-not-cover-host-minibuffer ()
   (let ((tt-mirror-last-snapshot '(:minibuffer-active t))
         (tt-mirror--local-status nil)
