@@ -2526,6 +2526,32 @@ host frame, so send `C-x 1' there instead."
         (tt-mirror--rga-line-event (aref keys 0)))
       (mapc #'tt-mirror-send-event (append keys nil)))))
 
+;; Termux grows and shrinks its font with Ctrl+Alt+plus and Ctrl+Alt+minus.
+;; Joe (2026-12-21) wants the same keys, scaling the whole phone frame,
+;; mode line included, not one buffer as `text-scale-adjust' does.  The
+;; resize changes the window's columns and lines, so the usual
+;; `window-size-change-functions' hook sends the new SIZE to the host.
+(defcustom tt-mirror-font-scale-step 1.1
+  "Factor by which `tt-mirror-font-larger' grows the phone's default face."
+  :type 'number :group 'tt-mirror)
+
+(defun tt-mirror--font-scale (factor)
+  "Scale the phone's default face height by FACTOR, globally."
+  (let* ((old (face-attribute 'default :height nil t))
+         (new (max 60 (round (* (if (integerp old) old 100) factor)))))
+    (set-face-attribute 'default nil :height new)
+    (message "tt-mirror: font %d" new)))
+
+(defun tt-mirror-font-larger ()
+  "Grow the font on the phone (all frames and the mode line); not sent to Zone."
+  (interactive)
+  (tt-mirror--font-scale tt-mirror-font-scale-step))
+
+(defun tt-mirror-font-smaller ()
+  "Shrink the font on the phone (all frames and the mode line); not sent to Zone."
+  (interactive)
+  (tt-mirror--font-scale (/ 1.0 tt-mirror-font-scale-step)))
+
 (defvar tt-mirror-native-input-mode-map
   (let ((map (make-sparse-keymap))
         (remote-prefix (make-sparse-keymap))
@@ -2555,7 +2581,16 @@ host frame, so send `C-x 1' there instead."
     (define-key map (kbd "C-x") remote-prefix)
     (define-key map (kbd "C-c") c-c-prefix)
     (define-key map (kbd "C-h") remote-prefix)
-    (define-key map (kbd "ESC") remote-prefix)
+    ;; ESC gets its own map so that the font keys (C-M-- is ESC C--) stay
+    ;; local without also catching C-x C-- or C-h C--.  C-M-<digit> is left
+    ;; free for frame selection (F3).
+    (let ((esc-prefix (make-sparse-keymap)))
+      (set-keymap-parent esc-prefix remote-prefix)
+      (define-key esc-prefix (kbd "C--") #'tt-mirror-font-smaller)
+      (define-key esc-prefix (kbd "C-_") #'tt-mirror-font-smaller)
+      (define-key esc-prefix (kbd "C-=") #'tt-mirror-font-larger)
+      (define-key esc-prefix (kbd "C-+") #'tt-mirror-font-larger)
+      (define-key map (kbd "ESC") esc-prefix))
     map)
   "Remote command map for native projection leaf buffers.")
 

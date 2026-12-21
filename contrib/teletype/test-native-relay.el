@@ -81,6 +81,30 @@
       (should (> scroll-conservatively 100))
       (should (= scroll-margin 0)))))
 
+(ert-deftest tt-mirror-native-font-keys-stay-local ()
+  ;; C-M-- and C-M-+ scale the phone's font (as in Termux); C-x C-- and
+  ;; C-M-<digit> still go to Zone.
+  (let ((map tt-mirror-native-input-mode-map))
+    (should (eq (lookup-key map (vector (logior ?- ?\C-\0 ?\M-\0)))
+                #'tt-mirror-font-smaller))
+    (should (eq (lookup-key map (kbd "C-M-="))  #'tt-mirror-font-larger))
+    (should (eq (lookup-key map (kbd "C-M-+"))  #'tt-mirror-font-larger))
+    ;; These fall through to the prefix maps' [t] default, which sends them.
+    (dolist (keys (list (kbd "C-x C--") (kbd "C-h C--") (kbd "C-M-1")))
+      (should-not (memq (lookup-key map keys)
+                        '(tt-mirror-font-smaller tt-mirror-font-larger))))))
+
+(ert-deftest tt-mirror-font-scale-is-global ()
+  (let ((old (face-attribute 'default :height nil t)))
+    (unwind-protect
+        (progn
+          (set-face-attribute 'default nil :height 100)
+          (tt-mirror-font-larger)
+          (should (= (face-attribute 'default :height nil t) 110))
+          (tt-mirror-font-smaller)
+          (should (= (face-attribute 'default :height nil t) 100)))
+      (set-face-attribute 'default nil :height (if (integerp old) old 100)))))
+
 (ert-deftest tt-mirror-local-status-does-not-cover-host-minibuffer ()
   (let ((tt-mirror-last-snapshot '(:minibuffer-active t))
         (tt-mirror--local-status nil)
