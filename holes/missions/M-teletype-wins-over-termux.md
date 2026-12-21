@@ -369,6 +369,14 @@ including claude-69's harness, which today types into Joe's Emacs
 (`~/storage/phone1-linemode-test-20261220/run-phone.sh:2`).  Acceptance:
 phone1 connected to the test host while phone2 is attached to 7097; a harness
 run changes nothing in Joe's Emacs.
+State 2026-12-21: running.  Emacs daemon `tt-agent-test` (`emacs -Q`, user
+unit `tt-agent-test-host`, MemoryMax 4G, transient: gone after a reboot),
+host files from `~/storage/tt-mirror-deploy/3ca5edb8/` (sha1 of
+`tt-mirror-host.el` equal to the copy Joe's Emacs loads), `futon4a-together`
+from `~/code/futon4a` at `d25b3c0`, port 7197 (local), cache
+`~/.cache/tt-mirror-agent-test`, frame `*agent-test*`.  Phone side:
+`(setq tt-mirror-remote-cache-directory "/home/joe/.cache/tt-mirror-agent-test")`
+then `(tt-mirror-start 7197)`.  Stop: `systemctl --user stop tt-agent-test-host`.
 
 **D3 phone2 catches up**: the same site-lisp set as phone1, with
 `SOURCES.txt`, after Joe allows a restart of phone2's Emacs.
