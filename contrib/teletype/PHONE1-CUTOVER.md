@@ -131,6 +131,13 @@ Then, on the phone:
    `init.el` adapted from `phone2-init.el` with its `site-lisp/`
    (tt-mirror-terminal, dramaturge-capture, emacs-extra-keys) copied from
    Phone2.  Phone2 was checked on 2026-12-20 to run exactly the staged APKs.
+6. Copy `DejaVuSansMono.ttf`, `DroidSansFallbackFull.ttf` and
+   `SymbolsNerdFontMono-Regular.ttf` from `~/storage/tt-mirror-emu/fonts/` to
+   `/data/data/org.gnu.emacs/files/fonts/`, then restart Emacs (fonts are read
+   only at startup).  Android's system fonts have no box-drawing glyphs, so
+   without this the REPL separator `─` (U+2500) shows as hex boxes; Emacs
+   falls back to DejaVu Sans Mono for it with no init config.  Found on phone2
+   2026-12-21; the emulator already had these fonts, so tests there missed it.
 
 ## Phase 4: acceptance before tt-mirror
 
