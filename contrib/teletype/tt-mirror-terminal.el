@@ -1527,30 +1527,105 @@ line kept capturing every editing key, and on phone1 no key reached Zone)."
                            tt-mirror-lost-lines-buffer)
                  "")))))
 
+(defun tt-mirror--rga-row-break-before-p (pos gutter)
+  "Non-nil when POS starts a projected row, after its GUTTER, below another row."
+  (and (> (line-beginning-position) (point-min))
+       (= (- pos (save-excursion (goto-char pos) (line-beginning-position)))
+          gutter)))
+
+(defun tt-mirror--rga-locate-text (window text point)
+  "Return (START . END) of TEXT in WINDOW's projection, or nil.
+WINDOW's point stands POINT characters into TEXT, as the host drew it.  The
+projection joins the host's screen rows with newlines, each row after its
+line-number gutter, and a row break at a word-wrap drops the space there; all
+of these are skipped.  Every other character must match TEXT, so a buffer that
+does not hold TEXT (not yet redrawn, or drawn differently) gives nil, and the
+caller paints nothing rather than paint at a guessed offset.  Before
+2026-12-21 the start was taken as window point minus POINT, which is short by
+one character per row break: phone2 showed \"MyMy one sentence\"."
+  (with-current-buffer (window-buffer window)
+    (let* ((gutter (or (plist-get tt-mirror-native--payload :line-number-width) 0))
+           (p (window-point window))
+           (i (min point (length text)))
+           (n (length text)))
+      (catch 'fail
+        ;; Backward from the cursor to the start of TEXT.
+        (while (> i 0)
+          (let ((c (aref text (1- i))))
+            (cond
+             ;; A row break first: otherwise a space in TEXT matches the
+             ;; next row's gutter.
+             ((and (not (eq c ?\n))
+                   (save-excursion
+                     (goto-char p)
+                     (tt-mirror--rga-row-break-before-p p gutter)))
+              (setq p (save-excursion (goto-char p)
+                                      (1- (line-beginning-position))))
+              (when (and (memq c '(?\s ?\t)) (not (eq (char-before p) c)))
+                (setq i (1- i))))
+             ((and (> p (point-min)) (eq (char-before p) c))
+              (setq p (1- p) i (1- i)))
+             ((and (memq c '(?\s ?\t))
+                   (save-excursion (goto-char p) (eolp)))
+              ;; A trailing space the row does not show.
+              (setq i (1- i)))
+             (t (throw 'fail nil)))))
+        (let ((start p) (j 0))
+          ;; Forward over the whole of TEXT to its end.
+          (while (< j n)
+            (let ((c (aref text j)))
+              (cond
+               ((and (< p (point-max)) (eq (char-after p) c))
+                (setq p (1+ p) j (1+ j)))
+               ((and (< p (point-max)) (eq (char-after p) ?\n))
+                ;; A row break: skip it and the next row's gutter.  A space
+                ;; the wrap dropped is consumed here as well.
+                (setq p (min (point-max) (+ p 1 gutter)))
+                (when (and (memq c '(?\s ?\t)) (not (eq (char-after p) c)))
+                  (setq j (1+ j))))
+               ((and (memq c '(?\s ?\t)) (= p (point-max)))
+                (setq j (1+ j)))
+               (t (throw 'fail nil)))))
+          (cons start p))))))
+
+(defun tt-mirror--rga-painted-span (buffer state)
+  "Return (START . END) of STATE's painted text in BUFFER, if it is still there."
+  (let ((start (plist-get state :buffer-start))
+        (painted (plist-get state :painted)))
+    (when (and (integerp start) (stringp painted))
+      (with-current-buffer buffer
+        (let ((end (+ start (length painted))))
+          (and (<= (point-min) start) (<= end (point-max))
+               (equal (buffer-substring-no-properties start end) painted)
+               (cons start end)))))))
+
 (defun tt-mirror--rga-restore (&optional fresh-snapshot)
-  "Paint retained granted line state over its native projection region."
+  "Paint retained granted line state over its native projection region.
+After a host redraw (FRESH-SNAPSHOT) the line is found from the host's text and
+cursor; otherwise from the text this terminal painted.  Each falls back to the
+other, and when neither text is in the buffer nothing is painted."
   (when-let* ((state tt-mirror--rga-line)
               (window (tt-mirror--rga-projection-window
                        (plist-get state :window) tt-mirror-last-snapshot))
               (buffer (window-buffer window))
               (region (tt-mirror--rga-region
                        tt-mirror-last-snapshot (plist-get state :window))))
-    (with-current-buffer buffer
-      (let* ((painted (if fresh-snapshot (or (plist-get region :text) "")
-                        (or (plist-get state :painted)
-                            (plist-get region :text) "")))
-             (start (if fresh-snapshot
-                        (- (window-point window)
-                           (or (plist-get region :point) 0))
-                      (or (plist-get state :buffer-start)
-                          (- (window-point window)
-                             (or (plist-get region :point) 0)))))
-             (end (+ start (length painted)))
-             (text (plist-get state :text))
-             (point (min (plist-get state :point) (length text))))
-        (when (<= (point-min) start end (point-max))
-          (let ((inhibit-read-only t))
-            (delete-region start end)
+    (let* ((host (lambda ()
+                   (tt-mirror--rga-locate-text
+                    window (or (plist-get region :text) "")
+                    (or (plist-get region :point) 0))))
+           (span (if fresh-snapshot
+                     (or (funcall host)
+                         (tt-mirror--rga-painted-span buffer state))
+                   (or (tt-mirror--rga-painted-span buffer state)
+                       (funcall host))))
+           (text (plist-get state :text))
+           (point (min (plist-get state :point) (length text))))
+      (when span
+        (with-current-buffer buffer
+          (let ((inhibit-read-only t)
+                (start (car span)))
+            (delete-region start (cdr span))
             (goto-char start)
             (insert text)
             (when (plist-get state :conflict)

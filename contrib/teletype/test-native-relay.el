@@ -1408,5 +1408,85 @@
       (should (tt-mirror--rga-line-event 'M-backspace))
       (should (equal applied '(:delete-backward-word :delete-backward))))))
 
+;; phone2, 2026-12-21: a redraw put the line back at window point minus the
+;; host's offset, short by one character per wrapped row ("MyMy one
+;; sentence"), and a repaint before any redraw doubled the first letter ("MMy
+;; o").  The line is now found by its text.
+(defun tt-mirror-test--restore-in (contents wp region state &optional payload)
+  "Run a fresh restore over CONTENTS with window point WP; return the text."
+  (let ((buffer (generate-new-buffer " *tt-restore-test*"))
+        (window (selected-window))
+        (old (window-buffer (selected-window))))
+    (unwind-protect
+        (progn
+          (with-current-buffer buffer
+            (insert contents)
+            (setq-local tt-mirror-native--payload payload))
+          (set-window-buffer window buffer)
+          (set-window-point window wp)
+          (let ((tt-mirror--rga-line state)
+                (tt-mirror-last-snapshot '(:acked 0)))
+            (cl-letf (((symbol-function 'tt-mirror--rga-projection-window)
+                       (lambda (&rest _) window))
+                      ((symbol-function 'tt-mirror--rga-region)
+                       (lambda (&rest _) region)))
+              (tt-mirror--rga-restore t)
+              (list (with-current-buffer buffer (buffer-string))
+                    (plist-get tt-mirror--rga-line :buffer-start)))))
+      (set-window-buffer window old)
+      (kill-buffer buffer))))
+
+(ert-deftest tt-mirror-rga-restore-finds-a-wrapped-line ()
+  ;; Zone wrapped "My one sentence" after "one"; the word-wrap dropped the
+  ;; space, and the projection joined the rows with a newline.
+  (let* ((contents "agent: hi\n> My one\nsentence")
+         (result (tt-mirror-test--restore-in
+                  contents (1+ (length contents))
+                  '(:text "My one sentence" :point 15)
+                  (list :id "g" :window "w" :text "My one sentence is"
+                        :point 18 :painted "My one sentence is"
+                        :buffer-start 99))))
+    (should (equal (car result) "agent: hi\n> My one sentence is"))
+    (should (= (cadr result) 13))))
+
+(ert-deftest tt-mirror-rga-restore-finds-a-line-wrapped-mid-word ()
+  ;; A full row wraps inside a word: one newline, no dropped space.
+  (let* ((contents "> My one sen\ntence")
+         (result (tt-mirror-test--restore-in
+                  contents (1+ (length contents))
+                  '(:text "My one sentence" :point 15)
+                  (list :id "g" :window "w" :text "My one sentence!"
+                        :point 16))))
+    (should (equal (car result) "> My one sentence!"))))
+
+(ert-deftest tt-mirror-rga-restore-skips-the-line-number-gutter ()
+  (let* ((contents "  1 > My one\n    sentence")
+         (result (tt-mirror-test--restore-in
+                  contents (1+ (length contents))
+                  '(:text "My one sentence" :point 15)
+                  (list :id "g" :window "w" :text "My one sentence!"
+                        :point 16)
+                  '(:line-number-width 4))))
+    (should (equal (car result) "  1 > My one sentence!"))))
+
+(ert-deftest tt-mirror-rga-restore-before-a-redraw-keeps-the-painted-line ()
+  ;; The buffer still holds this terminal's own "My o"; the snapshot says the
+  ;; host has "My ".  Window point minus 3 used to land inside the painted
+  ;; text and give "MMy o".
+  (let* ((contents "x> My o")
+         (result (tt-mirror-test--restore-in
+                  contents 8 '(:text "My " :point 3)
+                  (list :id "g" :window "w" :text "My o" :point 4
+                        :painted "My o" :buffer-start 4))))
+    (should (equal (car result) "x> My o"))))
+
+(ert-deftest tt-mirror-rga-restore-paints-nothing-when-the-line-is-absent ()
+  (let* ((contents "x> something else")
+         (result (tt-mirror-test--restore-in
+                  contents (1+ (length contents)) '(:text "My " :point 3)
+                  (list :id "g" :window "w" :text "My o" :point 4
+                        :painted "My o" :buffer-start 4))))
+    (should (equal (car result) "x> something else"))))
+
 
 ;;; test-native-relay.el ends here
