@@ -1388,4 +1388,25 @@
     (should-not tt-native-relay-global-mode)))
 
 (provide 'test-native-relay)
+
+;; Phone2's keyboard sends `backspace', not DEL (127).  Under a grant it ended
+;; the grant and reached Zone as a key; the phone showed the line twice
+;; ("I I typed OK", phone2, 2026-12-21).
+(ert-deftest tt-mirror-rga-backspace-symbol-is-a-line-edit ()
+  (should (eq (tt-mirror--line-edit-operation 'backspace) :delete-backward))
+  (should (eq (tt-mirror--line-edit-operation 'M-backspace)
+              :delete-backward-word))
+  (let ((tt-mirror-line-mode-enabled t)
+        (tt-mirror--rga-line (list :id "grant" :window "w" :text "abc" :point 3))
+        applied)
+    (cl-letf (((symbol-function 'tt-mirror--rga-window-selected-p) (lambda (_) t))
+              ((symbol-function 'tt-mirror--rga-apply-operation)
+               (lambda (op) (push op applied) t))
+              ((symbol-function 'tt-mirror--rga-finish)
+               (lambda (&rest _) (ert-fail "backspace ended the grant"))))
+      (should (tt-mirror--rga-line-event 'backspace))
+      (should (tt-mirror--rga-line-event 'M-backspace))
+      (should (equal applied '(:delete-backward-word :delete-backward))))))
+
+
 ;;; test-native-relay.el ends here

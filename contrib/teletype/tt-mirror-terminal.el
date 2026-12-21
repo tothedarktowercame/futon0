@@ -1711,7 +1711,10 @@ authoritative snapshot; reset the replacement origin and painted text from it."
   "Return a local line-edit operation for EVENT, or nil."
   (cond
    ((and (characterp event) (>= event 32) (/= event 127)) (cons :insert event))
-   ((memq event (list (aref (kbd "DEL") 0) ?\C-h)) :delete-backward)
+   ;; Android keyboards send the `backspace' function key, not DEL; without
+   ;; it, backspace ended the grant and went to Zone as a key, and the phone
+   ;; showed the line twice (phone2, 2026-12-21).
+   ((memq event (list (aref (kbd "DEL") 0) ?\C-h 'backspace)) :delete-backward)
    ((memq event (list ?\C-d 'delete)) :delete-forward)
    ((eq event ?\C-k) :kill-line)
    ((memq event (list ?\C-b 'left)) :backward)
@@ -1720,7 +1723,8 @@ authoritative snapshot; reset the replacement origin and painted text from it."
    ((eq event ?\C-e) :end)
    ((equal event (aref (kbd "M-b") 0)) :backward-word)
    ((equal event (aref (kbd "M-f") 0)) :forward-word)
-   ((equal event (aref (kbd "M-DEL") 0)) :delete-backward-word)
+   ((member event (list (aref (kbd "M-DEL") 0) 'M-backspace))
+    :delete-backward-word)
    ((eq event ?\C-y) :yank)
    ((memq event (list ?\C-_ ?\C-/)) :undo)
    ((memq event (list ?\C-m 'return)) :return)))
