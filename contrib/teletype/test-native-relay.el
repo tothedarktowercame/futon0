@@ -1459,6 +1459,18 @@
                         :point 16))))
     (should (equal (car result) "> My one sentence!"))))
 
+(ert-deftest tt-mirror-rga-restore-skips-the-continuation-mark ()
+  ;; Zone's tty frame ends each wrapped row with "\\" (phone2, 2026-12-21:
+  ;; 271 of 325 repaints of a wrapped line painted nothing, and the line
+  ;; lagged by a round trip).
+  (let* ((contents "> My one sen\\\ntence\\\nis")
+         (result (tt-mirror-test--restore-in
+                  contents (1+ (length contents))
+                  '(:text "My one sentenceis" :point 17)
+                  (list :id "g" :window "w" :text "My one sentenceis!"
+                        :point 18))))
+    (should (equal (car result) "> My one sentenceis!"))))
+
 (ert-deftest tt-mirror-rga-restore-skips-the-line-number-gutter ()
   (let* ((contents "  1 > My one\n    sentence")
          (result (tt-mirror-test--restore-in

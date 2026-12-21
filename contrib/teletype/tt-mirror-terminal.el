@@ -1537,8 +1537,9 @@ line kept capturing every editing key, and on phone1 no key reached Zone)."
   "Return (START . END) of TEXT in WINDOW's projection, or nil.
 WINDOW's point stands POINT characters into TEXT, as the host drew it.  The
 projection joins the host's screen rows with newlines, each row after its
-line-number gutter, and a row break at a word-wrap drops the space there; all
-of these are skipped.  Every other character must match TEXT, so a buffer that
+line-number gutter; a wrapped row ends with the terminal's `\\' continuation
+mark, and a row break at a word wrap drops the space there.  All of these are
+skipped.  Every other character must match TEXT, so a buffer that
 does not hold TEXT (not yet redrawn, or drawn differently) gives nil, and the
 caller paints nothing rather than paint at a guessed offset.  Before
 2026-12-21 the start was taken as window point minus POINT, which is short by
@@ -1561,6 +1562,9 @@ one character per row break: phone2 showed \"MyMy one sentence\"."
                      (tt-mirror--rga-row-break-before-p p gutter)))
               (setq p (save-excursion (goto-char p)
                                       (1- (line-beginning-position))))
+              ;; A wrapped row ends with the terminal's continuation mark.
+              (when (and (not (eq c ?\\)) (eq (char-before p) ?\\))
+                (setq p (1- p)))
               (when (and (memq c '(?\s ?\t)) (not (eq (char-before p) c)))
                 (setq i (1- i))))
              ((and (> p (point-min)) (eq (char-before p) c))
@@ -1577,9 +1581,14 @@ one character per row break: phone2 showed \"MyMy one sentence\"."
               (cond
                ((and (< p (point-max)) (eq (char-after p) c))
                 (setq p (1+ p) j (1+ j)))
-               ((and (< p (point-max)) (eq (char-after p) ?\n))
-                ;; A row break: skip it and the next row's gutter.  A space
-                ;; the wrap dropped is consumed here as well.
+               ((and (< p (point-max))
+                     (or (eq (char-after p) ?\n)
+                         (and (not (eq c ?\\)) (eq (char-after p) ?\\)
+                              (eq (char-after (1+ p)) ?\n))))
+                ;; A row break, with or without the continuation mark: skip
+                ;; it and the next row's gutter.  A space the wrap dropped is
+                ;; consumed here as well.
+                (when (eq (char-after p) ?\\) (setq p (1+ p)))
                 (setq p (min (point-max) (+ p 1 gutter)))
                 (when (and (memq c '(?\s ?\t)) (not (eq (char-after p) c)))
                   (setq j (1+ j))))
