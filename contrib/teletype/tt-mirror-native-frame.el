@@ -94,6 +94,13 @@ a frame explicitly."
         (insert (mapconcat #'identity
                            (tt-mirror-native--rows-with-line-numbers payload)
                            "\n"))
+        ;; A line painted locally under a grant can outgrow its host row and
+        ;; take one more screen line before the host's redraw arrives.  With
+        ;; the default `scroll-conservatively' redisplay then recentres the
+        ;; window, and the next redraw puts it back: the page jumps up and
+        ;; down.  Scroll by one line instead, as the host itself does.
+        (setq-local scroll-conservatively 101
+                    scroll-margin 0)
         (setq-local truncate-lines (plist-get payload :truncate)
                     cursor-type (and (plist-get payload :selected)
                                      (not (plist-get snapshot :minibuffer-selected))

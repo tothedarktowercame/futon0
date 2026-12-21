@@ -67,6 +67,20 @@
     (tt-mirror-native--draw-leaf frame window snapshot '(:window-id "w"))
     (should-not (buffer-local-value 'cursor-type (window-buffer window)))))
 
+(ert-deftest tt-mirror-native-projection-scrolls-one-line-not-recentre ()
+  ;; A locally painted line that outgrows its row must scroll the window by
+  ;; one line, as the host does, not recentre it (the page jumped on phone2).
+  (let* ((frame (selected-frame))
+         (window (frame-root-window frame))
+         (payload '(:id "w" :rows ("body") :selected t :point-row 0
+                    :point-col 0 :truncate nil))
+         (snapshot (list :host-id "h" :frame-id "f" :windows (list payload))))
+    (tt-mirror-native--draw-leaf frame window snapshot '(:window-id "w"))
+    (with-current-buffer (window-buffer window)
+      (should (local-variable-p 'scroll-conservatively))
+      (should (> scroll-conservatively 100))
+      (should (= scroll-margin 0)))))
+
 (ert-deftest tt-mirror-local-status-does-not-cover-host-minibuffer ()
   (let ((tt-mirror-last-snapshot '(:minibuffer-active t))
         (tt-mirror--local-status nil)
