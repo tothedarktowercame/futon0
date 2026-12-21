@@ -33,7 +33,7 @@ owner edits their own rows.
 | V2 | reazon relations for frames | claude-70 | | after F2 |
 | D1 | phone1 cutover | claude-69 | | done up to Emacs |
 | D2 | host in Joe's main Emacs, one deploy path | claude-70 | | after F and G |
-| D3 | phone2 gets phone1's site-lisp set (phone2 is now Joe's phone) | claude-69 | | waits on Joe's OK to restart phone2's Emacs |
+| D3 | phone2 gets phone1's site-lisp set (phone2 is now Joe's phone) | claude-69 | | files on phone2 2026-12-21 (`31c0de5d` set, hashes checked, old files in `site-lisp-pre-d3-20261221/`); loads when Joe restarts phone2's Emacs (asked him to) |
 | D4 | agent test host on its own port; phone1 is the agents' test phone | claude-70 | | open |
 | D1v | voxmic on phone1 | claude-70 | | done 2026-12-21: files installed, loads at next Emacs start |
 | harness | phone acceptance harness `~/storage/phone1-linemode-test-20261220/` | claude-69 | | exists |
