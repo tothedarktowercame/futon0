@@ -1,5 +1,5 @@
 # Mission: Teletype Wins Over Termux
-**Status:** HEAD written; IDENTIFY in progress (2026-12-20)
+**Status:** DERIVE, interactive (2026-12-21)
 **Owner:** claude-70 (frame control, voice, desk host), claude-69 (phones,
 daily gaps, phone acceptance), Joe (direction, inhabitation, switch decision).
 Per-packet owners and in-flight work: `../E-teletype-switchover-readiness.md`.
@@ -87,7 +87,7 @@ character, then on speed.
 dictated turns), and the owner split agreed by whistle between claude-69 and
 claude-70 the same evening.
 
-**HEAD exit: Not met.** Waits on Joe reading HEAD as faithful.
+**HEAD exit: Met.** Joe extended it with his own words on 2026-12-21 and moved on to MAP.
 
 ## IDENTIFY
 
@@ -155,7 +155,7 @@ PHONE1-CUTOVER.md, emu/PARITY.md); voxterm `voxmic.el`,
 `voxterm-commands.el`, `android/voxrec.c`; claude-69's phone harness
 `~/storage/phone1-linemode-test-20261220/`.
 
-**IDENTIFY exit: Not met.** Needs Joe to agree the gap and scope.
+**IDENTIFY exit: Met.** Joe agreed the gap and the precedent on 2026-12-21 ("So, I agree") and added the follow-through.
 
 ## MAP
 
@@ -235,13 +235,35 @@ marked unverified).
 | Extra-keys tab-bar taps (`emacs-extra-keys` `9ff0deb`, phone2 clone) | Emoji; drag scroll, long press, completion taps |
 | | Donor inventory beyond what is listed here (Q1) |
 
-**MAP exit: Not started.**
+**MAP exit: Met.** Closed by Joe, 2026-12-21: "I suggest that we close MAP
+and move to DERIVE ... interactively".  Q0 is answered.  Q1-Q9 were not
+answered by research; they move into DERIVE as questions to be answered by
+use, with Joe working on phone1 and saying what is missing (DERIVE log
+below).  This departs from the lifecycle's MAP exit ("every MAP question has
+a concrete answer"); the reason is the Q0 finding that the REPL's gaps were
+found and fixed from inside the REPL, not from a survey.
 
 ## DERIVE
 
-**DERIVE exit: Not started.**  The deltas below were drafted before MAP; DERIVE
-replaces or confirms them once Q1-Q6 are answered, and adds the Capability
-Preservation Matrix.
+**DERIVE exit: Not met.**  Run interactively from 2026-12-21: Joe works on
+phone1 through teletype, in this mission's REPL (`*claude-repl:claude-70*`
+reached from the host frame), and says what is missing.  Each remark becomes
+a row in the log: what he hit, which earlier delta or MAP question it
+answers or creates, and the decision.  The Capability Preservation Matrix
+is filled from the same rows.  The candidate deltas below are confirmed,
+changed or dropped as the log reaches them.
+
+### DERIVE log
+
+| When | What Joe hit (his words) | Answers / creates | Decision |
+|---|---|---|---|
+| | | | |
+
+### Capability Preservation Matrix (donor: Termux + mosh + tmux + tty Emacs)
+
+| Capability | preserve / adapt / drop | Tripwire | Source row |
+|---|---|---|---|
+| | | | |
 
 ### Candidate deltas (worklist; DERIVE confirms or replaces them)
 
