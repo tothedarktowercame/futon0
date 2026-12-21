@@ -29,6 +29,23 @@ the same day; its packets are kept below as candidate deltas.)
 > "teletype Will control frames directly on the Android" (so Termux stops
 > being on the critical path).
 
+Joe, 2026-12-21, on why line mode matters:
+> "imagine if each of your tools was running through molasses, or worse,
+> running through something that actively destroyed bits as the results came
+> back.  The current Zone+Mosh solution is the molasses and the broken
+> attempts at building line mode are the deleted bits.  So, breaking me out
+> of termux and into teletype is similar to what I had to do to get you (or
+> rather, the original claude-1) out of the CLI."
+
+On the follow-through, which makes this a mission rather than a technical
+fix:
+> "the followthrough could basically be to replace the Emacs 'backend' with
+> Arxana. So, once I have the frontend and the basic model of frames,
+> windows, and buffers, there's no particular reason that Teletype needs to
+> talk to Emacs at all.  We won't get there overnight, but in much the same
+> way that the Claude REPL became the basis for a Codex and later Zai REPL,
+> Teletype can later be tuned to various backends."
+
 **What already feels true.**  Zone's Emacs stays the one place where work
 happens; the phone becomes a real Emacs surface onto it rather than a
 terminal emulator showing a tty frame.  Native windows, the minibuffer, line
@@ -47,6 +64,16 @@ the frame you look at decided by which tmux client typed last; it gives no
 native windows, no minibuffer completion UI, no voice inside Emacs.  The REPL
 mission made agent work go through Agency instead of a bare CLI; this one
 makes Joe's own phone work go through Emacs instead of a terminal.
+
+**The two failure kinds, and their REPL counterparts.**  Slowness
+(molasses: every key and redisplay crosses mosh and a tty Emacs) and loss
+(deleted bits: text typed into a broken line mode that never arrives).  The
+REPL went through both: the 20x input lag traced on 2026-05-25 (molasses), and
+lost text (E-repl-lost-dictated-turn, E-park-delivery-losses, the evidence
+store that kept nothing before 04-24).  Loss is worse than slowness: Joe
+works around slowness, but lost text breaks trust in the surface, as it did
+for codex-43's phone2 claim.  So line mode is judged first on never losing a
+character, then on speed.
 
 **Carried-forward tensions.**
 - Which Termux capabilities Joe actually uses daily is not yet written down
@@ -83,6 +110,16 @@ one layer, Android windows another), `peripherals/read-existing-seam-before-impl
 frame control, the daily gaps, voice in Android Emacs, deployment to both
 phones and the desk host, and the switch itself.
 
+**Scope in, as a constraint (the follow-through).**  The frame / window /
+buffer model and the protocol carrying it are written so that a backend
+other than Emacs could serve them; Arxana is the intended one.  This mission
+does not build that backend.  It does keep Emacs specifics out of what the
+phone depends on where that costs little, and records where it cannot (MAP
+Q9).  Line mode already edits a granted line as Arxana Together operations on
+both ends (`tt-mirror-host.el:47-51,815`, `tt-mirror-terminal.el:10-14`,
+`futon4a-together`), so the editing layer is the first piece already in
+Arxana's terms.
+
 **Scope out.**  Process migration between Emacsen (D2 section 10); more than
 one keyboard owner at a time; web or recorder embodiments of the protocol;
 Termux capabilities Joe does not use; the mic working while Emacs is in the
@@ -91,6 +128,7 @@ the shared uid), not as the screen.
 
 **Completion criteria.**  Each is shown on the phone Joe carries, over the
 real tunnel:
+- [ ] No typed character is lost on phone1: the line-mode harness, a reconnect and a frame switch each end with host text equal to what was typed.
 - [ ] Every capability marked `preserve` in the MAP matrix has a tripwire test and passes it on phone1.
 - [ ] Every Zone frame Joe works in is reachable from phone1 by key, tap and voice, and a new agent frame opens from the phone.
 - [ ] Dictation lands in the REPL of the frame the phone shows, with a desk terminal typing into another frame meanwhile.
@@ -103,6 +141,13 @@ real tunnel:
 (native frame projection, done), E-tt-mirror-residual (closed),
 E-tt-native-relay.  Enables retiring `eg`'s tmux sessions for phone work
 and the Termux-era frame command in voxterm (`voxterm-commands--frame`).
+
+The follow-through is the Arxana backend: a later mission, after this
+one's switch, in the way codex-repl and the Zai REPL followed claude-repl once
+`agent-chat.el` held the shared layer.  Related Arxana work:
+`futon4/holes/missions/M-arxana-together.md` (several surfaces editing one
+document through a server), `M-jvm-arxana.md` (closed: one Arxana authority
+across Emacs and VS Code).
 
 **Source material.**  `contrib/teletype/` (README-teletype.md,
 tt-mirror-host.el, tt-mirror-terminal.el, tt-mirror-native-frame.el,
@@ -125,6 +170,7 @@ Research only: facts, not decisions.
 - [ ] Ready vs missing table complete.
 - [ ] Q7 entry cost: time from unlocking phone1 to typing in a given Zone frame, by teletype and by `mosh` + `tmux attach`, measured on phone1.
 - [ ] Q8 usage counts: a record, from now on, of time and keystrokes through teletype and through mosh on Zone, so the switch can be dated rather than recalled.
+- [ ] Q9 backend seam: list every place the phone side (`tt-mirror-terminal.el`, `tt-mirror-native-frame.el`) or the protocol assumes the host is Emacs (faces, keymaps, minibuffer semantics, buffer-local state, command names), with file:line, and mark each as needed for the switch or movable behind the frame/window/buffer model.
 - [x] Q0 precedent: how the agent REPL replaced the CLI (answered below).
 
 ### Q0: the precedent, M-repl-wins-over-cli (answered 2026-12-20)
