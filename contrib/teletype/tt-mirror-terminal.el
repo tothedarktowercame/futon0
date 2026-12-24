@@ -2595,12 +2595,20 @@ host frame, so send `C-x 1' there instead."
   "Factor by which `tt-mirror-font-larger' grows the phone's default face."
   :type 'number :group 'tt-mirror)
 
+(defun tt-mirror--font-height ()
+  (let ((height (face-attribute 'default :height nil t)))
+    (if (integerp height) height 100)))
+
+(defun tt-mirror--font-clamp-height (height)
+  (max 60 (round height)))
+
 (defun tt-mirror--font-scale (factor)
   "Scale the phone's default face height by FACTOR, globally."
-  (let* ((old (face-attribute 'default :height nil t))
-         (new (max 60 (round (* (if (integerp old) old 100) factor)))))
-    (set-face-attribute 'default nil :height new)
-    (message "tt-mirror: font %d" new)))
+  (let* ((old (tt-mirror--font-height))
+         (new (tt-mirror--font-clamp-height (* old factor))))
+    (unless (= old new)
+      (set-face-attribute 'default nil :height new)
+      (message "tt-mirror: font %d" new))))
 
 (defun tt-mirror-font-larger ()
   "Grow the font on the phone (all frames and the mode line); not sent to Zone."
@@ -2612,11 +2620,51 @@ host frame, so send `C-x 1' there instead."
   (interactive)
   (tt-mirror--font-scale (/ 1.0 tt-mirror-font-scale-step)))
 
+(defvar touch-screen-aux-tool) ; Emacs' two-finger gesture, if available.
+(defvar tt-mirror--pinch-gesture nil "Pair of native gesture and starting height.")
+(defvar tt-mirror--pinch-height nil "Latest pending pinch target, before rounding.")
+(defvar tt-mirror--pinch-timer nil)
+
+(defun tt-mirror--apply-pinch-font ()
+  (let ((height tt-mirror--pinch-height))
+    (setq tt-mirror--pinch-timer nil tt-mirror--pinch-height nil)
+    (when height
+      (tt-mirror--font-scale (/ (float height) (tt-mirror--font-height))))))
+
+(defun tt-mirror-font-pinch (event)
+  "Scale the phone's default face for touchscreen pinch EVENT; stay local."
+  (interactive "e")
+  ;; Emacs 30 touch-screen.el emits (touchscreen-pinch POSN RATIO DX DY
+  ;; RATIO-DIFF). RATIO is relative to the start of the gesture, not the
+  ;; last update. The auxiliary tool is a fresh object for each gesture.
+  (let ((ratio (nth 2 event))
+        (diff (nth 5 event))
+        (tool (bound-and-true-p touch-screen-aux-tool)))
+    (when (and (numberp ratio) (>= ratio 0))
+      (let ((height (or tt-mirror--pinch-height (tt-mirror--font-height))))
+        (cond
+         (tool
+          (unless (eq tool (car tt-mirror--pinch-gesture))
+            (setq tt-mirror--pinch-gesture
+                  (cons tool (tt-mirror--font-clamp-height height))))
+          (setq tt-mirror--pinch-height (* (cdr tt-mirror--pinch-gesture) ratio)))
+         ;; Synthetic events can arrive without the native gesture object.
+         ;; The quotient of consecutive ratios is the incremental factor.
+         ((and (numberp diff) (> (- ratio diff) 0))
+          (setq tt-mirror--pinch-height (* height (/ (float ratio) (- ratio diff)))))))
+      ;; Apply the latest target once per 100 ms burst, rather than triggering
+      ;; window-size-change/SIZE for every movement. Keep the trailing target
+      ;; even if the fingers lift before the timer fires.
+      (when (and tt-mirror--pinch-height (not tt-mirror--pinch-timer))
+        (setq tt-mirror--pinch-timer
+              (run-at-time 0.1 nil #'tt-mirror--apply-pinch-font))))))
+
 (defvar tt-mirror-native-input-mode-map
   (let ((map (make-sparse-keymap))
         (remote-prefix (make-sparse-keymap))
         (c-c-prefix (make-sparse-keymap)))
     (define-key map [t] #'tt-mirror-type)
+    (define-key map [touchscreen-pinch] #'tt-mirror-font-pinch)
     ;; A sparse keymap's [t] binding does not beat explicit global bindings.
     ;; Name character/control events and ordinary terminal function events so
     ;; an attached projection leaf cannot accidentally edit or navigate the
