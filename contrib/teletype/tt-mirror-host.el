@@ -1586,6 +1586,22 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
 (defvar tt-mirror--mouse-terminal nil
   "Mirror tty terminal on which xterm mouse decoding was installed.")
 
+(defun tt-mirror--voxterm-prefer-mirror (window)
+  "Prefer the attached mirror's window on WINDOW's buffer, if there is one.
+Voxterm's ghost preview is scoped to its target window.  When the desk
+and phone show the same REPL, use the mirrored window so its snapshot
+includes the preview.  Do not change the target buffer."
+  (or (and (window-live-p window)
+           (frame-live-p tt-mirror--frame)
+           (process-live-p tt-mirror--phoneclient)
+           (not (eq (window-frame window) tt-mirror--frame))
+           (get-buffer-window (window-buffer window) tt-mirror--frame))
+      window))
+
+(with-eval-after-load 'voxterm
+  ;; Detach clears the frame/helper, so the named advice becomes a no-op.
+  (advice-add 'voxterm--target-window :filter-return #'tt-mirror--voxterm-prefer-mirror))
+
 (defun tt-mirror--agency-bridge-filter (proc string)
   "Notice readiness lines from host Agency bridge PROC."
   (let ((text (concat (or (process-get proc 'partial) "") string)))
