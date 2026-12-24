@@ -135,9 +135,17 @@ Then, on the phone:
    `SymbolsNerdFontMono-Regular.ttf` from `~/storage/tt-mirror-emu/fonts/` to
    `/data/data/org.gnu.emacs/files/fonts/`, then restart Emacs (fonts are read
    only at startup).  Android's system fonts have no box-drawing glyphs, so
-   without this the REPL separator `─` (U+2500) shows as hex boxes; Emacs
-   falls back to DejaVu Sans Mono for it with no init config.  Found on phone2
-   2026-12-21; the emulator already had these fonts, so tests there missed it.
+   without this the REPL separator `─` (U+2500) shows as hex boxes.  The font
+   files alone were not enough on phone2: its default fontset sends
+   U+2500..U+259F to "fixed", which Android lacks, so also append to
+   `init.el`:
+
+       (when (find-font (font-spec :family "DejaVu Sans Mono"))
+         (set-fontset-font t '(#x2500 . #x259F) "DejaVu Sans Mono"))
+
+   Check with `(char-displayable-p ?\x2500)`, which should name DejaVu Sans
+   Mono.  Found on phone2 2026-12-21/24; the emulator fell back to DejaVu
+   without the init line, so tests there missed both halves.
 
 ## Phase 4: acceptance before tt-mirror
 
