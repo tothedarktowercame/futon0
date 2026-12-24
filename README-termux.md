@@ -354,6 +354,21 @@ extra-keys = [['ESC','/','-','HOME','UP','END','PGUP'], \
 Then `termux-reload-settings`. Matters less with a DeX hardware keyboard, but it
 is what makes the phone-only fallback survivable.
 
+**No fullscreen on Android 17 (2026-12-24).** After phone2 (Pixel 8 Pro) took
+Android 17, the extra-keys row sat about one keyboard height above the
+keyboard: Termux 0.118.3 (targetSdk 28) subtracted the keyboard twice. Turning
+off `use-fullscreen-workaround` alone did not fix it. What fixed it, in
+`~/.termux/termux.properties`:
+
+```
+fullscreen = false
+# use-fullscreen-workaround = true
+```
+
+then `termux-reload-settings` **and** swiping Termux away and reopening it
+(the reload alone left the old layout; swiping away keeps the sessions). The
+previous file is `~/.termux/termux.properties.bak-20261224` on phone2.
+
 **Zone's `~/.tmux.conf`** is tuned to stay out of the way: mouse off, prefix
 `C-]`, no status bar (§1). It also keeps `escape-time 0` (no ESC lag over mosh), 50k
 scrollback and vi copy-mode. `aggressive-resize on` is still set but matters
