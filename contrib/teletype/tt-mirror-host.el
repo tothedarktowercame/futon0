@@ -65,7 +65,8 @@
 (defvar tt-mirror--server nil "The listening process.")
 (defvar tt-mirror-host-mode nil "Non-nil while host mirror resources are owned.")
 (defvar tt-mirror--clients nil "Connected terminal processes.")
-(defvar tt-mirror--frame nil "The frame being mirrored.")
+(defvar tt-mirror--frame nil "The frame pinned for snapshot publication.")
+(defvar tt-mirror--owned-terminal nil "The private tty owned by phoneclient.")
 (defvar tt-mirror--timer nil)
 (defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
 (defvar tt-mirror--seq 0)
@@ -1315,15 +1316,18 @@ for the heartbeat's answer before its snapshot could go."
 
 (defun tt-mirror--tick-1 ()
   "Offer the latest snapshot to clients and enforce client liveness."
-  (when (and tt-mirror--clients (frame-live-p tt-mirror--frame))
-    (tt-mirror--line-check-live)
-    ;; phoneclient publishes only after write(2) completes; a very fast Emacs
-    ;; command can reach post-command-hook just before the atomic rename.  The
-    ;; delayed tick closes that race, under the same complete-input guard.
-    (tt-mirror--refresh-pending-acks)
-    (let ((snap (tt-mirror-snapshot tt-mirror--frame))
+  (when tt-mirror--clients
+    ;; The tty can outlive the snapshot pin.  Keep the transport alive even
+    ;; when there is no frame to publish.
+    (let ((snap (when (frame-live-p tt-mirror--frame)
+                  (tt-mirror--line-check-live)
+                  ;; A fast command can reach post-command-hook before
+                  ;; phoneclient publishes its completed write.  This tick
+                  ;; closes that race under the complete-input guard.
+                  (tt-mirror--refresh-pending-acks)
+                  (tt-mirror-snapshot tt-mirror--frame)))
           (now (float-time)))
-      (unless (equal-including-properties snap tt-mirror--last)
+      (when (and snap (not (equal-including-properties snap tt-mirror--last)))
         (setq tt-mirror--last snap
               tt-mirror--seq (1+ tt-mirror--seq))
         (tt-mirror--record-snapshot snap))
@@ -1337,10 +1341,10 @@ for the heartbeat's answer before its snapshot could go."
           (delete-process c)
           (setq tt-mirror--clients (delq c tt-mirror--clients)))
          ((tt-mirror--slot-free-p c)
-          (let ((client-snap (tt-mirror--client-snapshot c snap)))
+          (let ((client-snap (and snap (tt-mirror--client-snapshot c snap))))
             (cond
-             ((not (equal-including-properties
-                    client-snap (process-get c 'tt-mirror-last-snapshot)))
+             ((and client-snap (not (equal-including-properties
+                                     client-snap (process-get c 'tt-mirror-last-snapshot))))
               (tt-mirror--send c client-snap))
              ((and (not (process-get c 'tt-mirror-outstanding))
                    (> (- now (or (process-get c 'tt-mirror-last-send) 0))
@@ -1499,22 +1503,40 @@ ARGS are the ordinary optional arguments to `browse-url'."
   tt-mirror--server)
 
 (define-minor-mode tt-mirror-host-mode
-  "Globally own one mirrored host frame and all of its resources.
-Disabling the mode is the public reversible boundary: it removes hooks and
-advice, detaches viewers, deletes the frame, and stops phoneclient."
+  "Globally own the host mirror and its resources.
+Disabling the mode removes hooks and advice, detaches viewers, and closes
+an owned terminal (or deletes the pinned frame when serving directly)."
   :global t :lighter nil
   (unless tt-mirror-host-mode (tt-mirror-stop)))
 
-(defun tt-mirror--mirror-frame-deleted (frame)
-  "Stop mirroring when the ordinary client FRAME closes itself.
+(defun tt-mirror--owned-frame-p (frame)
+  "Whether FRAME is live on the private phoneclient tty."
+  (and tt-mirror--owned-terminal (frame-live-p frame)
+       (eq (frame-terminal frame) tt-mirror--owned-terminal)))
 
-Run before `emacsclient -t' and phoneclient finish tearing down, so snapshot
-clients receive `:bye' and detach instead of entering their reconnect loop."
-  (when (and (eq frame tt-mirror--frame)
-             (not tt-mirror--phoneclient-stopping))
-    ;; FRAME is already being deleted; keep cleanup from deleting it again.
-    (setq tt-mirror--frame nil)
-    (tt-mirror-stop)))
+(defun tt-mirror--owned-top-frame ()
+  "Return the frame visible on the owned tty, independent of desk focus."
+  (when (and tt-mirror--owned-terminal
+             (terminal-live-p tt-mirror--owned-terminal))
+    (tty-top-frame tt-mirror--owned-terminal)))
+
+(defun tt-mirror--owned-frame-layout (frame)
+  "Remove the unmirrored tty menu line on a newly created owned FRAME."
+  (when (tt-mirror--owned-frame-p frame)
+    (set-frame-parameter frame 'menu-bar-lines 0)))
+
+(defun tt-mirror--mirror-frame-deleted (frame)
+  "Detach before FRAME's client exits, but keep a tty with sibling frames.
+On an unowned terminal only deletion of the pinned frame matters."
+  (unless tt-mirror--phoneclient-stopping
+    (let ((pinned (eq frame tt-mirror--frame)))
+      (when pinned (setq tt-mirror--frame nil))
+      (cond
+       ((tt-mirror--owned-frame-p frame)
+        ;; This hook runs before FRAME is removed from the display list.
+        (unless (remq frame (frames-on-display-list tt-mirror--owned-terminal))
+          (tt-mirror--stop t)))
+       (pinned (tt-mirror--stop))))))
 
 (defun tt-mirror--stop-serving ()
   "Stop the snapshot service and detach all terminals."
@@ -1546,9 +1568,13 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
 (defun tt-mirror-stop ()
   "Stop serving and stop an owned `phoneclient', if any."
   (interactive)
+  (tt-mirror--stop))
+
+(defun tt-mirror--stop (&optional terminal-closing)
+  "Release mirror resources; TERMINAL-CLOSING means Emacs is deleting it."
   (tt-mirror--stop-serving)
   (tt-mirror--stop-agency-bridge)
-  (tt-mirror--stop-phoneclient)
+  (tt-mirror--stop-phoneclient terminal-closing)
   (setq tt-mirror-host-mode nil))
 
 ;;;; Host side: a frame with its own terminal
@@ -1583,8 +1609,6 @@ clients receive `:bye' and detach instead of entering their reconnect loop."
 (defvar tt-mirror--phoneclient-starting nil)
 (defvar tt-mirror--pty nil
   "Compatibility alias for `tt-mirror--phoneclient'.")
-(defvar tt-mirror--mouse-terminal nil
-  "Mirror tty terminal on which xterm mouse decoding was installed.")
 
 (defun tt-mirror--voxterm-prefer-mirror (window)
   "Prefer the attached mirror's window on WINDOW's buffer, if there is one.
@@ -1809,8 +1833,8 @@ phoneclient closes it when its bounded key queue overflows."
                                          client-id number)))))))
     (process-put proc 'tt-mirror-partial buffer)))
 
-(defun tt-mirror--stop-phoneclient ()
-  "Stop exactly the owned helper and remove its frame and socket."
+(defun tt-mirror--stop-phoneclient (terminal-closing)
+  "Stop the owned helper, closing its tty unless TERMINAL-CLOSING."
   (let ((proc tt-mirror--phoneclient)
         (control tt-mirror--phoneclient-control)
         (socket tt-mirror--phoneclient-socket)
@@ -1820,13 +1844,16 @@ phoneclient closes it when its bounded key queue overflows."
     (remove-hook 'post-command-hook #'tt-mirror--report-quit-done)
     (remove-function command-error-function #'tt-mirror--note-quit-error)
     (setq tt-mirror--quit-reported nil)
-    (when tt-mirror--mouse-terminal
-      (ignore-errors
-        (require 'xt-mouse)
-        (turn-off-xterm-mouse-tracking-on-terminal tt-mirror--mouse-terminal))
-      (setq tt-mirror--mouse-terminal nil))
-    (when (frame-live-p tt-mirror--frame)
-      (ignore-errors (delete-frame tt-mirror--frame t)))
+    (remove-hook 'after-make-frame-functions #'tt-mirror--owned-frame-layout)
+    (if tt-mirror--owned-terminal
+        (when (terminal-live-p tt-mirror--owned-terminal)
+          (ignore-errors
+            (require 'xt-mouse)
+            (turn-off-xterm-mouse-tracking-on-terminal tt-mirror--owned-terminal))
+          (unless terminal-closing
+            (ignore-errors (delete-terminal tt-mirror--owned-terminal t))))
+      (when (frame-live-p tt-mirror--frame)
+        (ignore-errors (delete-frame tt-mirror--frame t))))
     (when (process-live-p control)
       (ignore-errors (delete-process control)))
     ;; EOF is the helper's normal lifetime signal.  Kill only this recorded
@@ -1842,6 +1869,7 @@ phoneclient closes it when its bounded key queue overflows."
     (when input-socket (ignore-errors (delete-file input-socket)))
     (when acks-file (ignore-errors (delete-file acks-file)))
     (setq tt-mirror--frame nil
+          tt-mirror--owned-terminal nil
           tt-mirror--phoneclient nil tt-mirror--pty nil
           tt-mirror--phoneclient-control nil
           tt-mirror--phoneclient-socket nil
@@ -2154,13 +2182,14 @@ slave tty, so C-x C-c closes that frame without host-wide advice."
                      (not (and (daemonp)
                                (eq previous-frame terminal-frame))))
             (select-frame previous-frame))
+          (setq tt-mirror--owned-terminal (frame-terminal frame))
+          (add-hook 'after-make-frame-functions #'tt-mirror--owned-frame-layout)
           (setq stage "tty mouse decoding")
           (require 'xt-mouse)
           ;; Install the decoder only on the private mirror terminal.  The
           ;; global minor mode would also change Joe's desk terminals.
           (let ((xterm-mouse-mode t))
-            (turn-on-xterm-mouse-tracking-on-terminal (frame-terminal frame)))
-          (setq tt-mirror--mouse-terminal (frame-terminal frame))
+            (turn-on-xterm-mouse-tracking-on-terminal tt-mirror--owned-terminal))
           (setq stage "control socket connection")
           (setq tt-mirror--phoneclient-control
                 (make-network-process
@@ -2213,7 +2242,7 @@ consistent."
   'scheduled)
 
 (defun tt-mirror--resize (cols lines)
-  "Make the host frame COLS by LINES.
+  "Resize the owned tty to COLS by LINES without selecting a frame.
 The pty owner applies TIOCSWINSZ and sends SIGWINCH back to Emacs."
   (when (process-live-p tt-mirror--phoneclient-control)
     (process-send-string tt-mirror--phoneclient-control

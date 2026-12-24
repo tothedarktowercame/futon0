@@ -180,7 +180,7 @@ emacsclient -s "$T" -e "(progn (setq tt-mirror--want t tt-mirror--port $PORT tt-
 # Phone taps travel as xterm SGR mouse bytes through phoneclient.  The decoder
 # is terminal-local to the private mirror tty, never enabled on desk frames.
 check "xterm mouse decoding is installed only on the mirror terminal" '(t t)' \
-  "$(emacsclient -s "$H" -e '(list (eq tt-mirror--mouse-terminal (frame-terminal tt-mirror--frame)) (terminal-parameter (frame-terminal tt-mirror--frame) (quote xterm-mouse-mode)))' 2>/dev/null || echo missing)"
+  "$(emacsclient -s "$H" -e '(list (eq tt-mirror--owned-terminal (frame-terminal tt-mirror--frame)) (terminal-parameter (frame-terminal tt-mirror--frame) (quote xterm-mouse-mode)))' 2>/dev/null || echo missing)"
 check "a tap encodes an SGR press and release at one-based coordinates" '"1b5b3c303b343b324d1b5b3c303b343b326d"' \
   "$(emacsclient -s "$T" -e '(tt-mirror--hex-bytes (tt-mirror--mouse-sequence 3 1 (quote mouse-1)))' 2>/dev/null || echo missing)"
 emacsclient -s "$H" -e '(with-selected-frame tt-mirror--frame (switch-to-buffer (get-buffer-create "mouse-test")) (erase-buffer) (insert "zero\none-two-three\ntwo") (goto-char (point-min)))' >/dev/null; sleep 0.4
@@ -857,7 +857,7 @@ check "host stopped serving"                       'nil' "$(timeout 3 emacsclien
 check "host minor mode is off after its resources stop" 'nil' "$(emacsclient -s "$H" -e 'tt-mirror-host-mode')"
 check "client-frame close needs no kill-terminal advice" 'nil' "$(emacsclient -s "$H" -e '(advice-member-p (quote tt-mirror--kill-terminal) (quote save-buffers-kill-terminal))')"
 check "suspend advice is removed on stop"         '(nil nil)' "$(emacsclient -s "$H" -e '(list (advice-member-p (function tt-mirror--suspend) (quote suspend-frame)) (and (fboundp (quote suspend-tty)) (advice-member-p (function tt-mirror--suspend) (quote suspend-tty))))')"
-check "mirror-terminal mouse decoding is released on stop" 'nil' "$(emacsclient -s "$H" -e 'tt-mirror--mouse-terminal')"
+check "mirror-terminal mouse decoding is released on stop" 'nil' "$(emacsclient -s "$H" -e 'tt-mirror--owned-terminal')"
 check "browse-url handoff advice is removed on stop" 'nil' "$(emacsclient -s "$H" -e '(advice-member-p (function tt-mirror--browse-url) (quote browse-url))')"
 check "terminal detached: no retry, no connection" '(nil nil nil)' "$(emacsclient -s "$T" -e '(list tt-mirror--want (timerp tt-mirror--retry-timer) (process-live-p tt-mirror--connection))')"
 check "and the share is off the screen"           '(nil nil "before")' "$(emacsclient -s "$T" -e '(list (get-buffer "*tt-mirror*") (get-buffer " *tt-mirror-mini*") (buffer-name (window-buffer (selected-window))))')"
