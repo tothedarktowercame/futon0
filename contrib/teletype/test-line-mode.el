@@ -18,6 +18,7 @@
           (old-buffer (window-buffer window))
           (tt-mirror-line-mode-enabled t)
           (tt-mirror--keyboard-owner tt-line-test-client)
+          (tt-mirror--frame (window-frame window))
           (tt-mirror--line-grant nil)
           (tt-mirror--line-ended nil)
           (tt-mirror--window-ids nil)

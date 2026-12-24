@@ -293,7 +293,7 @@ the encoded bytes makes reconnect replay independent of later keymap state.")
                (plist-get tt-mirror-last-snapshot :minibuffer-active))
     (when text (message "tt-mirror: %s" text))))
 (defvar tt-mirror--remote-model nil
-  "Pure host/frame/window state accepted from identified snapshots.")
+  "Pure projection model of the current identified snapshot.")
 (defvar tt-mirror--last-snapshot-seq nil
   "Sequence number of `tt-mirror-last-snapshot', for delta validation.")
 
@@ -905,8 +905,10 @@ it as `browse-url' to follow the phone's normal browser configuration.")
       (condition-case err
           (progn
             (when (plist-get latest :host-id)
+              ;; This connection projects one frame at a time.  Keeping every
+              ;; visited frame here would retain snapshots of deleted siblings.
               (setq tt-mirror--remote-model
-                    (tt-mirror-model-apply-frame tt-mirror--remote-model latest)))
+                    (tt-mirror-model-apply-frame nil latest)))
             (tt-mirror--render-snapshot latest)
             (setq tt-mirror-last-snapshot latest)
             (setq tt-mirror--last-snapshot-seq (plist-get latest :seq))

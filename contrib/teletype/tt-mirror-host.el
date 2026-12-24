@@ -65,7 +65,7 @@
 (defvar tt-mirror--server nil "The listening process.")
 (defvar tt-mirror-host-mode nil "Non-nil while host mirror resources are owned.")
 (defvar tt-mirror--clients nil "Connected terminal processes.")
-(defvar tt-mirror--frame nil "The frame pinned for snapshot publication.")
+(defvar tt-mirror--frame nil "The launch frame, or the publication pin for direct serve.")
 (defvar tt-mirror--owned-terminal nil "The private tty owned by phoneclient.")
 (defvar tt-mirror--timer nil)
 (defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
@@ -128,11 +128,16 @@ Set it to nil on either end to retain key-at-a-time input."
         id)))
 
 (defun tt-mirror--prune-protocol-ids (frame)
-  "Keep identity tables limited to objects published for FRAME now."
-  (let* ((windows (window-list frame nil))
+  "Keep IDs for live frames, windows and displayed buffers on FRAME's mirror.
+Hidden siblings on the owned tty keep their IDs; direct serve keeps IDs
+only for objects on the pinned frame."
+  (let* ((frames (if (tt-mirror--owned-frame-p frame)
+                     (frames-on-display-list tt-mirror--owned-terminal)
+                   (list frame)))
+         (windows (cl-loop for sibling in frames append (window-list sibling t)))
          (buffers (mapcar #'window-buffer windows)))
     (setq tt-mirror--frame-ids
-          (cl-delete-if-not (lambda (entry) (eq (car entry) frame))
+          (cl-delete-if-not (lambda (entry) (memq (car entry) frames))
                             tt-mirror--frame-ids)
           tt-mirror--window-ids
           (cl-delete-if-not (lambda (entry) (memq (car entry) windows))
@@ -806,12 +811,15 @@ The returned :point is relative to :start.  See `tt-mirror--input-start'."
       (goto-char (window-point window))
       (tt-mirror--input-region))))
 
-(defun tt-mirror--line-window (id)
-  "Return the live projected window named ID, or nil."
+(defun tt-mirror--projection-window (id frame)
+  "Return the live projected window named ID if it belongs to FRAME."
   (let ((window (car (rassoc id tt-mirror--window-ids))))
-    (condition-case nil
-        (and (window-live-p window) window)
-      (wrong-type-argument nil))))
+    (when (and frame (window-live-p window) (eq (window-frame window) frame))
+      window)))
+
+(defun tt-mirror--line-window (id)
+  "Resolve an input region's window ID against the frame now shown."
+  (tt-mirror--projection-window id (tt-mirror--shown-frame)))
 
 (defun tt-mirror--line-end (reason)
   "End the current line grant for REASON and return non-nil when one existed."
@@ -837,7 +845,7 @@ by itself a competing edit.  `tt-mirror--line-reconcile' decides."
              (eq (current-buffer) (plist-get tt-mirror--line-grant :buffer))
              (not tt-mirror--line-dirty))
     (setq tt-mirror--line-dirty t)
-    (run-at-time 0 nil #'tt-mirror--line-reconcile)))
+    (run-at-time 0 nil #'tt-mirror--line-check-live)))
 
 (defun tt-mirror--line-reconcile ()
   "Keep the grant if its buffer's input text still equals the granted text.
@@ -899,7 +907,7 @@ Otherwise the grant's markers move to the input region as it now stands."
 
 (defun tt-mirror--line-apply (client payload)
   "Apply CLIENT's Together operation in PAYLOAD to its grant."
-  (tt-mirror--line-reconcile)
+  (tt-mirror--line-check-live)
   (let ((grant tt-mirror--line-grant))
     (when (and grant (equal client (plist-get grant :client))
                (equal (plist-get payload :grant) (plist-get grant :id)))
@@ -938,20 +946,22 @@ Otherwise the grant's markers move to the input region as it now stands."
             :window (plist-get grant :window-id)
             :runs (futon4a-together-runs (plist-get grant :doc))))))
 
-(defun tt-mirror--line-check-live ()
-  "End a grant whose owner, window, buffer, or markers have disappeared."
-  (tt-mirror--line-reconcile)
+(defun tt-mirror--line-check-scope ()
+  "End a grant whose owner, shown window, buffer or markers changed."
   (when tt-mirror--line-grant
     (let* ((grant tt-mirror--line-grant)
            (window (tt-mirror--line-window (plist-get grant :window-id))))
       (unless (and (equal (plist-get grant :client) tt-mirror--keyboard-owner)
                    window
-                   (eq (window-frame window) tt-mirror--frame)
                    (eq (window-buffer window) (plist-get grant :buffer))
-                   (buffer-live-p (plist-get grant :buffer))
                    (marker-position (plist-get grant :start))
                    (marker-position (plist-get grant :end)))
         (tt-mirror--line-end 'context-lost)))))
+
+(defun tt-mirror--line-check-live ()
+  "Check the grant's scope before reconciling edits in its buffer."
+  (tt-mirror--line-check-scope)
+  (tt-mirror--line-reconcile))
 
 (defconst tt-mirror--predictable-bindings
   `((,(aref (kbd "DEL") 0) :backward-delete
@@ -1196,7 +1206,8 @@ When ROWS is non-nil, encode a same-length :rows value as indexed changes."
 
 (defun tt-mirror--same-topology-p (old new)
   "Return non-nil when OLD and NEW have the same stable window topology."
-  (and (equal (plist-get old :tree) (plist-get new :tree))
+  (and (equal (plist-get old :frame-id) (plist-get new :frame-id))
+       (equal (plist-get old :tree) (plist-get new :tree))
        (equal (mapcar (lambda (window) (plist-get window :id))
                       (plist-get old :windows))
               (mapcar (lambda (window) (plist-get window :id))
@@ -1314,23 +1325,33 @@ for the heartbeat's answer before its snapshot could go."
        (tt-mirror-stop))
      nil)))
 
-(defun tt-mirror--tick-1 ()
-  "Offer the latest snapshot to clients and enforce client liveness."
-  (when tt-mirror--clients
-    ;; The tty can outlive the snapshot pin.  Keep the transport alive even
-    ;; when there is no frame to publish.
-    (let ((snap (when (frame-live-p tt-mirror--frame)
-                  (tt-mirror--line-check-live)
-                  ;; A fast command can reach post-command-hook before
-                  ;; phoneclient publishes its completed write.  This tick
-                  ;; closes that race under the complete-input guard.
-                  (tt-mirror--refresh-pending-acks)
-                  (tt-mirror-snapshot tt-mirror--frame)))
-          (now (float-time)))
-      (when (and snap (not (equal-including-properties snap tt-mirror--last)))
+(defun tt-mirror--capture-shown-frame ()
+  "Capture and remember the current picture, or nil without a live frame."
+  (tt-mirror--line-check-live)
+  (when-let* ((frame (tt-mirror--shown-frame)))
+    (let ((snap (tt-mirror-snapshot frame)))
+      (unless (equal-including-properties snap tt-mirror--last)
         (setq tt-mirror--last snap
               tt-mirror--seq (1+ tt-mirror--seq))
         (tt-mirror--record-snapshot snap))
+      snap)))
+
+(defun tt-mirror--offer-cached-frame (proc)
+  "Offer PROC the last snapshot only if it is still for the shown frame."
+  (when-let* ((frame (tt-mirror--shown-frame))
+              (id (cdr (assq frame tt-mirror--frame-ids))))
+    (when (equal id (plist-get tt-mirror--last :frame-id))
+      (tt-mirror--line-check-live)
+      (tt-mirror--offer proc tt-mirror--last))))
+
+(defun tt-mirror--tick-1 ()
+  "Offer the latest snapshot to clients and enforce client liveness."
+  (when tt-mirror--clients
+    ;; A fast command can reach post-command-hook before phoneclient publishes
+    ;; its completed write.  Close that race under the complete-input guard.
+    (tt-mirror--refresh-pending-acks)
+    (let ((snap (tt-mirror--capture-shown-frame))
+          (now (float-time)))
       (dolist (c (copy-sequence tt-mirror--clients))
         (cond
          ((not (process-live-p c))
@@ -1387,8 +1408,12 @@ it redisplays, so the delay is not zero."
   ;; the C-g is lost and this function is removed from the hook.  With quit
   ;; inhibited the flag survives until the command loop handles it.
   (when (and tt-mirror--clients
-             (or (eq (selected-frame) tt-mirror--frame)
-                 (eq last-event-frame tt-mirror--frame)))
+             (or (tt-mirror--mirror-frame-p (selected-frame))
+                 (tt-mirror--mirror-frame-p last-event-frame)))
+    ;; A grant must not survive a completed switch followed by a return
+    ;; before the snapshot timer fires.  Reconcile buffer edits in the timer,
+    ;; not in the command hook.
+    (tt-mirror--line-check-scope)
     ;; This hook runs only after a complete command, never while Emacs is
     ;; waiting for the rest of a prefix key sequence.
     ;; If several messages were written before the command loop caught up,
@@ -1445,9 +1470,19 @@ continues to describe the last completed command in a timer."
 
 (defun tt-mirror--suspend (original &rest args)
   "Refuse to suspend the mirror frame; otherwise call ORIGINAL with ARGS."
-  (if (eq (selected-frame) tt-mirror--frame)
+  (if (tt-mirror--mirror-frame-p (selected-frame))
       (message "C-z: the mirror frame cannot be suspended")
     (apply original args)))
+
+(defun tt-mirror--suspend-tty (original &optional tty)
+  "Do not let ORIGINAL suspend the owned terminal named by TTY."
+  (let ((target (or tty (selected-frame))))
+    (if (if tt-mirror--owned-terminal
+            (eq tt-mirror--owned-terminal
+                (if (frame-live-p target) (frame-terminal target) target))
+          (tt-mirror--mirror-frame-p (selected-frame)))
+        (message "C-z: the mirror tty cannot be suspended")
+      (funcall original tty))))
 
 (defvar tt-mirror-browse-url-max-length 8192
   "Largest URL the host will hand to a mirror terminal.")
@@ -1455,7 +1490,7 @@ continues to describe the last completed command in a timer."
 (defun tt-mirror--browse-url (original url &rest args)
   "Hand URL from the mirror frame to terminals; otherwise call ORIGINAL.
 ARGS are the ordinary optional arguments to `browse-url'."
-  (if (not (eq last-event-frame tt-mirror--frame))
+  (if (not (tt-mirror--mirror-frame-p last-event-frame))
       (apply original url args)
     (unless (and (stringp url)
                  (<= (length url) tt-mirror-browse-url-max-length))
@@ -1495,7 +1530,7 @@ ARGS are the ordinary optional arguments to `browse-url'."
   (advice-add 'suspend-frame :around #'tt-mirror--suspend)
   (advice-add 'browse-url :around #'tt-mirror--browse-url)
   (when (fboundp 'suspend-tty)
-    (advice-add 'suspend-tty :around #'tt-mirror--suspend))
+    (advice-add 'suspend-tty :around #'tt-mirror--suspend-tty))
   (add-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (add-hook 'post-command-hook #'tt-mirror--after-command)
   (add-hook 'after-change-functions #'tt-mirror--line-after-change)
@@ -1519,6 +1554,18 @@ an owned terminal (or deletes the pinned frame when serving directly)."
   (when (and tt-mirror--owned-terminal
              (terminal-live-p tt-mirror--owned-terminal))
     (tty-top-frame tt-mirror--owned-terminal)))
+
+(defun tt-mirror--shown-frame ()
+  "Return the frame to publish and target, or nil if there is none."
+  (if tt-mirror--owned-terminal
+      (tt-mirror--owned-top-frame)
+    (and (frame-live-p tt-mirror--frame) tt-mirror--frame)))
+
+(defun tt-mirror--mirror-frame-p (frame)
+  "Whether FRAME is an input origin for this mirror."
+  (if tt-mirror--owned-terminal
+      (tt-mirror--owned-frame-p frame)
+    (and (frame-live-p frame) (eq frame tt-mirror--frame))))
 
 (defun tt-mirror--owned-frame-layout (frame)
   "Remove the unmirrored tty menu line on a newly created owned FRAME."
@@ -1545,7 +1592,7 @@ On an unowned terminal only deletion of the pinned frame matters."
   (advice-remove 'suspend-frame #'tt-mirror--suspend)
   (advice-remove 'browse-url #'tt-mirror--browse-url)
   (when (fboundp 'suspend-tty)
-    (advice-remove 'suspend-tty #'tt-mirror--suspend))
+    (advice-remove 'suspend-tty #'tt-mirror--suspend-tty))
   (remove-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
   (remove-hook 'after-change-functions #'tt-mirror--line-after-change)
@@ -1615,12 +1662,13 @@ On an unowned terminal only deletion of the pinned frame matters."
 Voxterm's ghost preview is scoped to its target window.  When the desk
 and phone show the same REPL, use the mirrored window so its snapshot
 includes the preview.  Do not change the target buffer."
-  (or (and (window-live-p window)
-           (frame-live-p tt-mirror--frame)
-           (process-live-p tt-mirror--phoneclient)
-           (not (eq (window-frame window) tt-mirror--frame))
-           (get-buffer-window (window-buffer window) tt-mirror--frame))
-      window))
+  (let ((frame (tt-mirror--shown-frame)))
+    (or (and (window-live-p window)
+             frame
+             (process-live-p tt-mirror--phoneclient)
+             (not (eq (window-frame window) frame))
+             (get-buffer-window (window-buffer window) frame))
+        window)))
 
 (with-eval-after-load 'voxterm
   ;; Detach clears the frame/helper, so the named advice becomes a no-op.
@@ -1794,7 +1842,7 @@ phoneclient closes it when its bounded key queue overflows."
                        ((equal kind "OP")
                         (if (tt-mirror--line-apply client-id payload)
                             "APPLIED" "REFUSED"))
-                       ((and tt-mirror--line-grant
+                       ((and (progn (tt-mirror--line-check-live) tt-mirror--line-grant)
                              (equal client-id
                                     (plist-get tt-mirror--line-grant :client))
                              (equal (plist-get payload :grant)
@@ -2008,8 +2056,8 @@ phoneclient closes it when its bounded key queue overflows."
                 (setq tt-mirror--keyboard-owner
                       (process-get proc 'tt-mirror-client-id)))
               (tt-mirror--publish-keyboard-owner)
-              (when (frame-live-p tt-mirror--frame)
-                (tt-mirror--offer proc (tt-mirror-snapshot tt-mirror--frame))))
+              (when-let* ((snap (tt-mirror--capture-shown-frame)))
+                (tt-mirror--offer proc snap)))
           (delete-process proc))
       (when (and complete (proper-list-p msg))
         (pcase (car-safe msg)
@@ -2025,7 +2073,7 @@ phoneclient closes it when its bounded key queue overflows."
              (process-put proc 'tt-mirror-outstanding nil)
              (process-put proc 'tt-mirror-heartbeat-outstanding nil)
              (process-put proc 'tt-mirror-outstanding-at nil)
-             (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
+             (tt-mirror--offer-cached-frame proc)))
           (:resync
            (when (and (= (length msg) 2) (integerp (cadr msg)))
              (process-put proc 'tt-mirror-outstanding nil)
@@ -2033,7 +2081,7 @@ phoneclient closes it when its bounded key queue overflows."
              (process-put proc 'tt-mirror-acked-snapshot nil)
              (process-put proc 'tt-mirror-acked-snapshot-seq nil)
              (process-put proc 'tt-mirror-last-snapshot nil)
-             (when tt-mirror--last (tt-mirror--offer proc tt-mirror--last))))
+             (tt-mirror--offer-cached-frame proc)))
           ;; Pre-D1d terminals sent keys on the snapshot connection.  Ignore
           ;; them: accepting them would put frame selection back in this
           ;; network filter and make unrelated running Lisp change frames.
@@ -2063,10 +2111,10 @@ phoneclient closes it when its bounded key queue overflows."
 
 (defun tt-mirror--select-projection-window (window-id)
   "Select WINDOW-ID inside the mirrored frame without selecting that frame."
-  (let ((window (car (rassoc window-id tt-mirror--window-ids))))
-    (when (and (window-live-p window)
-               (eq (window-frame window) tt-mirror--frame))
-      (set-frame-selected-window tt-mirror--frame window 'norecord)
+  (let* ((frame (tt-mirror--shown-frame))
+         (window (tt-mirror--projection-window window-id frame)))
+    (when window
+      (set-frame-selected-window frame window 'norecord)
       (unless tt-mirror--tick-soon
         (setq tt-mirror--tick-soon
               (run-at-time 0 nil

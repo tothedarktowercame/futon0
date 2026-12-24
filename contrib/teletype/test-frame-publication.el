@@ -1,0 +1,38 @@
+;;; test-frame-publication.el --- Mirror frame boundaries -*- lexical-binding: t; -*-
+(require 'ert)
+(require 'cl-lib)
+(require 'tt-mirror-host)
+
+(ert-deftest tt-mirror-frame-change-cannot-use-delta-even-with-identical-topology ()
+  (let* ((a '(:frame-id "a" :tree (:type leaf :window-id "w")
+              :windows ((:id "w"))))
+         (b '(:frame-id "b" :tree (:type leaf :window-id "w")
+              :windows ((:id "w")))))
+    (should (tt-mirror--same-topology-p a a))
+    (should-not (tt-mirror--same-topology-p a b))))
+
+(ert-deftest tt-mirror-ack-and-resync-do-not-offer-another-frames-cache ()
+  (let* ((tt-mirror--frame (selected-frame))
+         (tt-mirror--frame-ids `((,tt-mirror--frame . "shown")))
+         (tt-mirror--last '(:frame-id "hidden"))
+         (tt-mirror--line-grant nil)
+         (tt-mirror--line-dirty nil)
+         offered)
+    (cl-letf (((symbol-function 'tt-mirror--offer)
+               (lambda (_proc snap) (push snap offered))))
+      (tt-mirror--offer-cached-frame 'viewer)
+      (should-not offered)
+      (setq tt-mirror--last '(:frame-id "shown"))
+      (tt-mirror--offer-cached-frame 'viewer)
+      (should (equal offered '((:frame-id "shown")))))))
+
+(ert-deftest tt-mirror-suspend-tty-guards-the-explicit-owned-target ()
+  (let* ((frame (selected-frame))
+         (tt-mirror--owned-terminal (frame-terminal frame))
+         (original (lambda (tty) (list :called tty))))
+    (should-not (consp (tt-mirror--suspend-tty original tt-mirror--owned-terminal)))
+    (should-not (consp (tt-mirror--suspend-tty original frame)))
+    (should (equal (tt-mirror--suspend-tty original 'another-target)
+                   '(:called another-target)))))
+
+;;; test-frame-publication.el ends here
