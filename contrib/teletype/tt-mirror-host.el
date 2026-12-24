@@ -440,13 +440,15 @@ This counts invisibility, display strings and faces from text or overlays."
        (next-single-char-property-change pos 'display nil end)
        (next-single-char-property-change pos 'face nil end)))
 
-(defun tt-mirror--displayed-region (begin end &optional point window)
+(defun tt-mirror--displayed-region (begin end &optional point window region-point)
   "Return (DISPLAYED MAPPED-POINT) for buffer text BEGIN through END.
 This applies string-valued `display' properties and buffer invisibility
 in one pass.  Invisible runs whose `invisible-p' value is 2 become one
 ellipsis; other invisible runs disappear.  Character properties are
-read from buffer positions so overlay invisibility is honored."
-  (let ((pos begin) (out "") mapped)
+read from buffer positions so overlay invisibility is honored.
+REGION-POINT is the window's point for highlighting the active region,
+even when there is no POINT to map in this slice."
+  (let ((pos begin) (out "") (region-point (or region-point point)) mapped)
     (while (< pos end)
       (let* ((invisible (invisible-p pos))
              (ellipsis (eq invisible 2))
@@ -471,14 +473,14 @@ read from buffer positions so overlay invisibility is honored."
                  (invisible "")
                  ((stringp display)
                   (car (tt-mirror--displayed-faces display)))
-                 (t (tt-mirror--region-with-faces pos next window point))))
+                 (t (tt-mirror--region-with-faces pos next window region-point))))
                (replacement (tt-mirror--one-line replacement))
                ;; Only a display replacement borrows the covered text's
                ;; face; plain runs keep their own text-property faces.
                ;; (A run can span several faces, and overlay faces such
                ;; as the region are not mirrored yet.)
                (face (and (not invisible) (stringp display)
-                          (tt-mirror--face-at pos window point)))
+                          (tt-mirror--face-at pos window region-point)))
                (out-start (length out)))
           (when (and face (> (length replacement) 0)
                      (not (text-property-not-all
@@ -513,62 +515,65 @@ string has no face of its own, inherit OVERLAY's face."
           (put-text-property 0 (length string) 'face face string)))
       string)))
 
+(defun tt-mirror--overlay-affixes (window begin end)
+  "Collect WINDOW's overlay strings anchored from BEGIN through END.
+Return (POSITION AFTER BEFORE) entries ordered by buffer position.
+AFTER is the combined after-string; BEFORE is a reversed list of before-strings."
+  (let ((by-position (make-hash-table :test #'eql)) entries)
+    ;; Include overlays ending just at BEGIN or starting just at END.  Unlike
+    ;; `overlay-lists', `overlays-in' also finds empty overlays at point-max.
+    (dolist (ov (overlays-in (max (point-min) (1- begin))
+                            (min (point-max) (1+ end))))
+      (let ((owner (overlay-get ov 'window)))
+        (when (and (overlay-buffer ov) (or (null owner) (eq owner window)))
+          (dolist (side '(after-string before-string))
+            (let* ((before (eq side 'before-string))
+                   (pos (if before (overlay-start ov) (overlay-end ov))))
+              (when (<= begin pos end)
+                (when-let* ((string (tt-mirror--overlay-affix ov side)))
+                  (let ((entry (or (gethash pos by-position)
+                                   (puthash pos (list pos nil nil) by-position))))
+                    (push string (nth (if before 2 1) entry))))))))))
+    (maphash (lambda (pos entry)
+               (push (list pos (apply #'concat (nreverse (nth 1 entry)))
+                           (nth 2 entry))
+                     entries))
+             by-position)
+    (sort entries (lambda (a b) (< (car a) (car b))))))
+
+(defun tt-mirror--displayed-with-affixes (begin end point window affixes &optional region-point)
+  "Render BEGIN through END in WINDOW with sorted AFFIXES and map POINT.
+REGION-POINT is the window's point for highlighting the active region."
+  (let ((pos begin) (out "") mapped)
+    (cl-labels ((emit (stop include-stop)
+                  (pcase-let ((`(,shown ,offset)
+                               (tt-mirror--displayed-region
+                                pos stop
+                                (and point (null mapped) (<= pos point)
+                                     (or (< point stop)
+                                         (and include-stop (= point stop)))
+                                     point)
+                                window region-point)))
+                    (when offset (setq mapped (+ (length out) offset)))
+                    (setq out (concat out shown) pos stop))))
+      (dolist (entry affixes)
+        (pcase-let ((`(,anchor ,after ,before) entry))
+          (emit anchor nil)
+          ;; The cursor precedes an after-string but follows a before-string.
+          (when (and point (= point anchor))
+            (setq mapped (length out)))
+          (setq out (concat out after (apply #'concat (reverse before))))
+          (when (and before point (= point anchor))
+            (setq mapped (length out)))))
+      (emit end (null mapped)))
+    (list out (and point (or mapped (length out))))))
+
 (defun tt-mirror--minibuffer-displayed (window &optional point)
-  "Return WINDOW's displayed minibuffer text and mapped POINT.
-Unlike ordinary buffer rows, the minibuffer includes string-valued overlay
-`before-string' and `after-string' affixes.  Completion UIs use those strings
-for their candidate rows."
+  "Return WINDOW's displayed minibuffer text and mapped POINT."
   (with-current-buffer (window-buffer window)
-    (let* ((begin (point-min)) (end (point-max))
-           (overlays (delete-dups
-                      (append (car (overlay-lists)) (cdr (overlay-lists)))))
-           (overlays
-            (seq-filter
-             (lambda (ov)
-               (and (overlay-buffer ov)
-                    (let ((ow (overlay-get ov 'window)))
-                      (or (null ow) (eq ow window)))
-                    (or (and (tt-mirror--overlay-affix ov 'before-string)
-                             (<= begin (overlay-start ov) end))
-                        (and (tt-mirror--overlay-affix ov 'after-string)
-                             (<= begin (overlay-end ov) end)))))
-             overlays))
-           (boundaries
-            (sort (delete-dups
-                   (append (list begin end)
-                           (mapcar #'overlay-start overlays)
-                           (mapcar #'overlay-end overlays)))
-                  #'<))
-           (out "") mapped)
-      (while boundaries
-        (let* ((pos (pop boundaries))
-               (next (car boundaries))
-               (ending (seq-filter (lambda (ov) (= (overlay-end ov) pos))
-                                   overlays))
-               (starting (seq-filter (lambda (ov) (= (overlay-start ov) pos))
-                                     overlays)))
-          ;; Point at an overlay's end precedes its after-string.
-          (when (and point (= point pos) (null mapped))
-            (setq mapped (length out)))
-          (dolist (ov ending)
-            (let ((string (tt-mirror--overlay-affix ov 'after-string)))
-              (when string (setq out (concat out string)))))
-          ;; Point at an overlay's start follows its before-string.
-          (dolist (ov starting)
-            (let ((string (tt-mirror--overlay-affix ov 'before-string)))
-              (when string (setq out (concat out string)))))
-          (when (and point (= point pos) starting)
-            (setq mapped (length out)))
-          (when next
-            (pcase-let ((`(,shown ,segment-point)
-                         (tt-mirror--displayed-region
-                          pos next (and point (> point pos) (< point next)
-                                        point)
-                          window)))
-              (when segment-point
-                (setq mapped (+ (length out) segment-point)))
-              (setq out (concat out shown))))))
-      (list out (and point (or mapped (length out)))))))
+    (let ((begin (point-min)) (end (point-max)))
+      (tt-mirror--displayed-with-affixes
+       begin end point window (tt-mirror--overlay-affixes window begin end)))))
 
 (defun tt-mirror--expand-tabs (row start-col)
   "Return ROW with tabs replaced by spaces, as if it began at START-COL.
@@ -600,14 +605,30 @@ CONTINUATION chooses `wrap-prefix'; otherwise use `line-prefix'."
         (tt-mirror--one-line (car (tt-mirror--displayed-faces value)))
       "")))
 
+(defun tt-mirror--row-motion (window affixes)
+  "Advance through one display row, joining splits at multiline AFFIXES."
+  (let* ((begin (point))
+         (moved (vertical-motion 1 window))
+         (advanced (> (point) begin)))
+    ;; A tty can stop right at an affix's anchor, despite the first fragment
+    ;; belonging on the preceding row.  The shared renderer will insert its
+    ;; actual row breaks, so advance past this split, not a buffer newline.
+    (while (and advanced (not (eobp)) (not (eq (char-before) ?\n))
+                (when-let* ((entry (assq (point) affixes)))
+                  (or (string-search "\n" (nth 1 entry))
+                      (seq-some (lambda (s) (string-search "\n" s)) (nth 2 entry)))))
+      (let ((anchor (point)))
+        (vertical-motion 1 window)
+        (setq advanced (> (point) anchor))))
+    moved))
+
 (defun tt-mirror--rows (w)
   "Return W's screen rows as a list of strings, and where point is.
 The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH).
 POINT-COL is in buffer-text display columns.  Each LINE-NUMBERS entry
 is (NUMBER . CURRENT), or nil for a continuation row.
-A row that continues on the next one ends in a backslash, as a tty
-draws it.  Rows come from `vertical-motion', so they wrap exactly where
-the host wraps them."
+Soft wraps follow `vertical-motion' and end in a tty-style backslash.
+Overlay string newlines add rows without a wrap marker."
   (with-current-buffer (window-buffer w)
     (save-excursion
       (let* ((body (window-body-height w))
@@ -619,41 +640,61 @@ the host wraps them."
                    (+ 2 (with-selected-window w
                           (line-number-display-width)))))
              (current-number (and numbers-on (line-number-at-pos pt t)))
+             (affixes (tt-mirror--overlay-affixes w (window-start w) end))
+             (row-count 0)
              rows row-positions point-row point-col)
         (goto-char (window-start w))
-        (while (and (< (length rows) body) (<= (point) end)
-                    (not (and rows (eobp))))
+        (while (and (< row-count body) (<= (point) end)
+                    (not (and rows (eobp) (null affixes))))
           (let* ((b (point))
                  (start-col (current-column))
                  (continuation (/= b (line-beginning-position)))
                  (prefix (tt-mirror--row-prefix b continuation))
-                 (moved (vertical-motion 1 w))
+                 (moved (tt-mirror--row-motion w affixes))
                  (e (point))
                  (eol (and (> e b) (eq (char-before e) ?\n)))
                  (text-end (if eol (1- e) e))
-                 (displayed (tt-mirror--displayed-region b text-end pt w))
-                 (row (concat prefix
-                              (tt-mirror--expand-tabs (car displayed)
-                                                      start-col))))
-            (when (and (null point-row) (<= b pt)
-                       (or (< pt e) (= moved 0) (and (= pt e) (eobp))))
-              (setq point-row (length rows)
-                    point-col
-                    (+ (string-width prefix)
-                       (string-width
-                        (tt-mirror--expand-tabs
-                         (substring (car displayed) 0 (cadr displayed))
-                         start-col)))))
-            (push b row-positions)
-            (push (if (or eol (= moved 0) (= e b)) row (concat row "\\")) rows)
+                 (wrap (not (or eol (eobp) (= moved 0) (= e b))))
+                 (target (and (null point-row) (<= b pt)
+                              (or (< pt e) (and (not wrap) (= pt text-end))
+                                  (and (= pt e) (eobp) (not (assoc e affixes))))
+                              (min pt text-end)))
+                 row-affixes)
+            ;; A soft wrap shares an anchor with the next slice. Include it
+            ;; there only, not at both ends. A newline position belongs here.
+            (while (and affixes (let ((anchor (caar affixes)))
+                                  (if wrap (< anchor text-end) (<= anchor text-end))))
+              (push (pop affixes) row-affixes))
+            (pcase-let* ((`(,shown ,mapped)
+                          (if row-affixes
+                              (tt-mirror--displayed-with-affixes
+                               b text-end target w (nreverse row-affixes) pt)
+                            (tt-mirror--displayed-region b text-end target w pt)))
+                         (segments (split-string shown "\n" nil))
+                         (offset 0)
+                         (row-pos b))
+              (while (and segments (< row-count body))
+                (let* ((segment (pop segments))
+                       (stop (+ offset (length segment)))
+                       (row (concat prefix (tt-mirror--expand-tabs segment start-col))))
+                  (when (and mapped (<= offset mapped stop))
+                    (setq point-row row-count
+                          point-col (+ (string-width prefix)
+                                       (string-width
+                                        (tt-mirror--expand-tabs
+                                         (substring segment 0 (- mapped offset)) start-col)))))
+                  (push row-pos row-positions)
+                  (push (if (and wrap (null segments)) (concat row "\\") row) rows)
+                  (cl-incf row-count)
+                  (setq offset (1+ stop) start-col 0 prefix "" row-pos nil))))
             (when (or (= moved 0) (= e b)) (goto-char (1+ end)))))
         (setq rows (nreverse rows) row-positions (nreverse row-positions))
         (let ((i 0) numbers)
           (dolist (pos row-positions)
-            (let* ((continuation (/= pos (save-excursion
-                                            (goto-char pos)
-                                            (line-beginning-position))))
-                   (line (and numbers-on (not continuation)
+            (let* ((line (and numbers-on pos
+                              (= pos (save-excursion
+                                       (goto-char pos)
+                                       (line-beginning-position)))
                               (line-number-at-pos pos t)))
                    (current (and line (= line current-number)))
                    (number
