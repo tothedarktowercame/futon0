@@ -27,7 +27,11 @@ by Joe), reply marks and mono emoji (phone fonts).  Remaining: frame
 switching in three parts, census at `~/storage/openai-25/ttm-frames/report.md`:
 (1) mirror owns its tty's frames, (2) snapshot and input follow the tty top
 frame with stable IDs, released with (1), (3) Ctrl+Meta+1..9 on the phone.
-Part 1 is with openai-25 (job invoke-1798092415951-77639-b58a2b0d).
+Parts 1-3 done by openai-25 and reviewed by claude-71 (e67528577, 507635c4,
+6daf3e7c; Ctrl+Meta+N creation order, numbers compact on delete). READY TO
+DEPLOY, not deployed: it needs a mirror restart, so it waits for Joe.  Bundle
+and steps: `~/storage/tt-mirror-deploy/6daf3e7c/SOURCE.txt`; full procedure
+`~/storage/openai-25/ttm-frames/part3-report.md`; rollback bundle e76b3fe5.
 
 
 **Operator-voice anchor.**  Joe, 2026-12-20:
