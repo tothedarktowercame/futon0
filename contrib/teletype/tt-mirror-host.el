@@ -624,10 +624,12 @@ CONTINUATION chooses `wrap-prefix'; otherwise use `line-prefix'."
 
 (defun tt-mirror--rows (w)
   "Return W's screen rows as a list of strings, and where point is.
-The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH).
+The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH
+WRAPPED-ROWS).
 POINT-COL is in buffer-text display columns.  Each LINE-NUMBERS entry
 is (NUMBER . CURRENT), or nil for a continuation row.
 Soft wraps follow `vertical-motion' and end in a tty-style backslash.
+WRAPPED-ROWS lists the zero-based indices where a mark was appended.
 Overlay string newlines add rows without a wrap marker."
   (with-current-buffer (window-buffer w)
     (save-excursion
@@ -642,7 +644,7 @@ Overlay string newlines add rows without a wrap marker."
              (current-number (and numbers-on (line-number-at-pos pt t)))
              (affixes (tt-mirror--overlay-affixes w (window-start w) end))
              (row-count 0)
-             rows row-positions point-row point-col)
+             rows row-positions point-row point-col wrapped-rows)
         (goto-char (window-start w))
         (while (and (< row-count body) (<= (point) end)
                     (not (and rows (eobp) (null affixes))))
@@ -684,7 +686,10 @@ Overlay string newlines add rows without a wrap marker."
                                         (tt-mirror--expand-tabs
                                          (substring segment 0 (- mapped offset)) start-col)))))
                   (push row-pos row-positions)
-                  (push (if (and wrap (null segments)) (concat row "\\") row) rows)
+                  (when (and wrap (null segments))
+                    (push row-count wrapped-rows)
+                    (setq row (concat row "\\")))
+                  (push row rows)
                   (cl-incf row-count)
                   (setq offset (1+ stop) start-col 0 prefix "" row-pos nil))))
             (when (or (= moved 0) (= e b)) (goto-char (1+ end)))))
@@ -712,11 +717,12 @@ Overlay string newlines add rows without a wrap marker."
               (push (and number (cons number current)) numbers)
               (setq i (1+ i))))
           (list rows point-row point-col
-                (and numbers-on (nreverse numbers)) number-width))))))
+                (and numbers-on (nreverse numbers)) number-width
+                (nreverse wrapped-rows)))))))
 
 (defun tt-mirror--window (w)
   "Snapshot of window W."
-  (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width)
+  (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width ,wrapped-rows)
                (tt-mirror--rows w)))
     (with-current-buffer (window-buffer w)
       (let ((tab (and (> (window-tab-line-height w) 0)
@@ -739,6 +745,7 @@ Overlay string newlines add rows without a wrap marker."
                                         (format-mode-line header
                                                           'header-line w)))
               :rows rows
+              :wrapped-rows wrapped-rows
               :line-numbers line-numbers
               :line-number-width line-number-width
               :line-number-face

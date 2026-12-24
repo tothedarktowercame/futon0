@@ -77,6 +77,20 @@ a frame explicitly."
                         (tt-mirror-native--line-number-prefix entry payload)
                         row)))))
 
+(defun tt-mirror-native--hide-wrap-marks (rows wrapped-rows)
+  "Return ROWS with the host marks at WRAPPED-ROWS hidden for display."
+  (cl-loop for row in rows for index from 0
+           collect (if (and (memq index wrapped-rows) (string-suffix-p "\\" row))
+                       (let* ((painted (copy-sequence row))
+                              (end (length painted)))
+                         ;; Keep the character for line-mode restore. Local
+                         ;; edits after it must not inherit the display property.
+                         (add-text-properties (1- end) end
+                                              '(display "" rear-nonsticky (display))
+                                              painted)
+                         painted)
+                     row)))
+
 (defun tt-mirror-native--apply-default-face (frame face)
   "Apply resolved host default FACE to projection FRAME.
 A host with no theme reports its tty frame's colours as the pseudo-colours
@@ -101,9 +115,13 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (insert (mapconcat #'identity
-                           (tt-mirror-native--rows-with-line-numbers payload)
-                           "\n"))
+        (let ((rows (tt-mirror-native--rows-with-line-numbers payload))
+              (wrapped-rows (plist-get payload :wrapped-rows)))
+          (insert (mapconcat #'identity
+                             (if wrapped-rows
+                                 (tt-mirror-native--hide-wrap-marks rows wrapped-rows)
+                               rows)
+                             "\n")))
         ;; A line painted locally under a grant can outgrow its host row and
         ;; take one more screen line before the host's redraw arrives.  With
         ;; the default `scroll-conservatively' redisplay then recentres the
