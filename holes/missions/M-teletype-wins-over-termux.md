@@ -1,5 +1,7 @@
 # Mission: Teletype Wins Over Termux
-**Status:** DERIVE, interactive (2026-12-21)
+**Status:** ALMOST FINAL (Joe, 2026-12-24): pending one feature, session
+switching by frame (Ctrl+Meta+N selects frame N on the mirror's own tty, as
+Ctrl+Meta+N switches Termux sessions). Earlier: DERIVE, interactive (2026-12-21).
 **Owner:** claude-70 (frame control, voice, desk host), claude-69 (phones,
 daily gaps, phone acceptance), Joe (direction, inhabitation, switch decision).
 Per-packet owners and in-flight work: `../E-teletype-switchover-readiness.md`.
@@ -13,6 +15,20 @@ kind of gap, for agents), `../D2-tt-mirror-native-frame-projection.md`,
 the same day; its packets are kept below as candidate deltas.)
 
 ## HEAD
+
+**2026-12-24 — almost final (claude-71).**  Joe, on phone2 at the end of the
+day: "I think it's all considered pretty much better than the other one, but
+we have to see if I manage to consistently use it"; "mark ... As Almost final
+just pending that one more Frame switching feature."  Working on phone2 that
+day: Mic button, Meta/Ctrl with the on-screen keyboard, two-row key strip,
+held arrows (emacs-extra-keys 4de6bd1), ghost preview on the mirror (futon0
+e76b3fe5), hidden wrap backslashes (c30ac771), pinch zoom (cc0e38f0, untested
+by Joe), reply marks and mono emoji (phone fonts).  Remaining: frame
+switching in three parts, census at `~/storage/openai-25/ttm-frames/report.md`:
+(1) mirror owns its tty's frames, (2) snapshot and input follow the tty top
+frame with stable IDs, released with (1), (3) Ctrl+Meta+1..9 on the phone.
+Part 1 is with openai-25 (job invoke-1798092415951-77639-b58a2b0d).
+
 
 **Operator-voice anchor.**  Joe, 2026-12-20:
 > "the frame control is the key issue and the fact that we can capture Audio
