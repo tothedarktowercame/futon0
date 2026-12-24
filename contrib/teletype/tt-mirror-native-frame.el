@@ -78,9 +78,19 @@ a frame explicitly."
                         row)))))
 
 (defun tt-mirror-native--apply-default-face (frame face)
-  "Apply resolved host default FACE to projection FRAME."
+  "Apply resolved host default FACE to projection FRAME.
+A host with no theme reports its tty frame's colours as the pseudo-colours
+\"unspecified-fg\" and \"unspecified-bg\", which a graphical frame rejects;
+every render then failed with \"Undefined color\" (emulator against a fresh
+emacs -Q host, 2026-12-24).  Those attributes are left alone."
   (when face
-    (apply #'set-face-attribute 'default frame face)))
+    (let (clean)
+      (while face
+        (let ((key (pop face)) (value (pop face)))
+          (unless (and (stringp value) (string-prefix-p "unspecified" value))
+            (setq clean (append clean (list key value))))))
+      (when clean
+        (apply #'set-face-attribute 'default frame clean)))))
 
 (defun tt-mirror-native--draw-leaf (frame window snapshot node)
   "Draw leaf NODE from SNAPSHOT in local WINDOW on FRAME."

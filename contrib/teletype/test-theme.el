@@ -62,5 +62,17 @@
                           '(:foreground "#102030" :background "#405060"))
                     calls))))
 
+(ert-deftest tt-mirror-native-skips-tty-pseudo-colours ()
+  ;; A host with no theme sends "unspecified-fg"/"unspecified-bg"; a
+  ;; graphical frame rejects them and every render failed.
+  (let (calls)
+    (cl-letf (((symbol-function 'set-face-attribute)
+               (lambda (face frame &rest attributes)
+                 (push (list face frame attributes) calls))))
+      (tt-mirror-native--apply-default-face
+       (selected-frame) '(:foreground "unspecified-fg" :background "unspecified-bg"
+                          :weight normal)))
+    (should (equal calls (list (list 'default (selected-frame) '(:weight normal)))))))
+
 (provide 'test-theme)
 ;;; test-theme.el ends here
