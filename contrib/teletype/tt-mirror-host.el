@@ -39,6 +39,10 @@
 (require 'cl-lib)
 (require 'face-remap)
 (require 'seq)
+(require 'tt-mirror-frame-keys
+         (when-let* ((file (or load-file-name buffer-file-name
+                              (bound-and-true-p byte-compile-current-file))))
+           (expand-file-name "tt-mirror-frame-keys.el" (file-name-directory file))))
 
 (declare-function turn-on-xterm-mouse-tracking-on-terminal "xt-mouse"
                   (&optional terminal))
@@ -67,6 +71,7 @@
 (defvar tt-mirror--clients nil "Connected terminal processes.")
 (defvar tt-mirror--frame nil "The launch frame, or the publication pin for direct serve.")
 (defvar tt-mirror--owned-terminal nil "The private tty owned by phoneclient.")
+(defvar tt-mirror--owned-frames nil "Owned tty frames in creation order.")
 (defvar tt-mirror--timer nil)
 (defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
 (defvar tt-mirror--seq 0)
@@ -1097,6 +1102,7 @@ not reach it."
      :completion
      (list :host-id tt-mirror--host-id
           :frame-id (tt-mirror--protocol-id frame 'tt-mirror--frame-ids "f")
+          :frame-number (tt-mirror--owned-frame-number frame)
           :default-face (tt-mirror--resolved-face 'default frame)
           :size (cons (frame-width frame) (frame-height frame))
           :tree (tt-mirror--window-tree-node (car (window-tree frame)))
@@ -1568,9 +1574,60 @@ an owned terminal (or deletes the pinned frame when serving directly)."
     (and (frame-live-p frame) (eq frame tt-mirror--frame))))
 
 (defun tt-mirror--owned-frame-layout (frame)
-  "Remove the unmirrored tty menu line on a newly created owned FRAME."
+  "Register a newly created owned FRAME and give it the full tty height."
   (when (tt-mirror--owned-frame-p frame)
+    (setq tt-mirror--owned-frames (append tt-mirror--owned-frames (list frame)))
     (set-frame-parameter frame 'menu-bar-lines 0)))
+
+(defun tt-mirror--owned-frame-number (frame)
+  "Return FRAME's current one-based position on the owned tty, or nil."
+  (when-let* ((index (cl-position frame tt-mirror--owned-frames)))
+    (1+ index)))
+
+(defconst tt-mirror--frame-key-events
+  [tt-mirror-frame-1 tt-mirror-frame-2 tt-mirror-frame-3
+   tt-mirror-frame-4 tt-mirror-frame-5 tt-mirror-frame-6
+   tt-mirror-frame-7 tt-mirror-frame-8 tt-mirror-frame-9]
+  "Decoded events private to the owned tty.")
+
+(defun tt-mirror--select-owned-frame (number)
+  "Select owned tty frame NUMBER, filling missing positions as needed."
+  (unless (tt-mirror--owned-frame-p (selected-frame))
+    (user-error "tt-mirror: frame shortcuts belong to the phone tty"))
+  (let* ((source (tt-mirror--owned-top-frame))
+         (window (frame-selected-window source))
+         (buffer (window-buffer (if (window-minibuffer-p window)
+                                    (frame-first-window source)
+                                  window))))
+    (dotimes (_ (max 0 (- number (length tt-mirror--owned-frames))))
+      (let ((created (make-frame-command)))
+        (set-window-buffer (frame-selected-window created) buffer)))
+    (let ((target (nth (1- number) tt-mirror--owned-frames)))
+      (unless (tt-mirror--owned-frame-p target)
+        (error "tt-mirror: frame %d was not registered on the owned tty" number))
+      (select-frame target))))
+
+(defun tt-mirror--dispatch-frame-key ()
+  "Run a decoded private frame key from the owned tty command loop."
+  (interactive)
+  (when-let* ((index (cl-position last-command-event tt-mirror--frame-key-events)))
+    (tt-mirror--select-owned-frame (1+ index))))
+
+;; Ordinary desk keyboards cannot produce these symbols.  The decoder is
+;; installed only on the private tty, and dispatch also checks ownership.
+(dotimes (index (length tt-mirror--frame-key-events))
+  (global-set-key (vector (aref tt-mirror--frame-key-events index))
+                  #'tt-mirror--dispatch-frame-key))
+
+(defun tt-mirror--install-frame-key-decoder (frame)
+  "Decode private frame keys only on the terminal of FRAME."
+  (with-selected-frame frame
+    ;; input-decode-map has a terminal-local value.  Copy that map so no
+    ;; shared parent object or desk keymap is modified.
+    (setq input-decode-map (copy-keymap input-decode-map))
+    (dotimes (index (length tt-mirror--frame-key-events))
+      (define-key input-decode-map (tt-mirror-frame-key-bytes (1+ index))
+                  (vector (aref tt-mirror--frame-key-events index))))))
 
 (defun tt-mirror--mirror-frame-deleted (frame)
   "Detach before FRAME's client exits, but keep a tty with sibling frames.
@@ -1580,6 +1637,7 @@ On an unowned terminal only deletion of the pinned frame matters."
       (when pinned (setq tt-mirror--frame nil))
       (cond
        ((tt-mirror--owned-frame-p frame)
+        (setq tt-mirror--owned-frames (delq frame tt-mirror--owned-frames))
         ;; This hook runs before FRAME is removed from the display list.
         (unless (remq frame (frames-on-display-list tt-mirror--owned-terminal))
           (tt-mirror--stop t)))
@@ -1918,6 +1976,7 @@ phoneclient closes it when its bounded key queue overflows."
     (when acks-file (ignore-errors (delete-file acks-file)))
     (setq tt-mirror--frame nil
           tt-mirror--owned-terminal nil
+          tt-mirror--owned-frames nil
           tt-mirror--phoneclient nil tt-mirror--pty nil
           tt-mirror--phoneclient-control nil
           tt-mirror--phoneclient-socket nil
@@ -2230,8 +2289,11 @@ slave tty, so C-x C-c closes that frame without host-wide advice."
                      (not (and (daemonp)
                                (eq previous-frame terminal-frame))))
             (select-frame previous-frame))
-          (setq tt-mirror--owned-terminal (frame-terminal frame))
+          (setq tt-mirror--owned-terminal (frame-terminal frame)
+                tt-mirror--owned-frames (list frame))
           (add-hook 'after-make-frame-functions #'tt-mirror--owned-frame-layout)
+          (setq stage "tty frame key decoder")
+          (tt-mirror--install-frame-key-decoder frame)
           (setq stage "tty mouse decoding")
           (require 'xt-mouse)
           ;; Install the decoder only on the private mirror terminal.  The

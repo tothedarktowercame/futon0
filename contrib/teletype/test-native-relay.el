@@ -4,6 +4,7 @@
 (require 'cl-lib)
 (require 'tt-native-relay)
 (require 'tt-mirror-native-frame)
+(declare-function futon4a-together-from-runs "futon4a-together" (runs))
 
 (ert-deftest tt-mirror-native-structured-completion-text ()
   (let* ((completion
@@ -83,14 +84,14 @@
 
 (ert-deftest tt-mirror-native-font-keys-stay-local ()
   ;; C-M-- and C-M-+ scale the phone's font (as in Termux); C-x C-- and
-  ;; C-M-<digit> still go to Zone.
+  ;; C-h C-- are still relayed rather than scaling the font.
   (let ((map tt-mirror-native-input-mode-map))
     (should (eq (lookup-key map (vector (logior ?- ?\C-\0 ?\M-\0)))
                 #'tt-mirror-font-smaller))
     (should (eq (lookup-key map (kbd "C-M-="))  #'tt-mirror-font-larger))
     (should (eq (lookup-key map (kbd "C-M-+"))  #'tt-mirror-font-larger))
     ;; These fall through to the prefix maps' [t] default, which sends them.
-    (dolist (keys (list (kbd "C-x C--") (kbd "C-h C--") (kbd "C-M-1")))
+    (dolist (keys (list (kbd "C-x C--") (kbd "C-h C--")))
       (should-not (memq (lookup-key map keys)
                         '(tt-mirror-font-smaller tt-mirror-font-larger))))))
 
@@ -471,7 +472,7 @@
 (ert-deftest tt-mirror-replays-retained-bytes-with-the-same-number ()
   (let ((tt-mirror--input-connection 'test-process)
         (tt-mirror--inflight-items
-         (list (list :n 7 :bytes (string-make-unibyte "xy"))))
+         (list (list :n 7 :bytes (encode-coding-string "xy" 'us-ascii))))
         sent-lines)
     (cl-letf (((symbol-function 'process-live-p) (lambda (_process) t))
               ((symbol-function 'tt-mirror--send-input-line)

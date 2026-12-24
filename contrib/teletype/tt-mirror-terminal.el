@@ -5,6 +5,7 @@
 (require 'face-remap)
 (require 'seq)
 (require 'tt-mirror-model)
+(require 'tt-mirror-frame-keys)
 (require 'tt-mirror-native-frame)
 
 (declare-function futon4a-together-apply-op "futon4a-together" (doc op))
@@ -910,6 +911,12 @@ it as `browse-url' to follow the phone's normal browser configuration.")
               (setq tt-mirror--remote-model
                     (tt-mirror-model-apply-frame nil latest)))
             (tt-mirror--render-snapshot latest)
+            (let ((number (plist-get latest :frame-number)))
+              (when (and (integerp number)
+                         (or (not (equal number (plist-get tt-mirror-last-snapshot :frame-number)))
+                             (not (equal (plist-get latest :frame-id)
+                                         (plist-get tt-mirror-last-snapshot :frame-id)))))
+                (message "tt-mirror: frame %d" number)))
             (setq tt-mirror-last-snapshot latest)
             (setq tt-mirror--last-snapshot-seq (plist-get latest :seq))
             (tt-mirror--rga-reconcile latest)
@@ -1293,23 +1300,41 @@ the active local edit.  Return the number, `queued', or nil."
                (plist-get entry :line-edit) tt-mirror--sent)))
         (setq tt-mirror--connected nil)))))
 
+(defun tt-mirror-select-host-frame (number)
+  "Ask the mirror tty to show its frame NUMBER in creation order."
+  (interactive (list (or (tt-mirror-frame-key-number last-command-event)
+                         (let ((base (event-basic-type last-command-event)))
+                           (if (and (integerp base) (<= ?1 base ?9))
+                               (- base ?0)
+                             (read-number "Host frame (1–9): "))))))
+  (unless (and tt-mirror--connected (eq tt-mirror--keyboard-role 'keyboard)
+               (process-live-p tt-mirror--connection)
+               (process-live-p tt-mirror--input-connection))
+    (user-error "tt-mirror: frame switching needs the connected keyboard"))
+  ;; Do not send private tty input to an older host (or an unowned pin).
+  (unless (integerp (plist-get tt-mirror-last-snapshot :frame-number))
+    (user-error "tt-mirror: this host does not offer numbered tty frames"))
+  (tt-mirror--send-bytes-now (tt-mirror-frame-key-bytes number)))
+
 (defun tt-mirror-send-event (event)
   "Send EVENT to the host, where it is typed into the mirrored frame.
 With no connection, say so rather than drop the key silently."
-  (when (tt-mirror--sendable-event-p event)
-    (cond
-     ((eq tt-mirror--keyboard-role 'viewer)
-      (message "tt-mirror: read-only viewer; M-x tt-mirror-request-keyboard asks for control"))
-     ((and tt-mirror--connected
-           (process-live-p tt-mirror--connection)
-           (process-live-p tt-mirror--input-connection))
-      (tt-mirror--send-event-now event))
-     ((and tt-mirror--want (tt-mirror--input-mode-active-p))
-      (if (>= (length tt-mirror--queued-events) tt-mirror-input-queue-limit)
-          (message "tt-mirror: connecting… input queue full; key dropped")
-        (setq tt-mirror--queued-events
-              (nconc tt-mirror--queued-events (list event)))))
-     (t (message "tt-mirror: not connected")))))
+  (if-let* ((number (tt-mirror-frame-key-number event)))
+      (tt-mirror-select-host-frame number)
+    (when (tt-mirror--sendable-event-p event)
+      (cond
+       ((eq tt-mirror--keyboard-role 'viewer)
+        (message "tt-mirror: read-only viewer; M-x tt-mirror-request-keyboard asks for control"))
+       ((and tt-mirror--connected
+             (process-live-p tt-mirror--connection)
+             (process-live-p tt-mirror--input-connection))
+        (tt-mirror--send-event-now event))
+       ((and tt-mirror--want (tt-mirror--input-mode-active-p))
+        (if (>= (length tt-mirror--queued-events) tt-mirror-input-queue-limit)
+            (message "tt-mirror: connecting… input queue full; key dropped")
+          (setq tt-mirror--queued-events
+                (nconc tt-mirror--queued-events (list event)))))
+       (t (message "tt-mirror: not connected"))))))
 
 (defun tt-mirror-request-keyboard ()
   "Ask the host operator to grant this viewer the keyboard lease."
@@ -2692,8 +2717,7 @@ host frame, so send `C-x 1' there instead."
     (define-key map (kbd "C-c") c-c-prefix)
     (define-key map (kbd "C-h") remote-prefix)
     ;; ESC gets its own map so that the font keys (C-M-- is ESC C--) stay
-    ;; local without also catching C-x C-- or C-h C--.  C-M-<digit> is left
-    ;; free for frame selection (F3).
+    ;; local without also catching C-x C-- or C-h C--.
     (let ((esc-prefix (make-sparse-keymap)))
       (set-keymap-parent esc-prefix remote-prefix)
       (define-key esc-prefix (kbd "C--") #'tt-mirror-font-smaller)
@@ -2703,6 +2727,14 @@ host frame, so send `C-x 1' there instead."
       (define-key map (kbd "ESC") esc-prefix))
     map)
   "Remote command map for native projection leaf buffers.")
+
+;; Install on reload too: the native map may already exist from Part 2.
+(dotimes (i 9)
+  (let* ((number (1+ i))
+         (key (kbd (format "C-M-%d" number)))
+         (map tt-mirror-native-input-mode-map))
+    (define-key map key #'tt-mirror-select-host-frame)
+    (define-key map (kbd (format "ESC C-%d" number)) #'tt-mirror-select-host-frame)))
 
 (define-minor-mode tt-mirror-native-input-mode
   "Send ordinary commands from this projection leaf to its Zone frame."
