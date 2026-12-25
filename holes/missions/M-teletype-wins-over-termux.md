@@ -1,7 +1,9 @@
 # Mission: Teletype Wins Over Termux
-**Status:** ALMOST FINAL (Joe, 2026-12-24): pending one feature, session
-switching by frame (Ctrl+Meta+N selects frame N on the mirror's own tty, as
-Ctrl+Meta+N switches Termux sessions). Earlier: DERIVE, interactive (2026-12-21).
+**Status:** ALMOST FINAL (Joe, 2026-12-24); the one pending feature, frame
+switching (Ctrl+Meta+N selects frame N on the mirror's own tty, as Ctrl+Meta+N
+switches Termux sessions), deployed and confirmed by Joe on phone2 2026-12-25
+("it works"). Closing is Joe's call; open question is consistent daily use.
+Earlier: DERIVE, interactive (2026-12-21).
 **Owner:** claude-70 (frame control, voice, desk host), claude-69 (phones,
 daily gaps, phone acceptance), Joe (direction, inhabitation, switch decision).
 Per-packet owners and in-flight work: `../E-teletype-switchover-readiness.md`.
@@ -15,6 +17,14 @@ kind of gap, for agents), `../D2-tt-mirror-native-frame-projection.md`,
 the same day; its packets are kept below as candidate deltas.)
 
 ## HEAD
+
+**2026-12-25 — frame switching deployed (claude-71).**  On Joe's go: zone
+host stopped, `~/storage/tt-mirror-deploy/6daf3e7c/` frame-keys + host loaded
+and started on port 7097 (the phone's default; a first start on 7099 left the
+fresh viewer stuck at "connecting").  Phone site-lisp got
+`tt-mirror-frame-keys.el` and the new `tt-mirror-terminal.el` (old one at
+`.bak-frames-20261225`).  Joe after reconnect: "it works".  Rollback is still
+`../e76b3fe5/tt-mirror-host.el` plus the phone backup.
 
 **2026-12-24 — almost final (claude-71).**  Joe, on phone2 at the end of the
 day: "I think it's all considered pretty much better than the other one, but
