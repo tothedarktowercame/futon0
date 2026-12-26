@@ -1,9 +1,8 @@
 # Mission: Teletype Wins Over Termux
-**Status:** ALMOST FINAL (Joe, 2026-12-24); the one pending feature, frame
-switching (Ctrl+Meta+N selects frame N on the mirror's own tty, as Ctrl+Meta+N
-switches Termux sessions), deployed and confirmed by Joe on phone2 2026-12-25
-("it works"). Closing is Joe's call; open question is consistent daily use.
-Earlier: DERIVE, interactive (2026-12-21).
+**Status:** CLOSED (Joe, 2026-12-26: "you can close the teletype winds because
+I'm using it right now, so it's clearly winning"). Frame switching deployed and
+confirmed 2026-12-25. Earlier: ALMOST FINAL (2026-12-24); DERIVE, interactive
+(2026-12-21).
 **Owner:** claude-70 (frame control, voice, desk host), claude-69 (phones,
 daily gaps, phone acceptance), Joe (direction, inhabitation, switch decision).
 Per-packet owners and in-flight work: `../E-teletype-switchover-readiness.md`.
@@ -17,6 +16,12 @@ kind of gap, for agents), `../D2-tt-mirror-native-frame-projection.md`,
 the same day; its packets are kept below as candidate deltas.)
 
 ## HEAD
+
+**2026-12-26 — closed (claude-71).**  Joe, using the phone Emacs at the time:
+"you can close the teletype winds because I'm using it right now, so it's
+clearly winning".  Deferred, not blocking: preview line widths in voxterm
+differ from buffer line widths (Joe 2026-12-24: "leave it and come back to it if
+it starts to bother me").
 
 **2026-12-25 — frame switching deployed (claude-71).**  On Joe's go: zone
 host stopped, `~/storage/tt-mirror-deploy/6daf3e7c/` frame-keys + host loaded
