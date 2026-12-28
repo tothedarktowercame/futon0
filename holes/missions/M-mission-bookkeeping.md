@@ -104,7 +104,7 @@ item list (to be found in MAP) and on mission owners for their own status lines.
 
 ## Cascade
 
-First fitting, 2026-12-28 ~16:00Z, of HEAD and IDENTIFY as they stood at futon0
+First fitting, 2026-12-28 15:56Z, of HEAD and IDENTIFY as they stood at futon0
 `00efd6a2`. Candidates came from two searches, neither of them the judge: the
 library search on this file's text (`~/storage/codex-29/X-CAND-1/`) and the
 search over past pattern rulings (`~/storage/codex-57/X-RUL-1/`). Judge:
