@@ -375,7 +375,7 @@ stand or needs one joint step (A4); how a new pattern is written from a gap
 
 ## Cascade
 
-First fitting, 2026-12-28 16:25Z, of the file as it stood at futon0 `e2d58bbc`
+First fitting, 2026-12-28 16:21Z, of the file as it stood at futon0 `e2d58bbc`
 (HEAD through the DERIVE draft). Candidates: the library search on HEAD and
 IDENTIFY (`~/storage/codex-29/X-CAND-1/M-mission-apparatus.md`, 24 candidates)
 and the search over past rulings (`~/storage/codex-57/X-RUL-1/`). Judge:
