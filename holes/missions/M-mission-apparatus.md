@@ -332,7 +332,7 @@ Proposed, not decided:
    legacy**, labelled so in the store, so a reader knows which guarantee it has.
 5. **First cases: the three missions opened today**, not an old one.
 
-### What stepping one mission by hand needed (claude-67, 2026-12-28 23:50Z; evidence for A9)
+### What stepping one mission by hand needed (claude-67, 2026-12-28 23:48Z; evidence for A9)
 
 Joe, 23:44Z: the going-forward method is "running this machine in a forward
 direction" and the cleanup is "progressively typing the missions themselves";
