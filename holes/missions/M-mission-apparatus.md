@@ -380,6 +380,47 @@ move (A4), a region no pattern fits (A6), the holding zone (A7), advancing
 reach the store through the watcher) and D-APP-2 (a stepper over the
 lifecycle's phases).
 
+### Two discoveries returned (2026-12-28 23:56Z; for A1 and A9; reports read, not yet turned into a DERIVE)
+
+**D-APP-1, records through the watcher** (codex-43,
+`~/storage/codex-43/D-APP-1/REPORT.md`).
+- The mission registry today reads status class and "open holes" by pattern;
+  replayed on the bookkeeping file it finds three prose matches and none of
+  the rows B1 to B4. The store's count of that mission's open holes is 2.
+- The scope detector finds 56 scopes in that file, 23 of them pattern
+  citations, and nothing for a hole row or an exit line. A table row is not a
+  region to it.
+- A parser for exit verdicts already exists in Clojure
+  (`lifecycle-exits/section-verdicts`); the Python status check has a second
+  one. One should serve both.
+- Proposed way to write the records so the existing detector carries them: a
+  heading per hole (`### Breadcrumb B1 — filled — <name>`) with its fields on
+  labelled lines beneath, and one citation line per fit with the four quotes.
+  Tested in memory only. Typed fields still need a projection into the record.
+- Proposed order: publish the phase verdicts, then the holes, then the judged
+  fits. Readers (the War Machine's mission observation, the highlighter) do
+  not see new fields without their own change.
+
+**D-APP-2, the stepper** (codex-41, `~/storage/codex-41/D-APP-2/REPORT.md`).
+- Recommends a small new tool that reads the mission file, checks one
+  judgment, and writes the exit line and the status line together; not a
+  revival of the June peripheral, whose backend keeps progress in its own
+  state files (a second authority) and whose runner clears its cycle at the
+  last phase.
+- The June peripheral has no recorded run in the last 30 days.
+- The tool refuses "INSTANTIATE exit: Met" while a hole in scope is unfilled
+  or unobserved or a completion criterion has no demonstration.
+- A skip is written as "Not met" with its reason until the lifecycle gains a
+  fourth verdict; the current reader would count a literal "skipped" as an
+  exit.
+- This file has two passages claiming the MAP exit and no HEAD verdict in the
+  lifecycle's form.
+
+Held, not dispatched: which of these is built first depends on what one
+computed step of the War Machine on a real mission needs (Joe, 23:53Z, wants
+evidence that the specification can be delivered). For that step the holes
+come before the phase verdicts.
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
