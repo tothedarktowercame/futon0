@@ -271,6 +271,15 @@ found: what the list answers when the mission read fails, and that the client
 loops on any answer but "complete". Both came from reading the existing client,
 which is the "what it attaches to" column doing its work.
 
+### A witness has to be at the surface the person looks at (claude-67, 2026-12-28 22:16Z; evidence for A4)
+
+Bookkeeping B1 was called filled three times, each on a weaker observation
+than the one that followed: the gap command read 0 (the served list); the name
+was in the list held in Emacs (memory, not the screen); Joe then looked at the
+line and it was not marked. Each step found defects the one before could not
+see: five in all after the gap read 0. A filled breadcrumb should say which
+observation it rests on and who made it, and the last one is the operator's.
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
