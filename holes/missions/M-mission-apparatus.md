@@ -178,6 +178,12 @@ square registry (55 sealed files, newest 2026-12-20); prose-to-hole/2 readings
 | Lean hole states, double squares, plan and action records | Clojure that types a hole at plan level and fills it at action level |
 | | who judges a fit while the platform reader is down |
 
+**On the flight-era pair (Joe, 2026-12-28):** "I don't think we should use
+anything from that old example directly. It might be interesting to refer to
+it just as an example … it's a nice precursor of what we're trying to design
+and build in the apparatus mission." So it is cited as a precursor; its file
+form is not adopted. The two records here stay as the trial tables.
+
 **MAP exit:** every MAP question in the packet has a concrete answer and the
 inventory above is complete as far as this survey reached. Not yet declared:
 Joe has not read it.
