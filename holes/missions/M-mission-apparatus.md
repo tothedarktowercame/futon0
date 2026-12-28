@@ -464,7 +464,7 @@ What the apparatus does (proposed):
    harms. Record what was found, including benefits that were not anticipated
    and anticipated ones that did not appear. A mission can be complete with no
    benefit attested; the two are recorded separately.
-4. **The probe belongs to DOCUMENT** (Joe, 2026-12-28 16:40Z): "the probe does
+4. **The probe belongs to DOCUMENT** (Joe, 2026-12-28 16:36Z): "the probe does
    fit the document phase; this … continues our theme of open plan work …
    we could finish the mission and document it and it would be continued to be
    updated later even after effectively being closed; we could document more
@@ -484,7 +484,7 @@ What the apparatus does (proposed):
 | A5 | how a part-worked mission's existing phases become its starting records | untyped | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
 | A6 | what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data | untyped | Joe 2026-12-28 16:10Z | a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read) |
 | A7 | the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape | untyped | Joe 2026-12-28 16:26Z | the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it |
-| A8 | the probe: after delivery, whether each anticipated benefit was observed, confirmed by its holder and reviewed for harm, and what unanticipated benefit appeared | untyped | Joe 2026-12-28 16:33Z | the Hazel benefit-path fixture has the three stages; no mission has been probed; Joe 16:40Z: it is part of DOCUMENT, which stays open to dated additions after the mission closes |
+| A8 | the probe: after delivery, whether each anticipated benefit was observed, confirmed by its holder and reviewed for harm, and what unanticipated benefit appeared | untyped | Joe 2026-12-28 16:33Z | the Hazel benefit-path fixture has the three stages; no mission has been probed; Joe 16:36Z: it is part of DOCUMENT, which stays open to dated additions after the mission closes |
 
 ## Cascade
 
