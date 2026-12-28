@@ -234,7 +234,47 @@ It says nothing about B1.
 HEAD or IDENTIFY plays their parts. The other candidates in the two search
 outputs were not judged in this pass.
 
+### Second fitting, at MAP (2026-12-28 16:50Z)
+
+Asked for by Joe at 16:47Z: "what I'm telling you right now probably is a
+design pattern … don't create duplicate copies of things unnecessarily; the
+other … is … one reference standard is the one to use, and keep it live … I
+bet there are patterns in there talking about these things, because they come
+up all the time." Candidates: three local library searches on those two
+sentences and a word search of the library; six pattern files read. Judge:
+claude-67 by hand. Quotes checked by program against this file with white
+space normalised.
+
+**`apparatus/one-authority-per-question`** (futon3 `5dda620`, file sha256
+`b367ff7d0f8d122e…`; status promoted 2026-09-08). It holds both of Joe's points
+in one pattern.
+
+| part | the pattern says | this mission says |
+|---|---|---|
+| IF | two or more places can answer the same question | "Separately, a watcher does keep a list of missions current" (MAP, beside the stored catalogue) |
+| HOWEVER | the second copy agrees most of the time, so it is read as authoritative by whoever finds it first | "nothing after 2026-11-07 is in it because membership was frozen by a dated sheet" (MAP) |
+| THEN | one owner per fact; a second copy is kept only as a pin, read only by a comparator | "the highlighter asks the list the watcher already keeps, and the gap command is a check, not a store" (B1) |
+| BECAUSE | a second source of truth is not a view; it will be believed | "the failure mode there would be to have numerous lists of every live mission, many copies of that list" (B1, Joe) |
+
+Region covered: MAP "B1: what fills the highlighter's list" and the B1 row.
+Grain: one section. Breadcrumb inside it: B1. The pattern's "pin read only by a
+comparator" is what the gap command is.
+
+Read and not fitted: `invariant-coherence/single-locus` (one record per
+identity and attribute: close, but about which copy is the home of a work
+item, not about readers); `futon-theory/single-source-of-truth` (one UUID per
+entity); `stack-coherence/staleness-scan` (flags stale prose by date; it would
+find the catalogue, not say what to read instead);
+`storage/postcommit-materialization-gate` (writes acknowledged before they are
+readable); `agency/single-routing-authority` (not read past its title).
+
+What this fitting showed, for the apparatus: the passages that play the parts
+were written at MAP and at typing, not at IDENTIFY, so this fit could not have
+been made at IDENTIFY; and three of the four quotes are from text written
+today after the first fitting. Also `war-machine/want-is-a-preference-over-observations`,
+listed as a partial above, was retired in the library on 2026-12-27 (futon3
+`5dda620`); it stays in the record as considered and is not to be built on.
+
 ### Not covered
 
-No fitted pattern covers B1 (what fills the workplan's item list). MAP has not
-yet said what that is; a pattern for it is looked for when it does.
+After the second fitting, B1 and B2 each sit inside one fully fitted pattern.
