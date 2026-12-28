@@ -1,6 +1,6 @@
 # M-mission-apparatus
 
-**Status:** OPEN · DERIVE drafted 2026-12-28, awaiting Joe's read (MAP 2026-12-28; IDENTIFY 2026-12-28)
+**Status:** OPEN · held: benefit reading drafted 2026-12-28, awaiting Joe (DERIVE drafted; MAP 2026-12-28; IDENTIFY 2026-12-28)
 
 Per `futon4/holes/mission-lifecycle.md`. Companion: `M-mission-bookkeeping.md`
 (same directory), the small mission on which this apparatus is tried as it is
@@ -34,6 +34,37 @@ Tensions carried forward:
    earned anything until it also runs on missions nobody chose for it.
 3. Two missions worked together can blur: a step must be recorded in the
    mission whose hole it fills.
+
+## Benefit reading (draft, claude-67, 2026-12-28 16:35Z; awaiting Joe)
+
+Joe, 2026-12-28 16:30Z: "somehow we've gotten started with these missions
+without identifying any benefits to them … having identified a gap isn't quite
+the same as saying filling this gap would have a benefit; there's loads of gaps
+which we don't want to fill. So I had been pretty strict that all existing
+missions had to be read relative to a kind of benefit landscape, and then I
+forgot to ask for that with these new missions. So as part of our mission
+apparatus, I think that we need to have a kind of holding zone, so we can't
+actually begin any mission until we know what the benefits of completing it
+would be, or at least the benefits of attempting it would be. That's a missing
+part of that apparatus: a connection to the benefit reading and landscape."
+
+Read against the landscape of 2026-11-08
+(`~/notes/cascade-live-outline/benefit-reading-2026-11-08.md`,
+`disbenefits-avoided-2026-11-08.md`, `futon-2026-paper-reading-2026-11-08.md`,
+under `READER-RULES.md`: what the document says, what the record shows and
+what is inferred are kept apart; a plan is not a realised benefit).
+
+| line | benefit of completing | whose | what would show it | realised so far |
+|---|---|---|---|---|
+| P7, resumability ("an unfinished task must retain its current evidence, next step and owner outside the conversation that happened to discover it") | a mission's two records say where it stands, so work can be picked up at any phase by someone who was not there | agents taking up a mission; Joe, who now carries this in his head | a mission taken up by a seat with no prior context reaches its next step without asking Joe what was done | no. Two hand-kept examples exist. |
+| H7, the model cannot be read or checked | each fitted pattern carries its quotes and its judge, so the explanation of a mission can be checked against the mission text | readers of a mission, including reviewers of the paper | a reader finds a quote that does not support its part, and the record can be corrected at that line | no |
+| H4, the War Machine chooses wrongly or cannot choose (infra-only) | the machine has fitted patterns and typed holes to work from, which the Lean assumes and nothing supplies | the War Machine | a click on a live mission starts from that mission's records | no |
+| paper (inferred) | one worked example of a mission carried through with both records, for the January paper on how the machine works | Joe; readers | the example is cited in the paper | no |
+
+Stated plainly: two of the four lines serve other machinery or are inferred.
+The benefit to a person is the first: missions that can be picked up without
+Joe. Benefit of attempting, even if it is not completed: the hand-kept examples
+and the lists of what each step needed, which exist today.
 
 ## IDENTIFY (draft, claude-67, 2026-12-28)
 
@@ -226,6 +257,19 @@ Done on M-mission-bookkeeping after its MAP.
   matter is "use the list that is already kept current", and no candidate has
   been looked for under that description yet.
 
+### What HOWEVER is for (Joe, 2026-12-28 16:30Z, on its being the part most often missing)
+
+"however, if it was easy, or however, if it was already done, we wouldn't have
+to be doing anything here; but in that sentence we get a kind of definition of
+done. You know what you want, and if it's just completely straightforward to
+build it, then you just build it, and if it's not straightforward to build it,
+you need to articulate why it's not straightforward, and that then effectively
+becomes a description of the build plan."
+
+So when a fit has no passage for HOWEVER, either the thing is straightforward
+and should simply be built, or the difficulty has not been written down, and
+writing it down is the next step.
+
 ### When the cascade is written (Joe, 2026-12-28 ~16:00Z, after the first hand-fitting)
 
 "the time to create this pattern cascade is not a once and done thing at the
@@ -387,6 +431,7 @@ stand or needs one joint step (A4); how a new pattern is written from a gap
 | A4 | what a plan-level move is, in Clojure, on these two records | untyped | F4 | no joint operation exists; the pieces are separate |
 | A5 | how a part-worked mission's existing phases become its starting records | untyped | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
 | A6 | what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data | untyped | Joe 2026-12-28 16:10Z | a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read) |
+| A7 | the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape | untyped | Joe 2026-12-28 16:30Z | the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it |
 
 ## Cascade
 

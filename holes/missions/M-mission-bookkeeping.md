@@ -1,6 +1,6 @@
 # M-mission-bookkeeping
 
-**Status:** OPEN · MAP (entered 2026-12-28; IDENTIFY 2026-12-28)
+**Status:** OPEN · held: benefit reading drafted 2026-12-28, awaiting Joe (MAP 2026-12-28; IDENTIFY 2026-12-28)
 
 Per `futon4/holes/mission-lifecycle.md`. This mission has a second purpose, which
 Joe asked for on 2026-12-28: to be worked end to end as the one reference example
@@ -39,6 +39,24 @@ Tensions carried forward:
    themselves; whether they should be kept by people, by agents, or computed is
    not decided here.
 2. The example has to be real work, not a demonstration built to succeed.
+
+## Benefit reading (draft, claude-67, 2026-12-28 16:35Z; awaiting Joe)
+
+Asked for by Joe on 2026-12-28 16:30Z for both demonstrator missions (his
+words are in `M-mission-apparatus.md`). Read against the landscape of
+2026-11-08 (`~/notes/cascade-live-outline/`), under its `READER-RULES.md`.
+
+| line | benefit of completing | whose | what would show it | realised so far |
+|---|---|---|---|---|
+| H1, the stack's records say something that is not so | status lines that say where a mission is | anyone reading a mission; Joe | the census flags fewer than 20 and cannot judge fewer than 225 on a rerun | partly: the census exists and names them; none is corrected |
+| H5, state goes stale, drifts or piles up | the list of missions the REPL knows follows the missions | Joe, reading his REPL | a mission written today is highlighted without anyone adding it | no |
+| H3, Joe has to notice, nudge, re-send or wait | Joe found both problems by eye on 2026-12-28; neither would need him | Joe | the next such drift is reported by a check | no |
+| H4, the War Machine chooses wrongly or cannot choose (infra-only) | a mission is not started over because its status line says IDENTIFY | the War Machine | the machine reads a mission's phase from something current | no |
+
+The reader rules themselves record an earlier case of the same harm: one
+reader called E-R14-red-ring-fill "no defensible benefit" when it was done,
+because the document had stopped at an old status table
+(`READER-RULES.md`, opening paragraph).
 
 ## IDENTIFY (draft, claude-67, 2026-12-28)
 
