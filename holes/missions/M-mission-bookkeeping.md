@@ -40,9 +40,9 @@ Tensions carried forward:
    not decided here.
 2. The example has to be real work, not a demonstration built to succeed.
 
-## Benefit reading (draft, claude-67, 2026-12-28 16:35Z; awaiting Joe)
+## Benefit reading (draft, claude-67, 2026-12-28 16:27Z; awaiting Joe)
 
-Asked for by Joe on 2026-12-28 16:30Z for both demonstrator missions (his
+Asked for by Joe on 2026-12-28 16:26Z for both demonstrator missions (his
 words are in `M-mission-apparatus.md`). Read against the landscape of
 2026-11-08 (`~/notes/cascade-live-outline/`), under its `READER-RULES.md`.
 

@@ -35,9 +35,9 @@ Tensions carried forward:
 3. Two missions worked together can blur: a step must be recorded in the
    mission whose hole it fills.
 
-## Benefit reading (draft, claude-67, 2026-12-28 16:35Z; awaiting Joe)
+## Benefit reading (draft, claude-67, 2026-12-28 16:27Z; awaiting Joe)
 
-Joe, 2026-12-28 16:30Z: "somehow we've gotten started with these missions
+Joe, 2026-12-28 16:26Z: "somehow we've gotten started with these missions
 without identifying any benefits to them … having identified a gap isn't quite
 the same as saying filling this gap would have a benefit; there's loads of gaps
 which we don't want to fill. So I had been pretty strict that all existing
@@ -257,7 +257,7 @@ Done on M-mission-bookkeeping after its MAP.
   matter is "use the list that is already kept current", and no candidate has
   been looked for under that description yet.
 
-### What HOWEVER is for (Joe, 2026-12-28 16:30Z, on its being the part most often missing)
+### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
 to be doing anything here; but in that sentence we get a kind of definition of
@@ -431,7 +431,7 @@ stand or needs one joint step (A4); how a new pattern is written from a gap
 | A4 | what a plan-level move is, in Clojure, on these two records | untyped | F4 | no joint operation exists; the pieces are separate |
 | A5 | how a part-worked mission's existing phases become its starting records | untyped | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
 | A6 | what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data | untyped | Joe 2026-12-28 16:10Z | a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read) |
-| A7 | the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape | untyped | Joe 2026-12-28 16:30Z | the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it |
+| A7 | the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape | untyped | Joe 2026-12-28 16:26Z | the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it |
 
 ## Cascade
 
