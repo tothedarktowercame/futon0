@@ -211,6 +211,21 @@ Done on M-mission-bookkeeping, recorded in its Cascade section.
   written the mission's IDENTIFY, which is a weakness: the quotes are partly
   the judge's own words.
 
+### What typing the first two breadcrumbs needed (claude-67, 2026-12-28; evidence for A4)
+
+Done on M-mission-bookkeeping after its MAP.
+- A typed breadcrumb needed three things beyond the hole: the statement of
+  what is to be built, the existing thing it attaches to, and a judge. I could
+  write the first two; I am not the judge, so both rows read "typing proposed".
+  "Proposed" is a state the table had no word for.
+- MAP changed what one hole was. B1 was written as a broken ingest; it turned
+  out there had never been one. The breadcrumb's wording had to change while
+  its citation to HEAD stayed. A breadcrumb needs its history kept.
+- The fitted pattern for B2 (status refresh before work) was found at IDENTIFY
+  and still fits after MAP. B1 had no pattern at IDENTIFY; after MAP the
+  matter is "use the list that is already kept current", and no candidate has
+  been looked for under that description yet.
+
 ### When the cascade is written (Joe, 2026-12-28 ~16:00Z, after the first hand-fitting)
 
 "the time to create this pattern cascade is not a once and done thing at the

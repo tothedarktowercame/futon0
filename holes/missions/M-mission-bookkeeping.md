@@ -95,28 +95,83 @@ item list (to be found in MAP) and on mission owners for their own status lines.
 
 **IDENTIFY exit: agreed by Joe, 2026-12-28 15:17Z ("yes, let's make mission bookkeeping something we work through").** Companion: `M-mission-apparatus.md`, which builds the apparatus this mission is used to try out.
 
-## MAP (in flight, 2026-12-28)
+## MAP (2026-12-28)
 
-Discovery dispatched 15:17Z (`~/storage/c67/packets/MB-MAP-1-item-list-and-status.md`,
-codex-64); not yet returned at 16:17Z.
+Source: `~/storage/codex-64/MB-MAP-1/REPORT.md` (codex-64, read-only; read in
+full by claude-67, three claims checked against the files), with the script
+`status_census.py` and the per-file record `census.json` beside it; and the
+companion mission's MAP (`~/storage/codex-57/MA-MAP-1/REPORT.md`).
 
-Joe, 2026-12-28 16:17Z, on how to treat the first hole: "if we already have
-some system that moves words around so that they can show up in highlighting,
-we don't need to build a second one; we shouldn't. So we should find whatever
+### B1: what fills the highlighter's list
+
+- Sessionista asks the shared futon3c JVM (port 7094) for `:workplan/items`
+  (`futon3c/src/futon3c/arxana/service.clj:418-424`). The answer is one stored
+  catalogue, `workplan/all-items`, read as it stands
+  (`futon3c/src/futon3c/arxana/workplan.clj:137-151`). Nothing scans mission
+  files.
+- The catalogue was generated once, on 2026-11-09, by claude-6
+  (`~/notes/cascade-live-outline/arxana/all-items.edn`, "Generated; do not
+  hand-edit"; generator `make_all.py`). Its membership is the 370-row
+  FIX/WONTFIX sheet of 2026-11-08, less rows already done or closed by Joe:
+  322 pending items plus the closures. The store was last written 2026-11-16.
+- So nothing after 2026-11-07 is in it because membership was frozen by a
+  dated sheet, and about half the older missions are absent because "a mission
+  file exists" was never the rule for being in it. There was never an importer
+  to break.
+- Separately, a watcher does keep a list of missions current: on each change
+  to a mission document it refreshes the mission's record in futon2's mission
+  registry and its scopes in substrate-2
+  (`futon3c/src/futon3c/watcher/multi.clj:332-389`). Both missions written
+  today were in substrate-2 within minutes.
+
+Joe, 2026-12-28 16:17Z, on how to treat this hole: "if we already have some
+system that moves words around so that they can show up in highlighting, we
+don't need to build a second one; we shouldn't. So we should find whatever
 apparatus already exists and revive it, and maybe reviving it is our operation
 that we do relative to the existing substrate."
 
-Known so far, from the companion mission's MAP
-(`~/storage/codex-57/MA-MAP-1/REPORT.md`): the scope store in substrate-2 is
-kept current by a watcher and has both missions written today; the workplan's
-item list, which feeds the highlighter, is a separate population and does not.
+### B2: status lines behind content
+
+A mechanical test, stated exactly in the report: take the first `**Status:**`
+line; if it names no lifecycle phase, the file cannot be judged; otherwise flag
+it when a later phase's exit line was added after the status line last changed,
+or when the status line is at least 14 days old and the file has since had at
+least two commits and either 50 added lines or two later-dated headings. A flag
+means "review this status", not "the mission is at phase X".
+
+Over 408 mission files: **20 flagged, 163 not flagged, 225 cannot be judged**
+(187 have a status naming no phase, often just OPEN or CLOSED; 38 have no
+status line). Flagged, most behind first: M-arxana-incubator (117 commits since
+its status line changed), M-象-2000 (111), M-zaif-harness (40 commits, 1,063
+lines), M-landscape-positioning (34), M-cascade-live-causal (27),
+M-pattern-donkey (19), M-giraffe (18), and thirteen more in the report. This
+mission is not flagged.
+
+### Ready / missing
+
+| ready | missing |
+|---|---|
+| the highlighter, its read path and the item records, with provenance | a rule for which missions are items; today a November sheet is the rule by accident |
+| a mission list already kept current by the watcher (mission registry, substrate-2) | anything connecting that list to what the highlighter reads |
+| the lifecycle's definition of the status line and of phase-exit lines | agreement on the review test's thresholds, and who rules on each flagged mission |
+| a reproducible census of 408 files with its evidence | 225 files whose own text records no phase; the check lists them and does not guess |
+
+### Surprise
+
+IDENTIFY called B1 "a falling back or breakage in terms of mission ingest".
+MAP found there was no ingest: the list was a snapshot. The thing that does
+ingest missions as they are written exists and works, in a different store.
+
+**MAP exit:** both MAP questions have concrete answers and the inventory is
+complete as far as the two surveys reached. Not yet declared: Joe has not read
+it.
 
 ## Breadcrumbs
 
 | # | hole | state | cited from, and notes |
 |---|---|---|---|
-| B1 | what fills the workplan's item list, and why nothing after 2026-11-07 arrived | untyped | HEAD, "a falling back or breakage in terms of mission ingest"  Direction (Joe 16:17Z): find the existing thing and revive it; do not build a second one. Attaches to: not yet found. |
-| B2 | which missions have a status line behind their content | untyped | HEAD, "only listed at IDENTIFY, actually a lot of work has been done" |
+| B1 | the highlighter's list of missions | untyped; typing proposed, awaiting Joe | HEAD, "a falling back or breakage in terms of mission ingest". **Proposed statement:** the highlighter marks every mission the watcher's mission list holds, and keeps the workplan catalogue for what it adds (pending level, story). **Attaches to:** the mission registry and scope store the watcher already keeps current; `:workplan/items` on the reading side. Nothing new ingests missions. |
+| B2 | missions whose status line is behind their content | untyped; typing proposed, awaiting Joe | HEAD, "only listed at IDENTIFY, actually a lot of work has been done". **Proposed statement:** one command lists the missions flagged by the test above with the evidence for each, and the missions it cannot judge; owners correct their own status lines from it. **Attaches to:** the lifecycle's status-line and exit-line conventions; `status_census.py` as the first form of the command. |
 
 ## Cascade
 
