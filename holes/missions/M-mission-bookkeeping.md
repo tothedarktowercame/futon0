@@ -277,6 +277,68 @@ today after the first fitting. Also `war-machine/want-is-a-preference-over-obser
 listed as a partial above, was retired in the library on 2026-12-27 (futon3
 `5dda620`); it stays in the record as considered and is not to be built on.
 
+### Third fitting, to find the design for B2 (2026-12-28 23:36Z)
+
+Joe, 23:33Z: "This seems like an opportunity to try to do the double square
+reading with a design pattern, because I'm actually not quite sure what the
+right design here is supposed to be … see whether we can come up with a version
+of that design using our design pattern catalog." Candidates: six local
+library searches on the B2 situation and a word search for "status line";
+six pattern files read in full. Judge: claude-67 by hand. Quotes checked by
+program. Library at futon3 `5dda620`.
+
+What was different this time: the patterns were read for what the mission does
+*not* yet say. Where a pattern's THEN has no passage in the mission, the
+pattern is proposing the design step.
+
+| pattern | IF | HOWEVER | THEN | BECAUSE |
+|---|---|---|---|---|
+| `apparatus/one-authority-per-question` (`b367ff7d0f8d122e…`), on B2 | "Four of the 20 have a later phase's exit recorded in their own file" (the status line and the exit lines both say what phase) | "A mission whose status line says IDENTIFY and whose body holds months of work would be started over." | "it prints a later phase only where the file itself records that phase's exit, and never a guessed one" (the check as comparator) | "Two records of where missions stand have drifted from the missions themselves" |
+| `process-coherence/status-refresh-before-work` (`8976e27af52c114c…`), fitted before | as before | as before | mission: "owners correct their own status lines from it". Pattern: the one who takes the mission up re-derives the phase from the body and updates the line, citing what was checked. **These differ.** | as before |
+| `cascade-live/no-work-done-on-its-authors-word` (`69428c8f36f27bbc…`) | "The War Machine is to take up missions at whatever stage they are in." | "the other 16 need reading" (a second look costs) | none in the mission | none in the mission |
+| `aif/valuation-reads-the-paperwork` (`54af04d55c3e51c9…`) | none | none | none | none; read as a caution, below |
+
+Read and not fitted: `agent/state-is-hypothesis` (general; nothing here plays
+its parts), `workshop/progress-is-a-witnessed-state-change` (its claim, that a
+state change carries a witness that could refuse it, is what an exit line is;
+no four quotes), `ways-of-working/backlog-understood` (wants every open item
+placed; pulls the other way from status-refresh, see below).
+
+**The design the fitted patterns give (proposed by claude-67 from them; not
+decided).**
+
+1. *The exit lines are the authority for a mission's phase; the status line is
+   a copy.* From one-authority ("any second copy is either a pin … or a
+   defect") and from status-refresh's own words ("The banner is a cache; the
+   body and the neighbors are the truth").
+2. *The check is the comparator, and its verdict travels with the mission
+   record.* A reader of the record (the War Machine, the highlighter) is told
+   "status behind" or "phase not recorded" in place of a stale phase. From
+   one-authority's THEN: disagreement is "an alarm that stops the dependent
+   publish". Today the verdict is printed and goes nowhere.
+3. *A status line is corrected when the mission is taken up, by whoever takes
+   it up, citing what was checked.* From status-refresh's THEN. This replaces
+   the B2 statement's "owners correct their own status lines", and it means
+   **no sweep of the 78**.
+4. *The correction is accepted by a second party and recorded with its
+   evidence.* From no-work-done-on-its-authors-word, whose THEN the mission
+   had no passage for.
+5. *Caution against a bulk edit.* valuation-reads-the-paperwork records that
+   one status-line change moved a mission's computed value from 4.141 to
+   0.792. Editing 78 status lines at once would re-value the field with no
+   record of why. Its THEN (keep, beside each score, which text it was
+   computed from) is outside this mission.
+
+**Where the patterns disagree.** backlog-understood wants every open item
+placed now; status-refresh corrects only at take-up. The design above takes
+the second and answers the first with point 2: an item whose record says
+"phase not recorded" is not hidden in a pile, it is labelled.
+
+**What this changes.** My proposal of 22:33Z (a seat reads 64 missions and
+proposes a status for each) is withdrawn; no fitted pattern supports a sweep
+and two speak against it. The four missions whose files record a later exit
+could be corrected mechanically under point 1.
+
 ### Not covered
 
 After the second fitting, B1 and B2 each sit inside one fully fitted pattern.

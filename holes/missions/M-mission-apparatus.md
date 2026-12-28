@@ -289,6 +289,19 @@ did not carry it into the next hole's packet. A constraint given on one hole
 that is really about the mission belongs to the mission, and every packet
 written from the mission should carry it.
 
+### Reading the patterns for what the mission does not yet say (claude-67, 2026-12-28 23:36Z; evidence for A2, A4)
+
+Joe asked for the design of bookkeeping B2 to be found from the catalogue. The
+earlier fittings asked "which mission passages play this pattern's parts".
+This one also asked "which parts have no passage", and treated a missing THEN
+as the pattern proposing a design step, and a THEN that differs from the
+mission's as a disagreement to be shown. That gave a five-point design and
+withdrew a plan I had proposed an hour earlier. Joe's earlier remark was that
+a missing HOWEVER is the build plan not yet written; a missing THEN is the
+design decision not yet taken. A fitted-pattern record therefore needs, per
+part, three values and not two: quoted, absent, or **differs** (with both
+texts).
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
