@@ -1,6 +1,6 @@
 # M-mission-apparatus
 
-**Status:** OPEN · MAP (entered 2026-12-28; IDENTIFY 2026-12-28)
+**Status:** OPEN · DERIVE drafted 2026-12-28, awaiting Joe's read (MAP 2026-12-28; IDENTIFY 2026-12-28)
 
 Per `futon4/holes/mission-lifecycle.md`. Companion: `M-mission-bookkeeping.md`
 (same directory), the small mission on which this apparatus is tried as it is
@@ -253,6 +253,85 @@ ask about the distinction, census the real items, add the pattern), and
 whatever Pattern Monkey (`futon3c/holes/excursions/E-pattern-monkey.md`) has
 for adaptation notes and new pattern text; not yet read. First live case: breadcrumb B1 of M-mission-bookkeeping, which no
 fitted pattern covers.
+
+**MAP exit: Joe, 2026-12-28 16:12Z, after the MAP summary: "why don't we continue to work through the … mission apparatus mission, and do that in the standard way where we can apply some of these techniques and technologies to the bookkeeping mission."**
+
+## DERIVE (draft, claude-67, 2026-12-28 16:15Z)
+
+Joe on degrees of fit, 16:12Z: "they could fit … abstractly, or it could fit
+somewhat, or it could fit at a high level, and that's all fine; in fact
+high-level fits are great for kind of getting a cascade started, but then as
+we fill in more detail, we want to get more specificity about it."
+
+Everything below comes from what the hand-fitting and MAP showed. Nothing is
+built yet.
+
+### Things recorded
+
+**Breadcrumb.** One hole of a mission. Fields: id; the mission and its file
+revision; the passage it is cited from; state (untyped, typed, filled); when
+typed, the statement of what is to be built and who judged it; when filled,
+what witnessed it. History is kept: a state change adds a record, it does not
+overwrite one.
+
+**Fitted pattern.** One library pattern judged against one mission. Fields:
+pattern id with file revision and digest; the mission and its file revision;
+for each of IF, HOWEVER, BECAUSE and THEN, either a quote with its place in
+the file or "none"; verdict (all four quoted, some, none); **grain**, how much
+of the mission the quotes span (the whole mission, a section, a paragraph);
+which search proposed it; who judged, and that the judge was not the proposer;
+the phase the mission was in when it was fitted.
+
+**Coverage.** Which breadcrumbs lie inside a fitted pattern's span. Derived
+from the two records' places in the file; stored so it can be asked for.
+
+**Gap.** A breadcrumb or region no fitted pattern covers, with one of two
+reasons: no data yet, or data present and nothing in the library fits (the
+case that may call for a new pattern; hole A6).
+
+**Considered.** Candidates looked at and set aside, with the reason, and
+candidates not yet judged.
+
+### Operations
+
+1. **Read a mission's records** at a given file revision; refuse parts whose
+   revision no longer matches the file, and say which.
+2. **Propose candidates** for a section: the library search, the search over
+   past rulings, and for a part-worked mission the patterns its own ARGUE
+   section names.
+3. **Judge a candidate**: ask a reader other than the proposer for the four
+   quotes; check each against the file with line breaks treated as spaces;
+   record the verdict, grain and judge. A high-level fit is kept, not
+   discarded; a later, more specific fit of the same pattern is a new record
+   beside it.
+4. **Add a breadcrumb, type it, fill it**: each a separate recorded step, with
+   the judge or witness named.
+5. **Report coverage and gaps.**
+
+### Where it lives (proposed, not decided)
+
+In substrate-2, beside the mission scopes: that store is kept current by a
+watcher and already holds 390 missions, and the two new record kinds are, like
+scopes, quote-anchored regions of a mission document. The quote check is the
+one in `futon3c/src/futon3c/xiang/ma_occurrence.clj`, given a mission path,
+digest and spans in place of a turn. Each operation names the Lean declaration
+it conforms to, or says it has none (Done-when 4).
+
+### What must stay true
+
+- No fitted pattern without four checked parts recorded as quotes or "none".
+- No verdict from the party that proposed the candidate.
+- A record is tied to a file revision; a changed file makes it stale, visibly.
+- Breadcrumbs are never derived from the cascade, nor the cascade from them.
+- Nothing is admitted because it was prepared for the purpose: the same
+  operations run on any mission file.
+
+### Open in DERIVE
+
+What judges while the platform reader is down (A3); whether the plan-level
+move of the Lean (add a pattern, type a hole) is operation 3 and 4 as they
+stand or needs one joint step (A4); how a new pattern is written from a gap
+(A6).
 
 ## Breadcrumbs
 
