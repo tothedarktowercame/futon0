@@ -280,6 +280,15 @@ line and it was not marked. Each step found defects the one before could not
 see: five in all after the gap read 0. A filled breadcrumb should say which
 observation it rests on and who made it, and the last one is the operator's.
 
+### A packet can carry a second list without meaning to (claude-67, 2026-12-28 22:33Z)
+
+For bookkeeping B2 I told the seat which files to read by a file pattern. The
+pattern was a list of missions of my own making; it left out 119 files and the
+mission the task began with. The constraint "one list" was in the B1 row and I
+did not carry it into the next hole's packet. A constraint given on one hole
+that is really about the mission belongs to the mission, and every packet
+written from the mission should carry it.
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
