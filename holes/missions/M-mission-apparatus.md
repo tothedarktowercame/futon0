@@ -232,6 +232,28 @@ M-aif-head 19). These say which pattern and, in prose, where; they do not
 carry the four quoted parts. For A5 this is the nearest existing thing to a
 starting cascade for a part-worked mission.
 
+### Patterns are also induced, and may be missing (Joe, 2026-12-28 16:10Z)
+
+"with the map phase, it's hard to fit a pattern to data if we don't have the
+data, and indeed with the way patterns usually work, we tend to induce them
+from data rather than just fit them to data. So pattern recognition might
+suggest we've got a pattern in mind, but it also might suggest we've got a
+bunch of data that there is a pattern inside of. Which raises a whole other
+point, which is that the patterns that fit the data best might not be ones
+that are in our library, and that we have to create the possibility of writing
+down new patterns in such a case."
+
+Consequence for this mission (claude-67): fitting has a third outcome besides
+"fits" and "does not fit": "nothing in the library fits this region". The
+apparatus has to record that, and has to have a way for a new pattern to be
+written from the region's data. Added as hole A6. Things that exist and are to
+be looked at before anything is built: the library pattern
+`cascade-construction/add-a-pattern-when-an-item-fits-no-class` (name the gap,
+ask about the distinction, census the real items, add the pattern), and
+`futon3c/src/futon3c/arxana/pattern_proposals.clj` (Pattern Monkey's proposal
+records). First live case: breadcrumb B1 of M-mission-bookkeeping, which no
+fitted pattern covers.
+
 ## Breadcrumbs
 
 | # | hole | state | cited from | what MAP found |
@@ -241,6 +263,7 @@ starting cascade for a part-worked mission.
 | A3 | who or what judges a fit while the platform reader is down | untyped | F3 | no substitute is running; stored agent rulings are the only other verdicts |
 | A4 | what a plan-level move is, in Clojure, on these two records | untyped | F4 | no joint operation exists; the pieces are separate |
 | A5 | how a part-worked mission's existing phases become its starting records | untyped | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
+| A6 | what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data | untyped | Joe 2026-12-28 16:10Z | a library pattern describes the practice; Pattern Monkey has proposal records; neither is tied to a mission's cascade |
 
 ## Cascade
 
