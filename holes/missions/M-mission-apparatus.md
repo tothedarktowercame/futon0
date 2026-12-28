@@ -361,6 +361,25 @@ stepper has to do at each phase boundary, from that one pass:
 Run backwards on an old mission, the same questions apply; the added cost is
 finding the old sections that answer them.
 
+### Forward only (Joe, 2026-12-28 23:50Z)
+
+Joe: "let's get this moving in a forward direction first without any effort
+whatsoever to do any cleanup in any sense of the word, and then we will see if
+we can retroactively do the cleanup later, because all of this was meant to be
+a sort of sojourn into apparatus that we need for the war machine, and we do
+not need to go into a deep dive of cleanup of historical missions in order for
+that to work, but we do need all of the various apparatus that we've talked
+about, at least a good amount of it."
+
+So: hole A5 (how a part-worked mission's existing phases become its starting
+records) is set aside. The bookkeeping mission does no more work on old
+missions' status lines. The work is the apparatus for missions from now on:
+where the records live (A1), reading and judging fits (A2, A3), the plan-level
+move (A4), a region no pattern fits (A6), the holding zone (A7), advancing
+(A9). Two read-only discoveries were dispatched at 23:51Z: D-APP-1 (records
+reach the store through the watcher) and D-APP-2 (a stepper over the
+lifecycle's phases).
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
@@ -631,7 +650,7 @@ What the apparatus does (proposed):
 | A2 | the reader's quote check, run on a mission section instead of a turn | untyped | F2 | works on turns; needs its source changed from turn ids to mission path, digest and spans |
 | A3 | who or what judges a fit while the platform reader is down | untyped | F3 | no substitute is running; stored agent rulings are the only other verdicts |
 | A4 | what a plan-level move is, in Clojure, on these two records | untyped | F4 | no joint operation exists; the pieces are separate |
-| A5 | how a part-worked mission's existing phases become its starting records | untyped | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
+| A5 | how a part-worked mission's existing phases become its starting records | set aside: no work on old missions (Joe 2026-12-28 23:50Z) | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
 | A6 | what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data | untyped | Joe 2026-12-28 16:10Z | a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read) |
 | A7 | the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape | untyped | Joe 2026-12-28 16:26Z | the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it |
 | A8 | the probe: after delivery, whether each anticipated benefit was observed, confirmed by its holder and reviewed for harm, and what unanticipated benefit appeared | out of scope: a separate mission, not yet written (Joe 16:38Z) | Joe 2026-12-28 16:33Z | the Hazel benefit-path fixture has the three stages; no mission has been probed; Joe 16:36Z: it is part of DOCUMENT, which stays open to dated additions after the mission closes |
