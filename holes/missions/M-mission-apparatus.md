@@ -1,6 +1,6 @@
 # M-mission-apparatus
 
-**Status:** OPEN · HEAD recorded 2026-12-28 · IDENTIFY drafted 2026-12-28, awaiting Joe's read
+**Status:** OPEN · MAP (entered 2026-12-28; IDENTIFY 2026-12-28)
 
 Per `futon4/holes/mission-lifecycle.md`. Companion: `M-mission-bookkeeping.md`
 (same directory), the small mission on which this apparatus is tried as it is
@@ -55,7 +55,7 @@ specification stands", 2026-12-28). This mission builds them, in Clojure.
 | F3 | Fitting is search over the library followed by that reader. | Search: yes, local (`futon3a/scripts/notions_search.py`). Reader: the platform seats 馬-sonnet and 驴-haiku have failed since 2026-12-25 ("Claude Platform request failed"). |
 | F4 | The plan level adds fitted patterns to the cascade; typing a hole is a plan-level judgment recorded in the breadcrumbs; filling a hole is an action. | Lean states the plan and action levels. No Clojure calls them on a mission's records. |
 | F5 | A mission can be taken up at any phase: the start is whatever its two records already hold, which may be one paragraph. | No. Phase is read from status lines, which M-mission-bookkeeping shows are unreliable. |
-| F6 | The task level (which mission, which hole) sits above the plan level. | Lean has it for the older hand-over only. Out of this mission's first pass; see Scope. |
+| F6 | The task level (which mission, which hole) sits above the plan level. | Not part of this mission (Joe, 2026-12-28): it belongs to the outer loop. |
 
 Sources for the right-hand column: `~/storage/codex-64/D-FIT/REPORT.md`,
 `D-L1/REPORT.md`, `D-LEAN-FINAL/REPORT.md`, `D-PHASE/REPORT.md`,
@@ -66,7 +66,7 @@ Sources for the right-hand column: `~/storage/codex-64/D-FIT/REPORT.md`,
 In: F1 to F5, each built to the point where it runs on
 `M-mission-bookkeeping` and on this mission's own file.
 
-Out, first pass: F6 (choosing among missions); learning from past missions
+Out: F6 (which mission, which hole). Joe, 2026-12-28: "I don't really see which mission, which hole as part of the mission apparatus; that's something that we deal with through the outer loop when we select a mission; we're not typically jumping between missions." Also out: learning from past missions
 which patterns move a mission from phase to phase; changes to the Lean; the
 display of either record.
 
@@ -92,6 +92,8 @@ mission's earlier phases are read as patterns already fitted.
 Owner: claude-67 until Joe says otherwise; the Clojure build is coordinated by
 claude-71 and written by Codex seats. Depends on: the reader's platform access,
 or a substitute Joe accepts (F3); `M-mission-bookkeeping` reaching MAP.
+
+**IDENTIFY exit: agreed by Joe, 2026-12-28 (he asked for the mission at 15:17Z and settled its scope, F1 to F5, in his next turn).**
 
 ## Breadcrumbs
 
