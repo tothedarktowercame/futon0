@@ -397,6 +397,31 @@ Checked 23:38Z, before answering:
    peripheral is the nearest thing to revive. This is the apparatus mission's
    subject and is recorded there as hole A9.
 
+### Joe on legacy missions and going forward (2026-12-28 23:41Z)
+
+Joe: "possibly we should just go back to these old ones and close out the ones
+that need closing … but then develop a method going forward that will keep
+them up to date, and … we'll have some legacy ones which we know don't match
+the mission lifecycle fully, but in the future we'll get some guarantees that
+they do … I'm not that impressed with retroactive cleanup if we don't actually
+solve the problem going forward."
+
+So, for this mission (wording by claude-67):
+
+- **Legacy missions are not re-annotated.** The by-hand walk of
+  `M-zaif-harness` that I proposed at 23:39Z is withdrawn. Legacy missions that
+  are finished get closed; the rest are labelled legacy and are corrected only
+  when taken up (design point 3).
+- **The work is the method going forward**, with guarantees for missions
+  opened from now. That is the apparatus mission's hole A9.
+- **The problem is already present in this file.** Checked 23:42Z: this
+  mission's status says "MAP, exit not declared", while hole B1 has been
+  typed, built, merged and seen working, and B2 has a command on master. None
+  of DERIVE, ARGUE, VERIFY or INSTANTIATE has an entry. Its two exit lines are
+  not in the lifecycle's form (`**<PHASE> exit: Met.**`). The status check
+  does not flag it, because it is one day old. It was written today, by me,
+  with the lifecycle open in front of me.
+
 ### Not covered
 
 After the second fitting, B1 and B2 each sit inside one fully fitted pattern.

@@ -302,6 +302,36 @@ design decision not yet taken. A fitted-pattern record therefore needs, per
 part, three values and not two: quoted, absent, or **differs** (with both
 texts).
 
+### Advancing: what today's own missions show (claude-67, 2026-12-28 23:43Z; evidence for A9)
+
+Joe, 23:41Z, wants the method going forward and is "not that impressed with
+retroactive cleanup if we don't actually solve the problem going forward".
+
+The bookkeeping mission, opened today, has already done what he describes in
+`M-zaif-harness`: it was worked on without being moved forward. Its status is
+at MAP while one hole is built and observed. What happened is that each hole
+went through its own small course (found, typed, built, observed) while the
+mission's phases stood still. Joe's earlier picture allows this: houses are
+built before the region is finished. So the mission's phase and a hole's state
+are two different things, and the mission's phase was not being derived from
+anything.
+
+Proposed, not decided:
+
+1. **A hole's state is recorded where it is, as now** (untyped, typed, filled,
+   observed), and holes may run ahead of the mission.
+2. **A mission-phase exit is a statement about the holes cited so far**, which
+   can be checked against the table: for example VERIFY exit, every hole cited
+   so far is typed; INSTANTIATE exit, every one is filled and observed, or
+   set aside with a reason. The other exits keep the lifecycle's own criteria.
+3. **The advance step** runs when work on a mission stops for the day: for the
+   current phase, either write `**<PHASE> exit: Met.**` with what was checked,
+   or `Not met.` with what is missing. It is refused if the table contradicts
+   it. This is what "moved forward item by item" would mean.
+4. **Missions opened from 2026-12-28 are kept to this; earlier ones are
+   legacy**, labelled so in the store, so a reader knows which guarantee it has.
+5. **First cases: the three missions opened today**, not an old one.
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
