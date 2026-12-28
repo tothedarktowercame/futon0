@@ -289,7 +289,7 @@ did not carry it into the next hole's packet. A constraint given on one hole
 that is really about the mission belongs to the mission, and every packet
 written from the mission should carry it.
 
-### Reading the patterns for what the mission does not yet say (claude-67, 2026-12-28 23:36Z; evidence for A2, A4)
+### Reading the patterns for what the mission does not yet say (claude-67, 2026-12-28 23:34Z; evidence for A2, A4)
 
 Joe asked for the design of bookkeeping B2 to be found from the catalogue. The
 earlier fittings asked "which mission passages play this pattern's parts".

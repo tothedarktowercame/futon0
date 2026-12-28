@@ -277,7 +277,7 @@ today after the first fitting. Also `war-machine/want-is-a-preference-over-obser
 listed as a partial above, was retired in the library on 2026-12-27 (futon3
 `5dda620`); it stays in the record as considered and is not to be built on.
 
-### Third fitting, to find the design for B2 (2026-12-28 23:36Z)
+### Third fitting, to find the design for B2 (2026-12-28 23:34Z)
 
 Joe, 23:33Z: "This seems like an opportunity to try to do the double square
 reading with a design pattern, because I'm actually not quite sure what the
