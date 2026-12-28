@@ -332,6 +332,35 @@ Proposed, not decided:
    legacy**, labelled so in the store, so a reader knows which guarantee it has.
 5. **First cases: the three missions opened today**, not an old one.
 
+### What stepping one mission by hand needed (claude-67, 2026-12-28 23:50Z; evidence for A9)
+
+Joe, 23:44Z: the going-forward method is "running this machine in a forward
+direction" and the cleanup is "progressively typing the missions themselves";
+the mission peripheral could be "a stepper", used first to step the
+bookkeeping mission into the form, "to prove that we have this ability as we
+need it".
+
+Done by hand on `M-mission-bookkeeping.md` ("Lifecycle stepping"). What a
+stepper has to do at each phase boundary, from that one pass:
+
+- Show the phase's exit criterion from the lifecycle, and take one of four
+  answers: met, not met, not started, or skipped with a reason. The fourth is
+  not in the lifecycle today; the bookkeeping mission needed it three times.
+- Record who judged, and whether that party did the work.
+- For INSTANTIATE, go through the mission's own completion criteria one by one
+  and ask for the demonstration of each.
+- Ask of every hole opened since IDENTIFY whether it is in the agreed scope.
+  One that is not is set aside or admitted by the operator; otherwise the
+  mission cannot close.
+- Set the status line from the first phase not met, and say separately how far
+  demonstrations reach. For the bookkeeping mission these were DERIVE and
+  INSTANTIATE: the gap between the two is the useful reading.
+- Write exit lines the status check can read. It could not: it counted "Not
+  met" lines as exits, and was fixed (futon3c `89c49ac6e`).
+
+Run backwards on an old mission, the same questions apply; the added cost is
+finding the old sections that answer them.
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
