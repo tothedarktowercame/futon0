@@ -95,6 +95,30 @@ or a substitute Joe accepts (F3); `M-mission-bookkeeping` reaching MAP.
 
 **IDENTIFY exit: agreed by Joe, 2026-12-28 (he asked for the mission at 15:17Z and settled its scope, F1 to F5, in his next turn).**
 
+## MAP (in flight, 2026-12-28)
+
+Joe, 2026-12-28 15:31Z, accepting IDENTIFY ("it's a good sketch anyway … let's
+accept the IDENTIFY for that and then move on to MAP"), on what MAP should look
+at: "mapping what other tools exist for keeping track of missions and making
+sure that we understand which phase they're in; they do exist, they're not
+necessarily the most rigorously kept, but for example in substrate 2 we've got
+a notion of scopes per mission, and those can be used to tell us, okay, this
+is at IDENTIFY, and this has a bunch of scopes which don't match any specific
+mission phase"; and "one thing we had done before was called anatomy of a
+flight, which did look at building up a kind of typed construction as we go,
+but that was before we created the double square methodology."
+
+On the order of work: "move forward in the apparatus mission in order to do MAP
+according to the way we normally do MAP, and then come back and see whether we
+could write any kind of design pattern cascade for the bookkeeping mission or
+retroactively add one for the apparatus mission." The open question he raised
+and set aside until then: whether a cascade can be started at IDENTIFY at all,
+and how that would be bootstrapped. The breadcrumbs table below is "a trial to
+see where we might put them".
+
+Discovery dispatched: `~/storage/c67/packets/MA-MAP-1-existing-mission-tracking.md`
+(codex-57); answers go here when it returns.
+
 ## Breadcrumbs
 
 | # | hole | state | cited from |
