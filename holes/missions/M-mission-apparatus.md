@@ -188,6 +188,29 @@ form is not adopted. The two records here stay as the trial tables.
 inventory above is complete as far as this survey reached. Not yet declared:
 Joe has not read it.
 
+### What the first hand-fitting needed (claude-67, 2026-12-28; evidence for A1, A2, A3)
+
+Done on M-mission-bookkeeping, recorded in its Cascade section.
+- **Fields a fitted pattern needed:** pattern id; the pattern file's revision
+  and digest; the mission file's revision; for each of the four parts, the
+  quote and where it sits; which search proposed it; who judged; the region of
+  the mission it covers; which breadcrumb rows fall inside that region.
+- **Quote checking:** mission files are hard-wrapped, so a word-for-word check
+  fails on any quote that crosses a line end. The check has to treat line
+  breaks as spaces. Operator turns do not have this problem.
+- **Grain:** the one full fit covered a region holding one of the two
+  breadcrumbs and nothing of the other, so "which breadcrumbs lie inside a
+  pattern's region" is a relation worth recording, and "no pattern covers this
+  breadcrumb" is a finding in its own right.
+- **Verdicts worth keeping:** partial fits and the candidates looked at and
+  set aside, with the reason; and the candidates not judged at all, so a later
+  pass knows where to start.
+- **Sources:** the pattern that fitted fully came from the library search and
+  not from the past-rulings search; the two partial fits came from both.
+- **Judge:** by hand it took a few minutes for six candidates. The judge had
+  written the mission's IDENTIFY, which is a weakness: the quotes are partly
+  the judge's own words.
+
 ## Breadcrumbs
 
 | # | hole | state | cited from | what MAP found |

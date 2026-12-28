@@ -104,6 +104,48 @@ item list (to be found in MAP) and on mission owners for their own status lines.
 
 ## Cascade
 
-No pattern has been fitted yet. First step in MAP: run the existing library
-search on HEAD and IDENTIFY and judge each candidate by quoting its four parts
-from this file.
+First fitting, 2026-12-28 ~16:00Z, of HEAD and IDENTIFY as they stood at futon0
+`00efd6a2`. Candidates came from two searches, neither of them the judge: the
+library search on this file's text (`~/storage/codex-29/X-CAND-1/`) and the
+search over past pattern rulings (`~/storage/codex-57/X-RUL-1/`). Judge:
+claude-67, by hand, because the platform reader is down. Every quote was
+checked against this file with line breaks treated as spaces.
+
+### Fitted (all four parts quoted)
+
+**`process-coherence/status-refresh-before-work`** (futon3 `e05f871`, file
+sha256 `8976e27af52c114c…`; found by the library search only)
+
+| part | the pattern says | this mission says |
+|---|---|---|
+| IF | you are taking on a mission in progress | "The War Machine is to take up missions at whatever stage they are in." |
+| HOWEVER | its status is out of date relative to the body | "even if the harness mission is only listed at IDENTIFY, actually a lot of work has been done at it" (HEAD, Joe) |
+| THEN | re-derive the phase from the body and update the status line | "a check that lists missions whose status line is behind what the file itself records; bring both records up to date once" |
+| BECAUSE | a stale banner misdirects everyone downstream; agents start at the wrong step | "A mission whose status line says IDENTIFY and whose body holds months of work would be started over." |
+
+Region covered: the second half of the gap (status lines), "Why it matters",
+the second item of Scope and the second "Done when". Breadcrumb inside it: B2.
+It says nothing about B1.
+
+### Partial
+
+- `futon-theory/mission-lifecycle` (both searches): IF ("Two records say where
+  the missions are, and both are behind.") and BECAUSE ("Two records of where
+  missions stand have drifted from the missions themselves"); nothing here
+  plays its HOWEVER (blocked, split or merged missions) or its THEN (the state
+  machine).
+- `war-machine/want-is-a-preference-over-observations` (both searches): THEN
+  only, its fourth step, name the instrument ("A command lists every mission
+  whose status line is behind its content, and says what it compared.").
+
+### Considered, not fitted
+
+`aif/no-self-certification`, `operator/pin-the-defect-with-its-evidence`,
+`task-selection/write-it-down-instead`: on topic for how to work, no passage in
+HEAD or IDENTIFY plays their parts. The other candidates in the two search
+outputs were not judged in this pass.
+
+### Not covered
+
+No fitted pattern covers B1 (what fills the workplan's item list). MAP has not
+yet said what that is; a pattern for it is looked for when it does.
