@@ -6,7 +6,7 @@ Per `futon4/holes/mission-lifecycle.md`. Companion: `M-mission-bookkeeping.md`
 (same directory), the small mission on which this apparatus is tried as it is
 built. Like that mission, this one keeps both of its own records by hand below.
 
-## HEAD (Joe, 2026-12-28 ~15:20Z, emacs-repl, dictated; his words)
+## HEAD (Joe, 2026-12-28 15:17Z, emacs-repl, dictated; his words)
 
 "let's make mission bookkeeping something we work through; however, I think
 before we lose track of your six interesting points about the apparatus, let's

@@ -93,7 +93,7 @@ itself (it is exercised here by hand, built elsewhere).
 Owner: claude-67 until Joe says otherwise. Depends on whoever owns the workplan
 item list (to be found in MAP) and on mission owners for their own status lines.
 
-**IDENTIFY exit: agreed by Joe, 2026-12-28 ~15:20Z ("yes, let's make mission bookkeeping something we work through").** Companion: `M-mission-apparatus.md`, which builds the apparatus this mission is used to try out.
+**IDENTIFY exit: agreed by Joe, 2026-12-28 15:17Z ("yes, let's make mission bookkeeping something we work through").** Companion: `M-mission-apparatus.md`, which builds the apparatus this mission is used to try out.
 
 ## Breadcrumbs
 
