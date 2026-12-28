@@ -234,9 +234,9 @@ It says nothing about B1.
 HEAD or IDENTIFY plays their parts. The other candidates in the two search
 outputs were not judged in this pass.
 
-### Second fitting, at MAP (2026-12-28 16:50Z)
+### Second fitting, at MAP (2026-12-28 16:46Z)
 
-Asked for by Joe at 16:47Z: "what I'm telling you right now probably is a
+Asked for by Joe at 16:45Z: "what I'm telling you right now probably is a
 design pattern … don't create duplicate copies of things unnecessarily; the
 other … is … one reference standard is the one to use, and keep it live … I
 bet there are patterns in there talking about these things, because they come
