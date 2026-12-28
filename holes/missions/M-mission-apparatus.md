@@ -266,11 +266,40 @@ we fill in more detail, we want to get more specificity about it."
 Everything below comes from what the hand-fitting and MAP showed. Nothing is
 built yet.
 
+### Types are where the addition meets what exists (Joe, 2026-12-28 16:17Z)
+
+"when we get to verify … we're going to need to have a typed structure to
+verify. And if you're writing them all down in the mission in notes, that's
+okay, but my thought might be that we would be writing them down in Hazel as
+build specs; but in any case, we can write them down wherever for the moment.
+… in the anatomy of a flight I seem to remember that the types were coming
+from substrate 2; in other words, the reason substrate 2 is important is that
+everything that we're building is being built relative to an existing software
+system. So it's a little bit like a gluing operation in topology, where we
+have like an open cell and we're going to glue that into some existing
+boundary. So the types in our typed construction [are] often places where what
+we're adding adds something."
+
+Checked (claude-67): the flight-era wiring file names its two boundary ports
+as entities already in substrate-2, quoted verbatim
+(`futon3c/holes/flights/first-flights-wiring.edn:14-21`, "boundary port =
+arrow source endpoint, verbatim (ent-b7cc0cad)"). So his recollection holds:
+the construction was stated relative to things that already existed in the
+store.
+
+What this adds to the records below: a typed breadcrumb names **what existing
+thing it attaches to** (an entity, scope or piece of running code) as well as
+what is to be built. A breadcrumb with nothing to attach to is either new
+ground or a sign that the existing thing has not been found yet. Where typed
+statements are finally written (mission notes, or Hazel rooms as build specs)
+is left open; they are in the mission files for now.
+
 ### Things recorded
 
 **Breadcrumb.** One hole of a mission. Fields: id; the mission and its file
 revision; the passage it is cited from; state (untyped, typed, filled); when
-typed, the statement of what is to be built and who judged it; when filled,
+typed, the statement of what is to be built, the existing thing it attaches
+to, and who judged it; when filled,
 what witnessed it. History is kept: a state change adds a record, it does not
 overwrite one.
 

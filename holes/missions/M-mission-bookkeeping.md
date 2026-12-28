@@ -95,11 +95,27 @@ item list (to be found in MAP) and on mission owners for their own status lines.
 
 **IDENTIFY exit: agreed by Joe, 2026-12-28 15:17Z ("yes, let's make mission bookkeeping something we work through").** Companion: `M-mission-apparatus.md`, which builds the apparatus this mission is used to try out.
 
+## MAP (in flight, 2026-12-28)
+
+Discovery dispatched 15:17Z (`~/storage/c67/packets/MB-MAP-1-item-list-and-status.md`,
+codex-64); not yet returned at 16:17Z.
+
+Joe, 2026-12-28 16:17Z, on how to treat the first hole: "if we already have
+some system that moves words around so that they can show up in highlighting,
+we don't need to build a second one; we shouldn't. So we should find whatever
+apparatus already exists and revive it, and maybe reviving it is our operation
+that we do relative to the existing substrate."
+
+Known so far, from the companion mission's MAP
+(`~/storage/codex-57/MA-MAP-1/REPORT.md`): the scope store in substrate-2 is
+kept current by a watcher and has both missions written today; the workplan's
+item list, which feeds the highlighter, is a separate population and does not.
+
 ## Breadcrumbs
 
-| # | hole | state | cited from |
+| # | hole | state | cited from, and notes |
 |---|---|---|---|
-| B1 | what fills the workplan's item list, and why nothing after 2026-11-07 arrived | untyped | HEAD, "a falling back or breakage in terms of mission ingest" |
+| B1 | what fills the workplan's item list, and why nothing after 2026-11-07 arrived | untyped | HEAD, "a falling back or breakage in terms of mission ingest"  Direction (Joe 16:17Z): find the existing thing and revive it; do not build a second one. Attaches to: not yet found. |
 | B2 | which missions have a status line behind their content | untyped | HEAD, "only listed at IDENTIFY, actually a lot of work has been done" |
 
 ## Cascade
