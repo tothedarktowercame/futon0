@@ -211,6 +211,27 @@ Done on M-mission-bookkeeping, recorded in its Cascade section.
   written the mission's IDENTIFY, which is a weakness: the quotes are partly
   the judge's own words.
 
+### When the cascade is written (Joe, 2026-12-28 ~16:00Z, after the first hand-fitting)
+
+"the time to create this pattern cascade is not a once and done thing at the
+identify stage; that might be a good time to start creating it, but we can't
+just expect the whole design pattern cascade to exist at that stage without
+having done all the other steps … we have all these other steps that we tend
+to do, and often the argue phase is most like a design pattern cascade,
+because it's creating a list at least of flexiargs and saying, okay, these
+capture the rationale for the design that we've put forward, so that's very
+analogous to what we might want the cascade to do."
+
+Facts that bear on it (claude-67, counted 2026-12-28 from the mission files):
+the lifecycle's ARGUE already asks for a pattern cross-reference, "for each
+pattern that applies, record: which pattern, where it applies in the design,
+and how" (`futon4/holes/mission-lifecycle.md:198-204`). Of 404 mission files,
+83 have an ARGUE section and 48 of those name library patterns in it, 377
+references in all (the most: M-arxana-incubator 20, M-capability-star-map 19,
+M-aif-head 19). These say which pattern and, in prose, where; they do not
+carry the four quoted parts. For A5 this is the nearest existing thing to a
+starting cascade for a part-worked mission.
+
 ## Breadcrumbs
 
 | # | hole | state | cited from | what MAP found |
