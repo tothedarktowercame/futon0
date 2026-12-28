@@ -1,6 +1,6 @@
 # M-mission-bookkeeping
 
-**Status:** OPEN · HEAD recorded 2026-12-28 · IDENTIFY drafted 2026-12-28, awaiting Joe's read
+**Status:** OPEN · MAP (entered 2026-12-28; IDENTIFY 2026-12-28)
 
 Per `futon4/holes/mission-lifecycle.md`. This mission has a second purpose, which
 Joe asked for on 2026-12-28: to be worked end to end as the one reference example
@@ -92,6 +92,8 @@ itself (it is exercised here by hand, built elsewhere).
 
 Owner: claude-67 until Joe says otherwise. Depends on whoever owns the workplan
 item list (to be found in MAP) and on mission owners for their own status lines.
+
+**IDENTIFY exit: agreed by Joe, 2026-12-28 ~15:20Z ("yes, let's make mission bookkeeping something we work through").** Companion: `M-mission-apparatus.md`, which builds the apparatus this mission is used to try out.
 
 ## Breadcrumbs
 
