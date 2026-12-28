@@ -339,6 +339,64 @@ proposes a status for each) is withdrawn; no fitted pattern supports a sweep
 and two speak against it. The four missions whose files record a later exit
 could be corrected mechanically under point 1.
 
+### Joe on the design: readable in the store, and missions must be moved forward (2026-12-28 23:37Z)
+
+Joe: "item three definitely sounds better now that you've put it this way, but
+… all these status lines are just living in a file, so no one really knows
+which items are open and which items are closed … I'm a little bit surprised
+that there's nothing coming up here about having them readable inside of
+substrate 2, but again, maybe that's already an automatic feature of the
+ingest … not just open and closed; this is the problem with missions like the
+[zaif] harness one … they keep getting updated without getting moved forward
+in their mission life cycle, and that's quite tedious, both when we come back
+to them and they seem to be done but they're not clearly done … maybe … we
+need to have a mission peripheral or a mission tool that will cause them to
+actually be moved forward item by item into their appropriate life cycle
+phase. So your design is okay, but it's maybe not complete."
+
+Checked 23:38Z, before answering:
+
+- **Open and closed are already in the store.** Each mission record the
+  watcher writes carries `mission/status-class` and the status line's text.
+  Classes today over the 377: open 176, complete 142, inactive 25,
+  operator-gated 15, active 6, unknown 5, identify 5, draft 2, none 1.
+- **The lifecycle phase is not in the store.** There is no phase property;
+  "identify" appears as a status class for 5 missions, and that is all.
+  `M-zaif-harness` is recorded as open, with its stale status text and 5 open
+  holes.
+- **A mission peripheral exists and does something else.**
+  `futon3c/src/futon3c/peripheral/mission.clj` with its backend (about 1,150
+  lines, last changed 2026-06-10; its mission `M-mission-peripheral.md` is
+  CLOSED, archived). Its nine phases are a cycle of work on one obligation
+  (observe, propose, execute, validate, classify, integrate, commit,
+  gate-review, completed), not the lifecycle's phases. It does have what Joe
+  describes in kind: phases in a fixed order, outputs required before a phase
+  can advance, and the tools allowed in each.
+- **The lifecycle already says how an advance is written**: an exit line,
+  `**<PHASE> exit: Met.**`, at the start of a line
+  (`futon4/holes/mission-lifecycle.md:373-383`). The status check reads those.
+- **Pattern.** `futon-theory/mission-lifecycle` (`78eee0c50b9af03f…`):
+  "Treat each mission as a state machine with explicit transition requirements
+  so scope, blockage, review, and closure leave an auditable trail instead of
+  drifting invisibly." Its states (greenfield to done) are not the lifecycle's
+  phases, but its THEN is the missing piece Joe names. HOWEVER and BECAUSE not
+  fitted yet.
+
+**Design, added points (from Joe; wording by claude-67).**
+
+6. *The phase is a property of the mission record in the store*, derived by
+   the watcher from the exit lines (point 1), beside the open/closed class
+   that is already there. Then "which missions are at VERIFY" is one query.
+7. *Advancing is a step of its own.* Work on a mission ends with either the
+   current phase's exit written, or a stated reason it is not met. A mission
+   that is edited again and again with no exit written is the case to make
+   visible: the status check already measures it (commits and lines since the
+   status last changed) and can report it as "worked on without advancing".
+   The tool that carries a mission across a phase boundary, checking that
+   phase's exit conditions, does not exist for the lifecycle; the June
+   peripheral is the nearest thing to revive. This is the apparatus mission's
+   subject and is recorded there as hole A9.
+
 ### Not covered
 
 After the second fitting, B1 and B2 each sit inside one fully fitted pattern.
