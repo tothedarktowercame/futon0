@@ -95,7 +95,7 @@ or a substitute Joe accepts (F3); `M-mission-bookkeeping` reaching MAP.
 
 **IDENTIFY exit: agreed by Joe, 2026-12-28 (he asked for the mission at 15:17Z and settled its scope, F1 to F5, in his next turn).**
 
-## MAP (in flight, 2026-12-28)
+## MAP (2026-12-28)
 
 Joe, 2026-12-28 15:31Z, accepting IDENTIFY ("it's a good sketch anyway … let's
 accept the IDENTIFY for that and then move on to MAP"), on what MAP should look
@@ -116,18 +116,81 @@ and set aside until then: whether a cascade can be started at IDENTIFY at all,
 and how that would be bootstrapped. The breadcrumbs table below is "a trial to
 see where we might put them".
 
-Discovery dispatched: `~/storage/c67/packets/MA-MAP-1-existing-mission-tracking.md`
-(codex-57); answers go here when it returns.
+### What MAP found (codex-57, `~/storage/codex-57/MA-MAP-1/REPORT.md`, live reads 2026-12-28 ~15:35Z; read in full by claude-67, two claims spot-checked)
+
+**Scopes in substrate-2.** A scope is a typed, quote-anchored region or
+relation extracted from a mission document and stored as a `mission-scope/…`
+hyperedge in futon1b (port 7073). A detector
+(`futon6/scripts/mission_scope_detect.py`) writes JSON trees; an ingester and a
+watcher (`futon3c/src/futon3c/scripts/mission_scope_ingest.clj`,
+`watcher/multi.clj`) load them automatically; `mission-mode.el` shows them.
+Live: 31,524 scopes over 1,519 work ids, 390 of them missions. Both this
+mission and M-mission-bookkeeping were picked up within minutes of being
+written. Kinds include lifecycle-phase sections (937 over 263 work ids),
+scope-in and scope-out bullets, map items, verify gates, and 3,057 pattern
+links over 366 work ids. A phase scope says a section with that heading
+exists; it does not say which phase the mission is in.
+
+**Anatomy of a flight.** The surviving record is a pair of files for
+M-first-flights (`futon3c/holes/flights/first-flights-cascade.edn` and
+`first-flights-wiring.edn`, June and July 2026), described in
+`futon2/holes/E-flight-aif.md:62-78`: "The cascade is the mission's argument:
+which patterns apply, and how each narrows the space its context sets. The
+wiring is the construction: what was built, in what order, and what witnessed
+it." Each node carries a satiety and either a witness or what is owed. A
+converter from a cascade to a wiring-shaped file remains
+(`futon3c/scripts/wiring_from_cascade.py`) and a reader (`flight-mode.el`);
+the program that would build the pair step by step for other missions was
+never started (`E-flight-aif.md:177-194`).
+
+**Other records of where a mission stands**, each written independently: the
+futon4a workplan (170 missions, behind since 2026-11-07); the mission-control
+backend's status classes; the Arxana mission browser (latest selection receipt
+2026-12-20); Cascade Live (216 mission nodes, no hole producer); the turn
+store's `mission_id` (18,867 turns, 116 missions, no phase); the occurrence-
+square registry (55 sealed files, newest 2026-12-20); prose-to-hole/2 readings
+(248). No Hazel room for missions was found. No Clojure writes breadcrumbs.
+
+**Surprises.**
+1. The IDENTIFY table's "cascade stored with a mission: no" understates what
+   exists: substrate-2 holds 3,057 mission-to-pattern links. They are mentions
+   and use records, not patterns fitted with four quotes.
+2. The scope store and the workplan are separate populations: the first has
+   the new missions, the second does not.
+3. M-zaif-harness is a concrete disagreement between two records of the same
+   mission: status line IDENTIFY, scopes for much later sections.
+4. Cascade Live is not the cascade meant here.
+5. (claude-67) The flight-era pair is the same split Joe drew on 2026-12-28
+   between explanation and specification, made six months earlier and before
+   the double square.
+
+**Ready / missing.**
+
+| ready | missing |
+|---|---|
+| cited-hole records for 248 readings, with a strict reader | a durable per-mission breadcrumb record with untyped/typed/filled history |
+| local search over 1,774 patterns | a search adapter for a mission section, with a kept receipt |
+| four-corner quote checking and verdicts on operator turns | the same check over mission path, digest and spans, with an accepted independent reader |
+| scopes for 390 missions, detected and ingested automatically, with phase sections and pattern links | a cascade record of fitted patterns (not mentions), with a version |
+| sealed occurrence-square registry | one identity joining a cascade version to a breadcrumb version |
+| the flight-era cascade and wiring pair, and a partial converter | a program that builds such a pair step by step |
+| several independent views of where a mission stands | one reader that reconciles them for a part-worked mission and reports disagreement |
+| Lean hole states, double squares, plan and action records | Clojure that types a hole at plan level and fills it at action level |
+| | who judges a fit while the platform reader is down |
+
+**MAP exit:** every MAP question in the packet has a concrete answer and the
+inventory above is complete as far as this survey reached. Not yet declared:
+Joe has not read it.
 
 ## Breadcrumbs
 
-| # | hole | state | cited from |
-|---|---|---|---|
-| A1 | where a mission's cascade is stored and in what form | untyped | F1 |
-| A2 | the reader's quote check, run on a mission section instead of a turn | untyped | F2 |
-| A3 | who or what judges a fit while the platform reader is down | untyped | F3 |
-| A4 | what a plan-level move is, in Clojure, on these two records | untyped | F4 |
-| A5 | how a part-worked mission's existing phases become its starting records | untyped | F5 |
+| # | hole | state | cited from | what MAP found |
+|---|---|---|---|---|
+| A1 | where a mission's cascade is stored and in what form | untyped | F1 | two precedents: sealed occurrence-square files; pattern hyperedges in substrate-2. Neither is a mission-level cascade with a version. |
+| A2 | the reader's quote check, run on a mission section instead of a turn | untyped | F2 | works on turns; needs its source changed from turn ids to mission path, digest and spans |
+| A3 | who or what judges a fit while the platform reader is down | untyped | F3 | no substitute is running; stored agent rulings are the only other verdicts |
+| A4 | what a plan-level move is, in Clojure, on these two records | untyped | F4 | no joint operation exists; the pieces are separate |
+| A5 | how a part-worked mission's existing phases become its starting records | untyped | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
 
 ## Cascade
 
