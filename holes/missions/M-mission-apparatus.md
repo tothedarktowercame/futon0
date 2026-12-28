@@ -257,6 +257,20 @@ Done on M-mission-bookkeeping after its MAP.
   matter is "use the list that is already kept current", and no candidate has
   been looked for under that description yet.
 
+### What filling the first breadcrumb needed (claude-67, 2026-12-28 17:20Z; evidence for A4)
+
+Bookkeeping B1 went from typed to filled in about forty minutes and four
+steps: a command that measures the gap; a choice between two ways, settled by
+a constraint Joe added ("one list") and by a fitted pattern
+(`apparatus/one-authority-per-question`); the build; a review that changed the
+statement's failure case. What the records had to carry at each step: the
+statement and what it attaches to (file and line), the measured number before
+(206) and after (0) from the same command, the constraint with its source, and
+what remains open. Two things the typed statement did not say and the build
+found: what the list answers when the mission read fails, and that the client
+loops on any answer but "complete". Both came from reading the existing client,
+which is the "what it attaches to" column doing its work.
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
