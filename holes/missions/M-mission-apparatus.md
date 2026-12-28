@@ -1,6 +1,6 @@
 # M-mission-apparatus
 
-**Status:** OPEN · held: benefit reading drafted 2026-12-28, awaiting Joe (DERIVE drafted; MAP 2026-12-28; IDENTIFY 2026-12-28)
+**Status:** OPEN · DERIVE drafted (benefit reading accepted 2026-12-28; MAP 2026-12-28; IDENTIFY 2026-12-28)
 
 Per `futon4/holes/mission-lifecycle.md`. Companion: `M-mission-bookkeeping.md`
 (same directory), the small mission on which this apparatus is tried as it is
@@ -35,7 +35,7 @@ Tensions carried forward:
 3. Two missions worked together can blur: a step must be recorded in the
    mission whose hole it fills.
 
-## Benefit reading (draft, claude-67, 2026-12-28 16:27Z; awaiting Joe)
+## Benefit reading (claude-67, 2026-12-28 16:27Z; accepted by Joe 2026-12-28 16:33Z: "yes, I accept the readings")
 
 Joe, 2026-12-28 16:26Z: "somehow we've gotten started with these missions
 without identifying any benefits to them … having identified a gap isn't quite
@@ -421,6 +421,54 @@ move of the Lean (add a pattern, type a hole) is operation 3 and 4 as they
 stand or needs one joint step (A4); how a new pattern is written from a gap
 (A6).
 
+### What the apparatus does about benefits (Joe, 2026-12-28 16:33Z; draft by claude-67)
+
+Joe: "we need to write down into the apparatus mission what exactly we're going
+to do relative to benefits, an articulation thereof … benefits might be
+imagined in advance, but also attested and probed retrospectively, so there
+would be a whole other phase validating whether the benefits were actually
+realized in any way." He also recalled the benefits as "set up inside of Hazel,
+not just kind of notes, so we were able to reason about them using Hazel".
+
+What exists (read 2026-12-28 16:35Z):
+
+- The notes of 2026-11-08 in `~/notes/cascade-live-outline/` and the benefit
+  lines on the workplan items. These hold the readings for the missions that
+  existed then.
+- In Hazel, `futon3c/holes/excursions/right-action-combiners/`:
+  `benefit-path-v0.hz` takes a proposed benefit (a capability and a holder) and
+  certifies it only when three things are present: the path was observed, the
+  participant confirmed it, and harms were reviewed. Each one absent is listed
+  as still owed. Its README calls it a fixture, "not a benefit model or a live
+  dispatcher". `futon-account/check.hz` has a BenefitHarm lens with six named
+  judgments (holder effect, exposure, counterfactual, confirmation,
+  persistence, harm review) and six account entries dated 2026-12-19, none of
+  them a mission. So Hazel holds the form of a benefit and its stages; the
+  per-mission readings are in the notes.
+- The design doc (`futon2/holes/excursions/E-wm-lifecycle-breadcrumbs.md:1115-1128`):
+  every mission is linked to an expected benefit, which is not a completion
+  criterion; benefit realised is a later observation; when and how it is
+  checked was left open.
+
+What the apparatus does (proposed):
+
+1. **Before a mission begins:** a benefit reading in the mission file, one row
+   per benefit: the landscape line, whose benefit, what observation would show
+   it, realised or not. The mission is held until the operator accepts it.
+   Done by hand today for both demonstrator missions.
+2. **The same rows in the Hazel form**, as proposed benefit paths with the
+   three things owed, so they can be checked and reasoned about there instead
+   of only read. This reuses the existing room; it does not add a second form.
+3. **After the mission is delivered: a probe**, separate from completion. For
+   each row, look for the named observation; ask the named holder; review
+   harms. Record what was found, including benefits that were not anticipated
+   and anticipated ones that did not appear. A mission can be complete with no
+   benefit attested; the two are recorded separately.
+4. **Where the probe sits is not decided.** The lifecycle ends at DOCUMENT.
+   The probe may be a phase after it, or a dated return to a closed mission.
+   It cannot be an exit condition of INSTANTIATE or DOCUMENT, because a benefit
+   may take weeks to show.
+
 ## Breadcrumbs
 
 | # | hole | state | cited from | what MAP found |
@@ -432,6 +480,7 @@ stand or needs one joint step (A4); how a new pattern is written from a gap
 | A5 | how a part-worked mission's existing phases become its starting records | untyped | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
 | A6 | what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data | untyped | Joe 2026-12-28 16:10Z | a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read) |
 | A7 | the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape | untyped | Joe 2026-12-28 16:26Z | the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it |
+| A8 | the probe: after delivery, whether each anticipated benefit was observed, confirmed by its holder and reviewed for harm, and what unanticipated benefit appeared | untyped | Joe 2026-12-28 16:33Z | the Hazel benefit-path fixture has the three stages; no mission has been probed; the lifecycle has no phase for it |
 
 ## Cascade
 

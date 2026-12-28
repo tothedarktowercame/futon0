@@ -1,6 +1,6 @@
 # M-mission-bookkeeping
 
-**Status:** OPEN · held: benefit reading drafted 2026-12-28, awaiting Joe (MAP 2026-12-28; IDENTIFY 2026-12-28)
+**Status:** OPEN · MAP, exit not declared (benefit reading accepted 2026-12-28; IDENTIFY 2026-12-28)
 
 Per `futon4/holes/mission-lifecycle.md`. This mission has a second purpose, which
 Joe asked for on 2026-12-28: to be worked end to end as the one reference example
@@ -40,7 +40,7 @@ Tensions carried forward:
    not decided here.
 2. The example has to be real work, not a demonstration built to succeed.
 
-## Benefit reading (draft, claude-67, 2026-12-28 16:27Z; awaiting Joe)
+## Benefit reading (claude-67, 2026-12-28 16:27Z; accepted by Joe 2026-12-28 16:33Z: "yes, I accept the readings")
 
 Asked for by Joe on 2026-12-28 16:26Z for both demonstrator missions (his
 words are in `M-mission-apparatus.md`). Read against the landscape of
