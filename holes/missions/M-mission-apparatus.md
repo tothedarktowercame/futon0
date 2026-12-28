@@ -375,4 +375,76 @@ stand or needs one joint step (A4); how a new pattern is written from a gap
 
 ## Cascade
 
-No pattern has been fitted yet.
+First fitting, 2026-12-28 16:25Z, of the file as it stood at futon0 `e2d58bbc`
+(HEAD through the DERIVE draft). Candidates: the library search on HEAD and
+IDENTIFY (`~/storage/codex-29/X-CAND-1/M-mission-apparatus.md`, 24 candidates)
+and the search over past rulings (`~/storage/codex-57/X-RUL-1/`). Judge:
+claude-67, by hand, who also wrote most of the text judged; quotes checked
+with line breaks treated as spaces. Four candidates were judged; the other
+twenty-odd were not.
+
+### Fitted (all four parts quoted)
+
+None.
+
+### Partial, all at the grain of the whole mission
+
+**`war-machine/grow-the-cascade-until-it-is-the-solution`** (futon3 `bf9df71`,
+sha256 `5662b4f864c666a8…`; library search, HEAD) — three of four.
+- IF (a mission whose gap is identified and whose solution is not yet known):
+  "we can't just expect the whole design pattern cascade to exist at that stage
+  without having done all the other steps" (Joe)
+- THEN (store the cascade with the mission, pinned to the mission text and the
+  library, re-check when either changes): "A record is tied to a file
+  revision; a changed file makes it stale, visibly."
+- BECAUSE (a stored, growing cascade gives the next step somewhere to start):
+  "A mission can be taken up at any phase: the start is whatever its two
+  records already hold, which may be one paragraph."
+- HOWEVER (a cascade built fresh each time is forgotten): nothing here says it.
+Covers F1 and F5; breadcrumbs A1 and A5.
+
+**`pattern-interpretation/cite-the-source-bytes`** (futon3 `21a9199`, sha256
+`6e0ccc53582f2413…`; library search, IDENTIFY) — two of four.
+- THEN (bind each clause to quoted, pinned source and make that the single
+  reading): "A fitted pattern is a library pattern plus the mission passages
+  that play its IF, HOWEVER, BECAUSE and THEN, quoted word for word"
+- BECAUSE (the quote is the one part that can be checked by identity): "check
+  each against the file with line breaks treated as spaces"
+Covers F2; breadcrumb A2.
+
+**`cascade-construction/add-a-pattern-when-an-item-fits-no-class`** (futon3
+`21a9199`, sha256 `af576bfeadff31f0…`; library search, IDENTIFY) — three of
+four.
+- IF (some items are acted on by no pattern): "nothing in the library fits
+  this region"
+- THEN (name the gap, ask, census, add the pattern): "has to have a way for a
+  new pattern to be written from the region's data"
+- BECAUSE (the missed distinction is often one the operator already makes):
+  "the patterns that fit the data best might not be ones that are in our
+  library" (Joe)
+- HOWEVER (the nearest class usually looks close enough): nothing here says it.
+Covers breadcrumb A6.
+
+**`workshop/honest-holes-gate-composed-claims`** (futon3 `4a7f07c`, sha256
+`d002d8468ad18755…`; library search, IDENTIFY) — three of four.
+- IF (a composition is about to be published or scored): "Report coverage and
+  gaps."
+- THEN (emit the hole list or a typed none): "A breadcrumb or region no fitted
+  pattern covers, with one of two reasons"
+- BECAUSE (a composition that hides its holes misleads its readers): "no
+  pattern covers this breadcrumb" is a finding in its own right
+- HOWEVER (enumerating holes has a cost): nothing here says it.
+Covers the Gap record and operation 5.
+
+### Not covered
+
+Breadcrumbs A3 (who judges while the reader is down) and A4 (the plan-level
+move in Clojure). No candidate judged so far speaks to either.
+
+### What this fitting showed
+
+The missing part was HOWEVER in three of four. The mission text states what is
+wanted and why, and seldom states the difficulty a pattern's HOWEVER names.
+The fits are at the grain of the whole mission, which is what Joe said to
+expect early: "high-level fits are great for kind of getting a cascade
+started".
