@@ -444,6 +444,44 @@ move of the Lean (add a pattern, type a hole) is operation 3 and 4 as they
 stand or needs one joint step (A4); how a new pattern is written from a gap
 (A6).
 
+### DERIVE, second draft: changes after working one hole end to end (claude-67, 2026-12-28 22:24Z)
+
+The first draft above was written before any hole had been filled. Bookkeeping
+B1 has now gone from untyped to filled and seen by Joe. What that changes:
+
+**Breadcrumb, added fields.**
+- *Failure case.* The statement says what the built thing does when what it
+  reads from fails. B1's statement did not, and the build had to decide it.
+- *Constraints*, each with who gave it and when. Joe's "one list" arrived
+  after typing and decided between two builds.
+- *Measure.* A command and its reading before and after (206, then 0).
+- *Observations the fill rests on*, each with who made it and at which
+  surface: the store, the client's memory, the screen. A breadcrumb is filled
+  when someone other than the builder has observed it at the surface its
+  statement names. B1 was called filled three times on weaker observations.
+- *Opened from.* Holes found while working another carry its id (B3 and B4
+  came from B1). Rows may be added at any phase.
+
+**Fitted pattern, changed field.** "Which search proposed it" becomes "who or
+what proposed it": the pattern that covers B1 was proposed by Joe from memory
+and found by a word search; the embedding search did not rank it.
+
+**Operations, added.** 0: read the mission's benefits before anything else
+and hold it until accepted (A7). 4 gains "observe it at the surface", as a
+step separate from "fill it" and done by a different party.
+
+**Where it lives: the first draft was wrong by its own later rule.** It put
+the records in substrate-2 while they are also kept in the mission file, which
+is two places answering one question (`apparatus/one-authority-per-question`).
+Proposed instead: the mission file is the one authority, the watcher that
+already ingests its scopes also ingests these records, and everything else
+reads the store. No second writer. Whether the scope detector can read a
+breadcrumb row and a fitted-pattern table as they are written today is not
+known; that is hole A1.
+
+**What must stay true, added.** One authority for each record. A status of
+"filled" names its observation. A measure reading zero is not a witness.
+
 ### What the apparatus does about benefits (Joe, 2026-12-28 16:33Z; draft by claude-67)
 
 Joe: "we need to write down into the apparatus mission what exactly we're going
