@@ -99,5 +99,38 @@
               (should (= (line-number-at-pos (overlay-start cursor)) 1)))))
       (tt-mirror-native--release-mini-window-size))))
 
+;; Joe 2026-12-29: a one-line minibuffer is drawn at twice the size; a
+;; completion list keeps the frame's size.
+(ert-deftest tt-mirror-native-minibuffer-scale ()
+  (require 'tt-mirror-native-frame)
+  (let ((tt-mirror-native-minibuffer-scale 2.0))
+    (should (= (tt-mirror-native--mini-scale "sent 76 words") 2.0))
+    (should (= (tt-mirror-native--mini-scale "M-x\none\ntwo") 1.0))
+    ;; 13 characters at double width fit 60 columns: one wrapped line, two tall.
+    (should (= (tt-mirror-native--mini-rows "sent 76 words" 60 2.0) 2))
+    ;; 40 characters need 80 columns of 60: two wrapped lines, four tall.
+    (should (= (tt-mirror-native--mini-rows (make-string 40 ?x) 60 2.0) 4))
+    (should (= (tt-mirror-native--mini-rows "" 60 2.0) 2))
+    (should (= (tt-mirror-native--mini-rows "a\nb\nc" 60 1.0) 3)))
+  (let ((tt-mirror-native-minibuffer-scale 1.0))
+    (should (= (tt-mirror-native--mini-scale "sent 76 words") 1.0)))
+  ;; Drawn: the projection buffer carries the remap for one line only.
+  (let* ((tt-mirror-native-minibuffer-scale 2.0)
+         (frame (selected-frame))
+         (window (minibuffer-window frame))
+         (snap (lambda (text) (list :host-id "h" :frame-id "f2" :minibuffer ""
+                                    :echo text :minibuffer-active nil))))
+    (unwind-protect
+        (progn
+          (tt-mirror-native--draw-minibuffer frame (funcall snap "sent 76 words"))
+          (with-current-buffer (window-buffer window)
+            (should (equal face-remapping-alist '((default :height 2.0))))
+            (should-not truncate-lines))
+          (tt-mirror-native--draw-minibuffer frame (funcall snap "one\ntwo"))
+          (with-current-buffer (window-buffer window)
+            (should-not face-remapping-alist)
+            (should truncate-lines)))
+      (tt-mirror-native--release-mini-window-size))))
+
 (provide 'test-completion)
 ;;; test-completion.el ends here

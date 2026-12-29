@@ -298,15 +298,60 @@ drawn only for a one-line PROMPT."
 (defvar tt-mirror-native--saved-resize-mini-windows 'unset
   "Value of `resize-mini-windows' before a projection turned it off.")
 
+(defcustom tt-mirror-native-minibuffer-scale 2.0
+  "Text size of a one-line minibuffer or echo message, relative to the frame's.
+Joe, 2026-12-29: twice the size, so that what was sent and any error can
+be read at a glance on the phone.  It applies to a single line only; a
+completion list keeps the frame's size, or ten candidates would take
+twenty lines.  1.0 turns it off."
+  :type 'number)
+
+(defvar tt-mirror-native--echo-remaps nil
+  "Alist (BUFFER . COOKIE) of the face remaps put on the echo area buffers.")
+
+(defun tt-mirror-native--scale-echo-area (on)
+  "Show the phone's own echo messages at the minibuffer scale when ON."
+  (dolist (entry tt-mirror-native--echo-remaps)
+    (when (buffer-live-p (car entry))
+      (with-current-buffer (car entry)
+        (face-remap-remove-relative (cdr entry)))))
+  (setq tt-mirror-native--echo-remaps nil)
+  (when (and on (> tt-mirror-native-minibuffer-scale 1.0))
+    (dolist (name '(" *Echo Area 0*" " *Echo Area 1*"))
+      (with-current-buffer (get-buffer-create name)
+        (push (cons (current-buffer)
+                    (face-remap-add-relative
+                     'default :height tt-mirror-native-minibuffer-scale))
+              tt-mirror-native--echo-remaps)))))
+
+(defun tt-mirror-native--mini-scale (text)
+  "The scale to draw minibuffer TEXT at: the custom one for a single line."
+  (if (and (> tt-mirror-native-minibuffer-scale 1.0)
+           (not (string-search "\n" text)))
+      tt-mirror-native-minibuffer-scale
+    1.0))
+
+(defun tt-mirror-native--mini-rows (text width scale)
+  "Frame lines the minibuffer needs for TEXT in a window WIDTH columns wide.
+At SCALE above 1 the single line is wrapped, and each wrapped line is
+SCALE frame lines tall."
+  (if (= scale 1.0)
+      (max 1 (1+ (cl-count ?\n text)))
+    (let ((wrapped (max 1 (ceiling (* scale (string-width text))
+                                   (max 1 width)))))
+      (ceiling (* scale wrapped)))))
+
 (defun tt-mirror-native--hold-mini-window-size ()
   "Turn off automatic minibuffer resizing, remembering the old value."
   (when (eq tt-mirror-native--saved-resize-mini-windows 'unset)
-    (setq tt-mirror-native--saved-resize-mini-windows resize-mini-windows))
+    (setq tt-mirror-native--saved-resize-mini-windows resize-mini-windows)
+    (tt-mirror-native--scale-echo-area t))
   (setq resize-mini-windows nil))
 
 (defun tt-mirror-native--release-mini-window-size ()
   "Restore `resize-mini-windows' as it was before the projection."
   (unless (eq tt-mirror-native--saved-resize-mini-windows 'unset)
+    (tt-mirror-native--scale-echo-area nil)
     (setq resize-mini-windows tt-mirror-native--saved-resize-mini-windows
           tt-mirror-native--saved-resize-mini-windows 'unset)))
 
@@ -318,8 +363,8 @@ drawn only for a one-line PROMPT."
                 snapshot (tt-mirror-native--minibuffer-text snapshot)))
          ;; The height follows the rows TEXT draws, including completion rows
          ;; from the snapshot's :completion record.
-         (text-rows (max 1 (1+ (cl-count ?\n text))))
-         (rows text-rows)
+         (scale (tt-mirror-native--mini-scale text))
+         (rows (tt-mirror-native--mini-rows text (window-body-width window) scale))
          (point (and (plist-get snapshot :minibuffer-selected)
                      (plist-get snapshot :minibuffer-point)))
          ;; Vertico's candidate rows are a before-string at the end of the
@@ -355,7 +400,10 @@ drawn only for a one-line PROMPT."
         ;; Android keeps the projected main window selected locally, and an
         ;; inactive real minibuffer does not paint its native cursor.  The
         ;; overlay above embodies the remote cursor without selecting it.
-        (setq-local truncate-lines t cursor-type nil)
+        ;; A single line is drawn large and wrapped; a list stays truncated.
+        (setq-local truncate-lines (= scale 1.0) cursor-type nil
+                    face-remapping-alist
+                    (and (> scale 1.0) `((default :height ,scale))))
         (setq buffer-read-only t)))
     (set-window-buffer window buffer)
     (with-current-buffer buffer
