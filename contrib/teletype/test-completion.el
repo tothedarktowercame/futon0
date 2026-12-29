@@ -111,6 +111,10 @@
     ;; 40 characters need 80 columns of 60: two wrapped lines, four tall.
     (should (= (tt-mirror-native--mini-rows (make-string 40 ?x) 60 2.0) 4))
     (should (= (tt-mirror-native--mini-rows "" 60 2.0) 2))
+    ;; 100 characters would need four wrapped lines; two are shown.
+    (should (= (tt-mirror-native--mini-rows (make-string 100 ?x) 60 2.0) 4))
+    (let ((tt-mirror-native-minibuffer-max-lines 1))
+      (should (= (tt-mirror-native--mini-rows (make-string 100 ?x) 60 2.0) 2)))
     (should (= (tt-mirror-native--mini-rows "a\nb\nc" 60 1.0) 3)))
   (let ((tt-mirror-native-minibuffer-scale 1.0))
     (should (= (tt-mirror-native--mini-scale "sent 76 words") 1.0)))

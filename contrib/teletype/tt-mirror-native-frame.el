@@ -306,6 +306,13 @@ completion list keeps the frame's size, or ten candidates would take
 twenty lines.  1.0 turns it off."
   :type 'number)
 
+(defcustom tt-mirror-native-minibuffer-max-lines 2
+  "Most wrapped lines a large one-line message may take; the rest is hidden.
+Without a limit a 72-character message took three large lines, six frame
+lines, and the phone's own shorter messages then sat in a tall empty
+area (phone2, 2026-12-29)."
+  :type 'integer)
+
 (defvar tt-mirror-native--echo-remaps nil
   "Alist (BUFFER . COOKIE) of the face remaps put on the echo area buffers.")
 
@@ -339,7 +346,7 @@ SCALE frame lines tall."
       (max 1 (1+ (cl-count ?\n text)))
     (let ((wrapped (max 1 (ceiling (* scale (string-width text))
                                    (max 1 width)))))
-      (ceiling (* scale wrapped)))))
+      (ceiling (* scale (min wrapped (max 1 tt-mirror-native-minibuffer-max-lines)))))))
 
 (defun tt-mirror-native--hold-mini-window-size ()
   "Turn off automatic minibuffer resizing, remembering the old value."
