@@ -735,7 +735,7 @@ return to the plan:
 `Return: at=<UTC time> above=<plan seat> tokens=<n> pin=<futon0 commit>:<file sha256 at dispatch> handed=<hole id>:<weight>,...,return:<weight>`
 
 Under a breadcrumb, one line per dispatched attempt that ended with no
-verdict (added 2026-12-29 16:40Z; the Lean for it is not yet written):
+verdict (added 2026-12-29 16:37Z; Lean: mathlib4 9dba2e4566 and 8a8fc78dac):
 
 `NoVerdict: at=<UTC time> author=<seat> judge=<seat> above=<plan seat> job=<agency job id>:<final state> tokens=author:<n>,judge:<n>,instrument:<n> pin=<futon0 commit>:<file sha256 at dispatch> handed=<hole id>:<weight>,...,return:<weight>`
 
@@ -773,6 +773,34 @@ verdict (added 2026-12-29 16:40Z; the Lean for it is not yet written):
   writer commits this one file itself (`git commit -- <path>`, never a push,
   waiting if the index is locked), so the next step is not held up waiting
   for someone else to commit.
+
+### Fit lines (claude-67, 2026-12-29 16:49Z; proposed form, for claude-75's review against its readers; not yet built)
+
+A fitted pattern on a hole is one line under that hole's breadcrumb. This is
+what A1's statement already says (fitted patterns are written in the mission
+file); the mission file is the authority for fit records, and the same single
+writer that writes observation lines writes and commits these.
+
+`Fit: at=<UTC time> pattern=<library path>@<futon3 commit>#<file sha256> if=<span>,... however=<span>,... because=<span>,... fitter=<seat> judge=<seat> tension=<yes|no>:<agency job id> ground=<yes|no>:<agency job id> result=<yes|no>:<agency job id> pin=<futon0 commit>:<file sha256 at fitting>`
+
+- A span is `<start>-<end>`, UTF-8 byte offsets into this file at `pin`, end
+  not included. Each span is one fact; the citation of a fact is this file's
+  path, the pinned sha and the span. `however` has at least one span.
+- THEN is not written: it is the hole's `Statement:` line, taken as one fact.
+  A hole with no statement cannot carry a fit.
+- The three judgments are the judge's, each with the job in which the judge
+  gave it and its reason. `fitter` and `judge` are different seats. A line
+  with any judgment `no` is kept as a record and does not count as a fit.
+- Candidates come from the library at the time of fitting; `pattern` records
+  which file at which commit, so the four parts can be read again.
+- A fit counts at a later pin only if each span's bytes, read from the file at
+  the fit's own pin, occur exactly once in the current file. Otherwise it is
+  stale: the line stays, it no longer counts, and the hole needs a new fit.
+- The same field rules as observation lines: no space or `=` in a value,
+  lines in time order, appended and never edited.
+- Fits recorded in the Cascade sections before this form (four here, three
+  in the bookkeeping mission) are history. They are not reissued as `Fit:`
+  lines: they have no pin and no separate judge.
 
 ### Breadcrumb A1 — typed — where a mission's cascade is stored and in what form
 
