@@ -718,6 +718,36 @@ form replaced a table on 2026-12-29 00:07Z (Joe: "it's probably worth getting
 the apparatus mission readable"); the words are unchanged, and the reader is
 `futon2.aif.wm.lifecycle-hole-table`.
 
+### Observation and return lines (claude-67, 2026-12-29 16:27Z; proposed form for A1, fields from claude-75's readers; not yet built)
+
+Three findings of the Clojure build on 2026-12-29 were one gap: nothing writes
+a step's checked observation, with its token totals, where the machine reads
+it. Counts for learning are not kept anywhere; they are recomputed from these
+lines, so the lines are the only authority.
+
+Under a breadcrumb, one line per judged attempt, appended and never edited:
+
+`Observation: at=<UTC time> value=<passing-witness|recorded-mismatch> author=<seat> judge=<seat> above=<plan seat> evidence=<independent-replay|external-judgment>:<receipt> instrument=<modality>@<revision>#<code-hash> reliability=<p/q> artifact=<revision judged> tokens=author:<n>,judge:<n>,instrument:<n> pin=<futon0 commit>:<file sha256 at dispatch> handed=<hole id>:<weight>,...,return:<weight>`
+
+After the last breadcrumb, under the heading `## Step returns`, one line per
+return to the plan:
+
+`Return: at=<UTC time> above=<plan seat> tokens=<n> pin=<futon0 commit>:<file sha256 at dispatch> handed=<hole id>:<weight>,...,return:<weight>`
+
+- The hole id is the breadcrumb the line sits under. The cost class is not
+  written; it is derived from the token totals. A total of 0 is a value; a
+  missing total makes the line unreadable and the step is refused.
+- `pin` names the file as it was at dispatch. The file changes with every
+  appended line, so the content sha alone cannot be checked later; the commit
+  is there so the earlier content can be recovered. A step is therefore
+  dispatched only from a committed mission file.
+- `handed` is written out in the line, because no other record of the habit
+  at dispatch exists yet. If the plan layer later keeps its own record, this
+  becomes a reference to it.
+- One writer writes these lines, the same one that writes a fill. On a pass
+  the observation line and the fill go in one write, so a fill can never be
+  in the file without its observation.
+
 ### Breadcrumb A1 — typed — where a mission's cascade is stored and in what form
 
 State note: typed and partly filled 2026-12-29 00:03Z: holes are read from the mission file (futon2 `6897bc2fd`); fitted patterns and the store are not yet
