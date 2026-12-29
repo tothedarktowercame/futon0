@@ -185,3 +185,23 @@ Findings from the discovery pass (2026-12-29):
 - Pending, after H1 lands in `http.clj`: whistle jobs answered synchronously
   get no bell-back (28 duplicates); the park lookup resolves `bg-…` ids, so a
   process that exited before the park was registered releases it.
+
+**Item 6, held — which supplied patterns are useful (Joe, 2026-12-29: "it'd be
+really nice to know which patterns are actually useful and if They're none of
+them useful to actually make some improvements as we go, but we can wait until
+after the other usage-related items are done")**
+- Re-arm condition: H1 and H2 are reviewed, and the two direct `http.clj` fixes
+  (whistle bell-back, bg-id lookup) have landed. Do not start before then.
+- Owner of the territory: futon3c `holes/missions/M-pattern-donkey.md` ("show
+  that retrieved patterns are useful, and make picking them improvable";
+  DERIVE second pass, 2026-12-08). Read its current state first. This item
+  reports into it, and its design wins where the two disagree.
+- Data already there: reply-ending lines `Pattern <id>: applied | adapted |
+  rejected | obvious — <why>` in the Claude transcripts. A raw grep on
+  2026-12-29 found about 2,351 applied, 1,026 rejected, 947 adapted and 153
+  obvious. These counts include duplicates and echoed prompt text; they are not
+  yet a measurement.
+- First questions: per pattern and per retrieval score, the share rejected as
+  irrelevant; whether "applied" changed what the turn did (the reason clause),
+  or whether the pattern merely fit; which patterns keep being supplied and
+  rejected, and are candidates for a retrieval or pattern-text fix.
