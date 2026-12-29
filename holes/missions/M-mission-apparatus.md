@@ -723,6 +723,7 @@ the apparatus mission readable"); the words are unchanged, and the reader is
 State note: typed and partly filled 2026-12-29 00:03Z: holes are read from the mission file (futon2 `6897bc2fd`); fitted patterns and the store are not yet
 Resolver: agent claude-67
 Scope: in scope
+Needs: none
 Statement: a mission's holes and its fitted patterns are written in the mission file in a form a program reads; the watcher that already ingests the file carries them to the store; nothing else is written by hand.
 
 Record: cited from F1. What MAP found: two precedents: sealed occurrence-square files; pattern hyperedges in substrate-2. Neither is a mission-level cascade with a version.
@@ -732,6 +733,7 @@ Record: cited from F1. What MAP found: two precedents: sealed occurrence-square 
 State note: untyped
 Resolver: agent claude-67
 Scope: in scope
+Needs: A1
 
 Record: cited from F2. What MAP found: works on turns; needs its source changed from turn ids to mission path, digest and spans
 
@@ -740,6 +742,7 @@ Record: cited from F2. What MAP found: works on turns; needs its source changed 
 State note: untyped
 Resolver: agent claude-67
 Scope: in scope
+Needs: A2
 
 Record: cited from F3. What MAP found: no substitute is running; stored agent rulings are the only other verdicts
 
@@ -748,6 +751,7 @@ Record: cited from F3. What MAP found: no substitute is running; stored agent ru
 State note: typed 2026-12-29 02:02Z by claude-67 from `futon2/holes/excursions/E-wm-lifecycle-breadcrumbs.md:1211-1213,1215-1240,1422-1430` and `mathlib4 DarkTower/WarMachine/LifecycleHole.lean:37-68`; proposer and judge of this statement were the same seat, which the statement itself does not allow; nothing built
 Resolver: agent claude-67
 Scope: in scope
+Needs: A1
 Statement: a plan-level move writes one record to the mission file and is one of three: add a fitted pattern to the cascade; propose a statement for an untyped hole; hand a typed hole down for a fill attempt. A proposed statement says what would be observed when the hole is filled, where, and by whom, and cites the lines of the hole's record and any fitted patterns it is drawn from. A seat other than the proposer gives a verdict, adequate or inadequate, with its reason; the verdict updates the belief that the statement is adequate; at or above the threshold the hole's heading becomes typed and the statement is written under it; below it the hole stays untyped and the proposal, verdict and both seats are kept in the record. A filled hole is not retyped.
 
 Record: cited from F4. What MAP found: no joint operation exists; the pieces are separate
@@ -757,6 +761,7 @@ Record: cited from F4. What MAP found: no joint operation exists; the pieces are
 State note: set aside: no work on old missions (Joe 2026-12-28 23:50Z)
 Resolver: operator
 Scope: set aside (no work on old missions; Joe 2026-12-28 23:50Z)
+Needs: none
 
 Record: cited from F5. What MAP found: inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order
 
@@ -765,6 +770,7 @@ Record: cited from F5. What MAP found: inputs exist (phase scopes, git history, 
 State note: untyped
 Resolver: agent claude-67
 Scope: in scope
+Needs: A2, A3
 
 Record: cited from Joe 2026-12-28 16:10Z. What MAP found: a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read)
 
@@ -773,6 +779,7 @@ Record: cited from Joe 2026-12-28 16:10Z. What MAP found: a library pattern desc
 State note: untyped
 Resolver: agent claude-67
 Scope: in scope
+Needs: A9
 
 Record: cited from Joe 2026-12-28 16:26Z. What MAP found: the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it
 
@@ -781,6 +788,7 @@ Record: cited from Joe 2026-12-28 16:26Z. What MAP found: the landscape exists a
 State note: out of scope: a separate mission, not yet written (Joe 16:38Z)
 Resolver: operator
 Scope: set aside for a separate mission, M-benefit-probing (Joe 2026-12-28 16:38Z)
+Needs: A7
 
 Record: cited from Joe 2026-12-28 16:33Z. What MAP found: the Hazel benefit-path fixture has the three stages; no mission has been probed; Joe 16:36Z: it is part of DOCUMENT, which stays open to dated additions after the mission closes
 
@@ -789,9 +797,33 @@ Record: cited from Joe 2026-12-28 16:33Z. What MAP found: the Hazel benefit-path
 State note: typed 2026-12-29 01:55Z, corrected 01:58Z (Joe: no exit returns to him for permission), by claude-67 from `~/storage/codex-41/D-APP-2/REPORT.md` and `futon4/holes/mission-lifecycle.md:68-69,373-387`; nothing built
 Resolver: agent claude-67
 Scope: in scope
+Needs: A1
 Statement: one command takes a mission file and one judgment (phase, Met or Not met, who judged, the lines cited as evidence) about the file's first lifecycle phase without a Met exit line; it writes that phase's exit line and the status line together and nothing else; it never requires the operator: any phase may be judged by an agent, the author included; it refuses an IDENTIFY Met when the gap has no cited location for what exists and what is missing, or when the file has no benefit reading; it refuses any Met while a hole in scope lacks its statement, refuses INSTANTIATE Met while a hole in scope is not filled, refuses when the file changed since it was read, and refuses a phase other than the first unmet one; the mission file is its only state; a mission whose file changed after its last exit line is listed by the existing status check.
 
 Record: cited from Joe 2026-12-28 23:37Z ("a mission peripheral or a mission tool that will cause them to actually be moved forward item by item into their appropriate life cycle phase"). What MAP found: the lifecycle defines exit lines; the status check reads them; a mission peripheral of June 2026 has ordered phases with required outputs, but its phases are a work cycle, not the lifecycle; nothing writes an exit line or refuses work that skips one. Details in `M-mission-bookkeeping.md`, design points 6 and 7
+
+### The first choice among these holes, worked by hand (2026-12-29 02:13Z, claude-67)
+
+Each hole above now has a `Needs:` line. They are my reading of the hole
+texts; no one else has judged them. The rule is build-list item 4
+(`futon2/holes/labs/wm-contract/wm-defproject.clj`).
+
+| Hole | State | Needs | Candidate move today |
+| --- | --- | --- | --- |
+| A1 | typed | none | fill attempt |
+| A2 | untyped | A1 | propose a statement |
+| A3 | untyped | A2 | propose a statement |
+| A4 | typed | A1 | none: A1 is not filled |
+| A6 | untyped | A2, A3 | propose a statement |
+| A7 | untyped | A9 | propose a statement |
+| A9 | typed | A1 | none: A1 is not filled |
+
+A5 and A8 are set aside. Five candidates remain. All holes carry the same
+provisional numbers, so the scores tie, and the tie goes to the hole that most
+others need: A1, needed by A2, A4 and A9. The choice is a fill attempt on A1.
+The program refused this file with seven attempts it could not choose among
+(`~/storage/codex-62/P3/REPORT.md`); with the needs read, two of those seven
+drop out and the tie rule picks one.
 
 ## Cascade
 
