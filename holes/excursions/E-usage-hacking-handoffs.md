@@ -128,3 +128,60 @@ Claude seats only; no Codex, Kimi, Zai or OpenAI seats. Dollars are list-price
 equivalents, not subscription allowance; how allowances weight cache reads is
 not established. The detectors are text proxies: "same body" can match
 intended repeats, and "no reply needed" matches a phrase, not an intent.
+
+## 6. Work through all candidates (Joe, 2026-12-29: "we might as well work through all of the improvements at once, and I will restart when they are in place"; helper codex-96)
+
+Findings from the discovery pass (2026-12-29):
+- **Item 2 (same body again)**: mostly NOT repeats. Long packets share a common
+  preamble longer than the detector's 2,000-character key (PaperPrinter waves,
+  "Base and setup" blocks). The one real group, work-order nudges ("is still
+  open and you hold the token", 56 turns), is the one-nudge-per-movement rule of
+  `futon3c/src/futon3c/agency/work_order_check.clj` working as designed. No
+  change.
+- **Item 4 (deadline wakes)**: not repeats but polling. Session `240e2e9a`
+  (claude-16, PM seat) took 888 deadline wakes, 873 different payloads, median
+  3 minutes apart across its parks. Each one re-parked to check whether a batch
+  had finished ("systemctl --user is-active ...; if still running, re-park 30
+  min"). A park could already be woken by any event (`POST
+  /api/alpha/park/complete`), but background processes never woke one. Fixed
+  for Agency background processes: futon3c `efec3489a`. systemd units started
+  outside Agency still need the bridge script
+  (`scripts/paperprinter_bg_park_bridge.py`) or a `park/complete` call in the
+  unit's ExecStopPost.
+- **Item 5 (reviewer wake cost)**: wakes (park resumes + bell-backs) are 10,377
+  turns, $5,811 = 29% of Claude spend since 2026-10-01. The median context at a
+  wake is 140k–240k tokens by seat (claude-16 143k, claude-67 238k). The
+  September mean was 272k, so part of the context lever is already taken.
+  $3,480 of the wake spend is at 100–200k context. A cap or fresh-session
+  reviewers would change agent behaviour, and its effect on quality is
+  unmeasured. Not done in this pass. The brief-10 benchmark (cost per accepted
+  task at equal pass rate) is the test it would need.
+
+### Handoff records
+
+**H1 — park suppression of repeated bell-backs (item 3)**
+- Spec: suppress a job's auto-bellback when its caller owns an active,
+  deadline-bearing park that absorbed the result without releasing. `cancel!`
+  returns absorbed results under `:arrived`. No-deadline parks and other owners
+  are unchanged.
+- Acceptance: 5 cases (A+B park; no deadline; other owner; cancel; deadline
+  expiry), each failing without the change.
+- Gates: clj-kondo, check-parens, narrowest test namespaces.
+- Worker: codex-96. Job: invoke-1798564968837-80578-c9eb3c85. Park:
+  park-8437befb-4bb2-4660-b2ab-06cda1a4c122.
+- Bell-back: (pending)
+- Review verdict: (pending)
+
+**H2 — notes: no-reply bells ride on the next turn (item 1)**
+- Spec: `note: true` bells are held per recipient, prepended to its next turn,
+  delivered as a turn of their own after `FUTON3C_NOTE_HOLD_MS` (default 2 h),
+  exactly once, durable, no bell-back. `agency_send.py --note`.
+- Acceptance: 7 cases (a–g in the packet).
+- Worker: codex-96, after H1 is reviewed. Job: (pending)
+
+**Direct (claude-76)**
+- bg-process exit wakes parks: futon3c `efec3489a` (8 tests, 26 assertions, 0
+  failures).
+- Pending, after H1 lands in `http.clj`: whistle jobs answered synchronously
+  get no bell-back (28 duplicates); the park lookup resolves `bg-…` ids, so a
+  process that exited before the park was registered releases it.
