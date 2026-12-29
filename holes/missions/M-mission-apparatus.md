@@ -734,6 +734,15 @@ return to the plan:
 
 `Return: at=<UTC time> above=<plan seat> tokens=<n> pin=<futon0 commit>:<file sha256 at dispatch> handed=<hole id>:<weight>,...,return:<weight>`
 
+Under a breadcrumb, one line per dispatched attempt that ended with no
+verdict (added 2026-12-29 16:40Z; the Lean for it is not yet written):
+
+`NoVerdict: at=<UTC time> author=<seat> judge=<seat> above=<plan seat> job=<agency job id>:<final state> tokens=author:<n>,judge:<n>,instrument:<n> pin=<futon0 commit>:<file sha256 at dispatch> handed=<hole id>:<weight>,...,return:<weight>`
+
+- A `NoVerdict` line is written only from the job record's final state
+  (failed, timed out, cancelled), never from a guess that a job is slow. It
+  changes no row and no belief about the claim; it adds one count on the
+  hole's no-verdict cell at the cost class of its tokens.
 - The hole id is the breadcrumb the line sits under. The cost class is not
   written; it is derived from the token totals. A total of 0 is a value; a
   missing total makes the line unreadable and the step is refused.
