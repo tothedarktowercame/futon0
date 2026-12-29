@@ -421,6 +421,30 @@ computed step of the War Machine on a real mission needs (Joe, 23:53Z, wants
 evidence that the specification can be delivered). For that step the holes
 come before the phase verdicts.
 
+### First piece built: holes read from the mission file (2026-12-29 00:03Z; A1)
+
+Why this piece first: Joe, 2026-12-28 23:53Z, wants evidence that the War
+Machine specification can be delivered. claude-71's state report
+(`~/storage/c67/inbox.md`, 00:10Z entry): nothing aligned runs end to end on a
+live mission; the computation of the posterior and the selected action exists
+and has only run on prepared inputs; a state built from a mission's holes does
+not exist. Five pieces lead to one computed step on the bookkeeping mission;
+this is the first.
+
+- The bookkeeping mission's holes were rewritten from a table to one heading
+  per hole with labelled lines (futon0 `acd3c53f`), states being the Lean's
+  three: untyped, typed, filled.
+- `futon2.aif.wm.lifecycle-hole-table` (futon2 main `6897bc2fd`; codex-23;
+  reviewed and run by claude-67) reads them into a value that mirrors the Lean
+  `Hole` field for field, with a byte span per hole and the file's sha256.
+  Typed refusals; a hole with no Resolver line is refused, not defaulted. The
+  seat found and closed one case I had not asked for: a section with no hole
+  headings returned an empty success (this file's own table did that).
+- It admits 1 of 375 live mission files, `M-mission-bookkeeping`. This file is
+  not among them: its holes are still a table.
+- Shape sent to claude-71 for the next two pieces. The fourth piece, the
+  Lean's values for the same input, waits on Joe's word.
+
 ### What HOWEVER is for (Joe, 2026-12-28 16:26Z, on its being the part most often missing)
 
 "however, if it was easy, or however, if it was already done, we wouldn't have
@@ -687,7 +711,7 @@ What the apparatus does (proposed):
 
 | # | hole | state | cited from | what MAP found |
 |---|---|---|---|---|
-| A1 | where a mission's cascade is stored and in what form | untyped | F1 | two precedents: sealed occurrence-square files; pattern hyperedges in substrate-2. Neither is a mission-level cascade with a version. |
+| A1 | where a mission's cascade is stored and in what form | typed and partly filled 2026-12-29 00:03Z: holes are read from the mission file (futon2 `6897bc2fd`); fitted patterns and the store are not yet | F1 | two precedents: sealed occurrence-square files; pattern hyperedges in substrate-2. Neither is a mission-level cascade with a version. |
 | A2 | the reader's quote check, run on a mission section instead of a turn | untyped | F2 | works on turns; needs its source changed from turn ids to mission path, digest and spans |
 | A3 | who or what judges a fit while the platform reader is down | untyped | F3 | no substitute is running; stored agent rulings are the only other verdicts |
 | A4 | what a plan-level move is, in Clojure, on these two records | untyped | F4 | no joint operation exists; the pieces are separate |
