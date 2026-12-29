@@ -232,17 +232,14 @@ PREVIOUS-LEAVES is the registry from before the successful update."
       (if (string-empty-p echo) mini echo))))
 
 (defun tt-mirror-native--completion-text (snapshot prompt)
-  "Return PROMPT with SNAPSHOT's structured completion rows appended.
+  "Return PROMPT with SNAPSHOT's completion rows, each drawn once.
 The host's minibuffer text already carries the completion UI's own
-candidate rows after the input line (they are overlay strings, which the
-terminal client draws as they are).  When a :completion record is present
-only the first line of PROMPT is kept, so the candidates are drawn once,
-from the record."
-  (let* ((completion (plist-get snapshot :completion))
-         (prompt (if (and (memq (plist-get completion :ui) '(rows vertico))
-                          (string-search "\n" prompt))
-                     (substring prompt 0 (string-search "\n" prompt))
-                   prompt)))
+candidate rows after the input line, with the host's faces (they are
+overlay strings, which the terminal client also draws as they are).  When
+PROMPT has those rows it is returned unchanged; the :completion record is
+drawn only for a one-line PROMPT."
+  (let ((completion (and (not (string-search "\n" prompt))
+                         (plist-get snapshot :completion))))
     (pcase (plist-get completion :ui)
       ('rows
        (concat prompt (and (plist-get completion :rows) "\n")
@@ -324,7 +321,15 @@ from the record."
          (text-rows (max 1 (1+ (cl-count ?\n text))))
          (rows text-rows)
          (point (and (plist-get snapshot :minibuffer-selected)
-                     (plist-get snapshot :minibuffer-point))))
+                     (plist-get snapshot :minibuffer-point)))
+         ;; Vertico's candidate rows are a before-string at the end of the
+         ;; input, so the host maps point past them.  Its cursor is shown at
+         ;; the end of the input line; a point on the last candidate row
+         ;; scrolled the truncated minibuffer sideways off the screen.
+         (input-end (and (eq (plist-get (plist-get snapshot :completion) :ui)
+                             'vertico)
+                         (string-search "\n" text)))
+         (point (if (and point input-end) (min point input-end) point)))
     (tt-mirror-native--hold-mini-window-size)
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
@@ -354,7 +359,11 @@ from the record."
         (setq buffer-read-only t)))
     (set-window-buffer window buffer)
     (with-current-buffer buffer
-      (set-window-point window (min (point-max) (1+ (or point 0)))))
+      (set-window-point window (min (point-max) (1+ (or point 0))))
+      (when (< (save-excursion (goto-char (window-point window))
+                               (current-column))
+               (window-body-width window))
+        (set-window-hscroll window 0)))
     (condition-case nil
         (fit-window-to-buffer window rows rows)
       (error nil))

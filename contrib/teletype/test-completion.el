@@ -39,33 +39,65 @@
                      '(:ui rows :rows ("one" "two")))))))
 
 ;; The host's :minibuffer text includes Vertico's candidate overlay (since
-;; futon0 31238265); the native client must not draw the list a second time.
+;; futon0 31238265); the native client must not draw the list a second time,
+;; and keeps the host's copy because it carries the host's faces.
 (ert-deftest tt-mirror-native-completion-drawn-once ()
   (require 'tt-mirror-native-frame)
-  (let* ((mini "3/3 Switch to buffer: sc\nscratch  12 Lisp\nscores.org  40 Org")
-         (vertico (list :minibuffer mini
-                        :completion
-                        (list :ui 'vertico :total 2 :index 0 :start 0
-                              :candidates
-                              (list (list :text "scratch" :annotation "  12 Lisp")
-                                    (list :text "scores.org" :annotation "  40 Org")))))
-         (rows (list :minibuffer "prompt\none\ntwo"
-                     :completion '(:ui rows :rows ("one" "two"))))
+  (let* ((mini (concat "3/3 Switch to buffer: sc\n"
+                       (propertize "scratch" 'face 'font-lock-keyword-face)
+                       "  12 Lisp\nscores.org  40 Org"))
+         (record (list :ui 'vertico :total 2 :index 0 :start 0
+                       :candidates
+                       (list (list :text "scratch" :annotation "  12 Lisp")
+                             (list :text "scores.org" :annotation "  40 Org"))))
          (count (lambda (needle text)
                   (let ((n 0) (start 0))
                     (while (string-match (regexp-quote needle) text start)
                       (setq n (1+ n) start (match-end 0)))
                     n))))
-    (let ((text (tt-mirror-native--completion-text vertico mini)))
+    (let ((text (tt-mirror-native--completion-text
+                 (list :minibuffer mini :completion record) mini)))
       (should (= 1 (funcall count "scratch" text)))
       (should (= 1 (funcall count "scores.org" text)))
-      (should (string-prefix-p "3/3 Switch to buffer: sc\n" text))
-      (should (= 3 (length (split-string text "\n")))))
-    (should (equal (tt-mirror-native--completion-text rows "prompt\none\ntwo")
+      (should (= 3 (length (split-string text "\n"))))
+      ;; The host's face on the candidate survives.
+      (should (eq (get-text-property (string-search "scratch" text) 'face text)
+                  'font-lock-keyword-face)))
+    (should (equal (tt-mirror-native--completion-text
+                    (list :completion '(:ui rows :rows ("one" "two")))
+                    "prompt\none\ntwo")
                    "prompt\none\ntwo"))
-    ;; No record: the host text is drawn unchanged.
-    (should (equal (tt-mirror-native--completion-text '(:minibuffer "a\nb") "a\nb")
-                   "a\nb"))))
+    ;; A one-line prompt (a host that sends no overlay rows) gets the record.
+    (let ((text (tt-mirror-native--completion-text
+                 (list :completion record) "Switch to buffer: sc")))
+      (should (= 1 (funcall count "scratch" text)))
+      (should (= 3 (length (split-string text "\n")))))))
+
+;; The host maps point past Vertico's candidate rows; the cursor belongs at
+;; the end of the input line, and the window must not be scrolled sideways.
+(ert-deftest tt-mirror-native-completion-cursor-on-input-line ()
+  (require 'tt-mirror-native-frame)
+  (let* ((mini (concat "2/2 Switch to buffer: sc\nscratch\n"
+                       (make-string 300 ?x)))
+         (snapshot (list :host-id "h" :frame-id "f1" :minibuffer mini
+                         :minibuffer-active t :minibuffer-selected t
+                         :minibuffer-point (length mini)
+                         :completion (list :ui 'vertico :total 2 :index 0
+                                           :start 0 :candidates nil)))
+         (frame (selected-frame))
+         (window (minibuffer-window frame)))
+    (unwind-protect
+        (progn
+          (tt-mirror-native--draw-minibuffer frame snapshot)
+          (with-current-buffer (window-buffer window)
+            (should (= (line-number-at-pos (window-point window)) 1))
+            (should (= (window-hscroll window) 0))
+            (let ((cursor (seq-find
+                           (lambda (ov) (overlay-get ov 'tt-mirror-minibuffer-cursor))
+                           (overlays-in (point-min) (point-max)))))
+              (should cursor)
+              (should (= (line-number-at-pos (overlay-start cursor)) 1)))))
+      (tt-mirror-native--release-mini-window-size))))
 
 (provide 'test-completion)
 ;;; test-completion.el ends here
