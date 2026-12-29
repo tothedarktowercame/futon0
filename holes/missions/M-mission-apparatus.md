@@ -761,11 +761,19 @@ verdict (added 2026-12-29 16:37Z; Lean: mathlib4 9dba2e4566 and 8a8fc78dac):
   `evidence` splits at its first `:`, so a receipt may contain `:`.
   `instrument` splits at its first `@` and then at its last `#`. `artifact`
   is the revision judged (the reader's `:artifact-revision`).
-- `handed` lists each unit with positive weight once: a hole id for the unit
-  holding that one hole, `return` for the empty unit. Zero weights are left
-  out. Weights are exact non-negative rationals. A unit of several holes
-  cannot be written and is refused. Reading the text back must give the same
-  map the dispatch saw.
+- `handed` lists each unit with positive weight once, and `return` for the
+  empty unit. Zero weights are left out. Weights are exact non-negative
+  rationals. A unit of several squares cannot be written and is refused.
+  Reading the text back must give the same map the dispatch saw.
+- A unit handed down by a plan turn is one square, and is written
+  `<hole id>@<square id>:<weight>` (changed 2026-12-29 21:00Z, claude-67, after
+  claude-75's K54 report). The square id is the sha256 of the counting Fit
+  line without its line terminator, as the catalogue reader computes it. The
+  hole id is written for the human reader and must equal the owner of that
+  square; a disagreement is refused. Two Fit lines on one hole are two units
+  with two entries, and are not summed. An entry splits at its last `:` for
+  the weight and then at its first `@`. An entry with no `@` is a unit named
+  by hole id alone and is read only where no plan turn handed the habit down.
 - Lines are read in file order. A line whose `at` is earlier than the line
   before it is refused.
 - The check that the file is committed runs before dispatch: the working
