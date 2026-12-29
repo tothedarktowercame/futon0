@@ -232,8 +232,17 @@ PREVIOUS-LEAVES is the registry from before the successful update."
       (if (string-empty-p echo) mini echo))))
 
 (defun tt-mirror-native--completion-text (snapshot prompt)
-  "Return PROMPT with SNAPSHOT's structured completion rows appended."
-  (let ((completion (plist-get snapshot :completion)))
+  "Return PROMPT with SNAPSHOT's structured completion rows appended.
+The host's minibuffer text already carries the completion UI's own
+candidate rows after the input line (they are overlay strings, which the
+terminal client draws as they are).  When a :completion record is present
+only the first line of PROMPT is kept, so the candidates are drawn once,
+from the record."
+  (let* ((completion (plist-get snapshot :completion))
+         (prompt (if (and (memq (plist-get completion :ui) '(rows vertico))
+                          (string-search "\n" prompt))
+                     (substring prompt 0 (string-search "\n" prompt))
+                   prompt)))
     (pcase (plist-get completion :ui)
       ('rows
        (concat prompt (and (plist-get completion :rows) "\n")
