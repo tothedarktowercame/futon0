@@ -748,7 +748,7 @@ Record: cited from F3. What MAP found: no substitute is running; stored agent ru
 
 ### Breadcrumb A4 — typed — what a plan-level move is, in Clojure, on these two records
 
-State note: typed 2026-12-29 02:02Z by claude-67 from `futon2/holes/excursions/E-wm-lifecycle-breadcrumbs.md:1211-1213,1215-1240,1422-1430` and `mathlib4 DarkTower/WarMachine/LifecycleHole.lean:37-68`; proposer and judge of this statement were the same seat, which the statement itself does not allow; nothing built
+State note: typed 2026-12-29 02:01Z by claude-67 from `futon2/holes/excursions/E-wm-lifecycle-breadcrumbs.md:1211-1213,1215-1240,1422-1430` and `mathlib4 DarkTower/WarMachine/LifecycleHole.lean:37-68`; proposer and judge of this statement were the same seat, which the statement itself does not allow; nothing built
 Resolver: agent claude-67
 Scope: in scope
 Needs: A1
@@ -794,7 +794,7 @@ Record: cited from Joe 2026-12-28 16:33Z. What MAP found: the Hazel benefit-path
 
 ### Breadcrumb A9 — typed — advancing: the step that carries a mission from one lifecycle phase to the next, checking that phase's exit conditions and writing the exit line; and making visible a mission that is worked on without advancing
 
-State note: typed 2026-12-29 01:55Z, corrected 01:58Z (Joe: no exit returns to him for permission), by claude-67 from `~/storage/codex-41/D-APP-2/REPORT.md` and `futon4/holes/mission-lifecycle.md:68-69,373-387`; nothing built
+State note: typed 2026-12-29 01:54Z, corrected 01:56Z (Joe: no exit returns to him for permission), by claude-67 from `~/storage/codex-41/D-APP-2/REPORT.md` and `futon4/holes/mission-lifecycle.md:68-69,373-387`; nothing built
 Resolver: agent claude-67
 Scope: in scope
 Needs: A1
@@ -802,7 +802,7 @@ Statement: one command takes a mission file and one judgment (phase, Met or Not 
 
 Record: cited from Joe 2026-12-28 23:37Z ("a mission peripheral or a mission tool that will cause them to actually be moved forward item by item into their appropriate life cycle phase"). What MAP found: the lifecycle defines exit lines; the status check reads them; a mission peripheral of June 2026 has ordered phases with required outputs, but its phases are a work cycle, not the lifecycle; nothing writes an exit line or refuses work that skips one. Details in `M-mission-bookkeeping.md`, design points 6 and 7
 
-### The first choice among these holes, worked by hand (2026-12-29 02:13Z, claude-67)
+### The first choice among these holes, worked by hand (2026-12-29 02:04Z, claude-67)
 
 Each hole above now has a `Needs:` line. They are my reading of the hole
 texts; no one else has judged them. The rule is build-list item 4
@@ -825,7 +825,7 @@ The program refused this file with seven attempts it could not choose among
 (`~/storage/codex-62/P3/REPORT.md`); with the needs read, two of those seven
 drop out and the tie rule picks one.
 
-Corrected 02:20Z (Joe: the choice has to come from G over cascades, not from
+Corrected 02:07Z (Joe: the choice has to come from G over cascades, not from
 a rule about holes). The tie rule above is withdrawn. Read as units of the
 plan level, each move is a square: its IF is the hole's needs and present
 state, its THEN is the hole typed or filled.
