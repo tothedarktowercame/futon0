@@ -743,11 +743,12 @@ Scope: in scope
 
 Record: cited from F3. What MAP found: no substitute is running; stored agent rulings are the only other verdicts
 
-### Breadcrumb A4 — untyped — what a plan-level move is, in Clojure, on these two records
+### Breadcrumb A4 — typed — what a plan-level move is, in Clojure, on these two records
 
-State note: untyped
+State note: typed 2026-12-29 02:02Z by claude-67 from `futon2/holes/excursions/E-wm-lifecycle-breadcrumbs.md:1211-1213,1215-1240,1422-1430` and `mathlib4 DarkTower/WarMachine/LifecycleHole.lean:37-68`; proposer and judge of this statement were the same seat, which the statement itself does not allow; nothing built
 Resolver: agent claude-67
 Scope: in scope
+Statement: a plan-level move writes one record to the mission file and is one of three: add a fitted pattern to the cascade; propose a statement for an untyped hole; hand a typed hole down for a fill attempt. A proposed statement says what would be observed when the hole is filled, where, and by whom, and cites the lines of the hole's record and any fitted patterns it is drawn from. A seat other than the proposer gives a verdict, adequate or inadequate, with its reason; the verdict updates the belief that the statement is adequate; at or above the threshold the hole's heading becomes typed and the statement is written under it; below it the hole stays untyped and the proposal, verdict and both seats are kept in the record. A filled hole is not retyped.
 
 Record: cited from F4. What MAP found: no joint operation exists; the pieces are separate
 
