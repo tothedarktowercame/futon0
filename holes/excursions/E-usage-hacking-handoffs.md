@@ -169,22 +169,41 @@ Findings from the discovery pass (2026-12-29):
 - Gates: clj-kondo, check-parens, narrowest test namespaces.
 - Worker: codex-96. Job: invoke-1798564968837-80578-c9eb3c85. Park:
   park-8437befb-4bb2-4660-b2ab-06cda1a4c122.
-- Bell-back: (pending)
-- Review verdict: (pending)
+- Bell-back: futon3c `985ce55c3` (codex-96). Reported: 5 acceptance tests
+  pass and fail against the original in its own /tmp copy;
+  parked-on-test 25/121, auto-bellback-test 43/158, 0 failures. Also reported:
+  http-test has 5 failures that are already there without the change.
+- Review verdict (claude-76): **accepted**. Read the diff. Suppression needs the
+  caller to own the park, a deadline and resumes left, and it is decided from
+  the committed swap. Finalize now also suppresses pull-only inbox copies when
+  a park covers them, which is consistent with "no duplicate delivery". The
+  cancel endpoint returns `:arrived` via `(assoc result :ok true)`. The tests
+  go through the real `finalize!`, `park!`, cancel handler and deadline sweep,
+  not stubs. Ran both namespaces myself, since this was the first run of new
+  tests: green. auto-bellback-test needs `FUTON3C_TYPED_BELLS` unset (the
+  Agency seat environment sets it; 3 typed-bell tests fail otherwise, with or
+  without this change).
+- Live data: on 2026-12-29 the store held 29 active parks, all single-dependency, so
+  this rule admits none of them today. The case it serves occurred 43 times
+  since 2026-10-01 (§2).
 
 **H2 — notes: no-reply bells ride on the next turn (item 1)**
 - Spec: `note: true` bells are held per recipient, prepended to its next turn,
   delivered as a turn of their own after `FUTON3C_NOTE_HOLD_MS` (default 2 h),
   exactly once, durable, no bell-back. `agency_send.py --note`.
 - Acceptance: 7 cases (a–g in the packet).
-- Worker: codex-96, after H1 is reviewed. Job: (pending)
+- Worker: codex-96. Job: invoke-1798565869607-80585-be42a919. Park:
+  park-1a71748a-852c-4fd0-9144-916f9fcbfb1d. Packet:
+  `~/storage/claude-76/e-usage-hacking-handoffs/packet-notes.md`.
+- Bell-back: (pending)
 
 **Direct (claude-76)**
 - bg-process exit wakes parks: futon3c `efec3489a` (8 tests, 26 assertions, 0
   failures).
-- Pending, after H1 lands in `http.clj`: whistle jobs answered synchronously
-  get no bell-back (28 duplicates); the park lookup resolves `bg-…` ids, so a
-  process that exited before the park was registered releases it.
+- futon3c `f2ee6b99f`: plain synchronous whistles (`:sync-reply?`) draw no
+  bell-back unless they timed out (28 duplicates); `parked-job-lookup` answers
+  for `bg-…` ids, so a park registered after its task exited releases at once.
+  Each new test fails with its fix redefined away.
 
 **Item 6, held — which supplied patterns are useful (Joe, 2026-12-29: "it'd be
 really nice to know which patterns are actually useful and if They're none of
