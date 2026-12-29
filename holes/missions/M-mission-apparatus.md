@@ -825,6 +825,25 @@ The program refused this file with seven attempts it could not choose among
 (`~/storage/codex-62/P3/REPORT.md`); with the needs read, two of those seven
 drop out and the tie rule picks one.
 
+Corrected 02:20Z (Joe: the choice has to come from G over cascades, not from
+a rule about holes). The tie rule above is withdrawn. Read as units of the
+plan level, each move is a square: its IF is the hole's needs and present
+state, its THEN is the hole typed or filled.
+
+| Unit | IF | THEN |
+| --- | --- | --- |
+| fill A1 | A1 typed | A1 filled |
+| fill A4 | A4 typed, A1 filled | A4 filled |
+| fill A9 | A9 typed, A1 filled | A9 filled |
+| type A2 | A2 untyped | A2 typed |
+| fill A2 | A2 typed, A1 filled | A2 filled |
+
+A cascade that reaches "A4 filled" or "A9 filled" has to contain "fill A1"
+before them, so any cascade preferred for filling holes starts there. The
+same first move as above, now as a consequence of the cascade's structure.
+The BECAUSE and HOWEVER corners of each square are empty until patterns are
+fitted to the holes' regions (A1, A2, A3).
+
 ## Cascade
 
 First fitting, 2026-12-28 16:21Z, of the file as it stood at futon0 `e2d58bbc`
