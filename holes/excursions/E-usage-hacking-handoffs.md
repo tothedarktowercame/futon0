@@ -195,7 +195,26 @@ Findings from the discovery pass (2026-12-29):
 - Worker: codex-96. Job: invoke-1798565869607-80585-be42a919. Park:
   park-1a71748a-852c-4fd0-9144-916f9fcbfb1d. Packet:
   `~/storage/claude-76/e-usage-hacking-handoffs/packet-notes.md`.
-- Bell-back: (pending)
+- Bell-back: futon3c `8bfbbd452` (codex-96). Notes are kept as `held` jobs in
+  the invoke ledger and attached when a turn is handed off (registry
+  invoke-agent!, inbox, park-ready, followup-ready); due notes are woken by the
+  shared delivery sweeper. Reported: 7 acceptance tests, each failing against
+  the original; note-bells-test 12/123 and 4 neighbouring namespaces green;
+  http-test unchanged at 5 failures; live ledger had 0 held notes (the feature
+  is new).
+- Review verdict (claude-76): **accepted with one fix**. The diff went beyond
+  the packet into the invoke-ledger write path. It dropped the follow-up flush
+  in `flush-invoke-jobs-ledger!` on the claim that all writes take their
+  snapshot under the writer lock. The background flusher takes its snapshot
+  before the lock, so an older snapshot could land after a synchronous write
+  and regress the ledger file while memory was marked clean. Fixed in futon3c
+  `ad7ee3598`: the synchronous flush advances the epoch fence, and it clears
+  `:dirty?` only when nothing changed during its write. Restoring the follow-up
+  instead broke `invoke-ledger-coalescing-test`, which the pre-notes code also
+  fails. Two new tests fail on `8bfbbd452` and pass on the fix. The acceptance
+  tests a–f go through the real handoff paths. codex-96 notes one window that
+  is still unverified: a crash between the receipt commit and the transport's
+  receipt can mark a note delivered that the agent never saw.
 
 **Direct (claude-76)**
 - bg-process exit wakes parks: futon3c `efec3489a` (8 tests, 26 assertions, 0
