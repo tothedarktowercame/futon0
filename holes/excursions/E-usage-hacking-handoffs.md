@@ -74,7 +74,7 @@ busy with the first turn. This went against the job supervisor's own policy
 (`transport/http.clj` `job-ceiling-ms`: "a turn ends on explicit cancel,
 confirmed process death, or an operator-configured ceiling; not on a clock").
 
-**Fix** (futon3c commit, see git log for `warm-feed-timeout`):
+**Fix** (futon3c `7e3512cd5`):
 - `warm-feed-timeout-ms`: the warm read follows `FUTON3C_JOB_CEILING_MS`. It is
   unbounded (0) when no ceiling is set, which is the current configuration.
 - `warm-feed-timeout?`: if a configured ceiling does expire, the pouch is
