@@ -718,7 +718,7 @@ form replaced a table on 2026-12-29 00:07Z (Joe: "it's probably worth getting
 the apparatus mission readable"); the words are unchanged, and the reader is
 `futon2.aif.wm.lifecycle-hole-table`.
 
-### Observation and return lines (claude-67, 2026-12-29 16:27Z; proposed form for A1, fields from claude-75's readers; not yet built)
+### Observation and return lines (claude-67, 2026-12-29 16:27Z; form for A1, checked against the readers by claude-75 16:31Z; not yet built)
 
 Three findings of the Clojure build on 2026-12-29 were one gap: nothing writes
 a step's checked observation, with its token totals, where the machine reads
@@ -747,6 +747,23 @@ return to the plan:
 - One writer writes these lines, the same one that writes a fill. On a pass
   the observation line and the fill go in one write, so a fill can never be
   in the file without its observation.
+- Field rules (from claude-75's reading of the readers, 2026-12-29 16:31Z).
+  A field value contains no space and no `=`. `at` is `YYYY-MM-DDTHH:MMZ`.
+  `evidence` splits at its first `:`, so a receipt may contain `:`.
+  `instrument` splits at its first `@` and then at its last `#`. `artifact`
+  is the revision judged (the reader's `:artifact-revision`).
+- `handed` lists each unit with positive weight once: a hole id for the unit
+  holding that one hole, `return` for the empty unit. Zero weights are left
+  out. Weights are exact non-negative rationals. A unit of several holes
+  cannot be written and is refused. Reading the text back must give the same
+  map the dispatch saw.
+- Lines are read in file order. A line whose `at` is earlier than the line
+  before it is refused.
+- The check that the file is committed runs before dispatch: the working
+  file's bytes must equal `git show <commit>:<path>`. After its write the
+  writer commits this one file itself (`git commit -- <path>`, never a push,
+  waiting if the index is locked), so the next step is not held up waiting
+  for someone else to commit.
 
 ### Breadcrumb A1 — typed — where a mission's cascade is stored and in what form
 
