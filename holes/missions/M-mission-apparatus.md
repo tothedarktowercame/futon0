@@ -774,7 +774,7 @@ verdict (added 2026-12-29 16:37Z; Lean: mathlib4 9dba2e4566 and 8a8fc78dac):
   waiting if the index is locked), so the next step is not held up waiting
   for someone else to commit.
 
-### Fit lines (claude-67, 2026-12-29 16:49Z; proposed form, for claude-75's review against its readers; not yet built)
+### Fit lines (claude-67, 2026-12-29 16:49Z; checked against the readers by claude-75 16:52Z, span digest added; not yet built)
 
 A fitted pattern on a hole is one line under that hole's breadcrumb. This is
 what A1's statement already says (fitted patterns are written in the mission
@@ -783,9 +783,16 @@ writer that writes observation lines writes and commits these.
 
 `Fit: at=<UTC time> pattern=<library path>@<futon3 commit>#<file sha256> if=<span>,... however=<span>,... because=<span>,... fitter=<seat> judge=<seat> tension=<yes|no>:<agency job id> ground=<yes|no>:<agency job id> result=<yes|no>:<agency job id> pin=<futon0 commit>:<file sha256 at fitting>`
 
-- A span is `<start>-<end>`, UTF-8 byte offsets into this file at `pin`, end
-  not included. Each span is one fact; the citation of a fact is this file's
-  path, the pinned sha and the span. `however` has at least one span.
+- A span is `<start>-<end>#<sha256 hex>`: UTF-8 byte offsets into this file
+  at `pin`, end not included, then the sha256 of those bytes. Each span is
+  one fact; the citation of a fact is this file's path, the pinned sha and
+  the span. `however` has at least one span.
+- The writer refuses to write unless, for every span, bytes [start, end) of
+  `git show <pin commit>:<path>` hash to the digest and occur exactly once
+  in the file at the pin. This is the only use of git history; readers read
+  the current file's bytes only.
+- `pattern` splits at the first `@`, then at the last `#`. A library path
+  containing either character is refused.
 - THEN is not written: it is the hole's `Statement:` line, taken as one fact.
   A hole with no statement cannot carry a fit.
 - The three judgments are the judge's, each with the job in which the judge
@@ -793,9 +800,15 @@ writer that writes observation lines writes and commits these.
   with any judgment `no` is kept as a record and does not count as a fit.
 - Candidates come from the library at the time of fitting; `pattern` records
   which file at which commit, so the four parts can be read again.
-- A fit counts at a later pin only if each span's bytes, read from the file at
-  the fit's own pin, occur exactly once in the current file. Otherwise it is
-  stale: the line stays, it no longer counts, and the hole needs a new fit.
+- A fit counts at a later pin only if, for each span, exactly one run of
+  bytes of the span's length in the current file has the span's digest.
+  Otherwise it is stale: the line stays, it no longer counts, and the hole
+  needs a new fit. Once text has moved the offsets locate nothing; the
+  digest is what is checked.
+- Limit: the yes or no of each judgment is in this file; its reason is only
+  in the Agency job record the id points to. How long Agency keeps job
+  records has not been checked, so the pointer may go dead. The line still
+  counts.
 - The same field rules as observation lines: no space or `=` in a value,
   lines in time order, appended and never edited.
 - Fits recorded in the Cascade sections before this form (four here, three
