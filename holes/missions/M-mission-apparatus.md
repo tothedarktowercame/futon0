@@ -709,17 +709,87 @@ What the apparatus does (proposed):
 
 ## Breadcrumbs
 
-| # | hole | state | cited from | what MAP found |
-|---|---|---|---|---|
-| A1 | where a mission's cascade is stored and in what form | typed and partly filled 2026-12-29 00:03Z: holes are read from the mission file (futon2 `6897bc2fd`); fitted patterns and the store are not yet | F1 | two precedents: sealed occurrence-square files; pattern hyperedges in substrate-2. Neither is a mission-level cascade with a version. |
-| A2 | the reader's quote check, run on a mission section instead of a turn | untyped | F2 | works on turns; needs its source changed from turn ids to mission path, digest and spans |
-| A3 | who or what judges a fit while the platform reader is down | untyped | F3 | no substitute is running; stored agent rulings are the only other verdicts |
-| A4 | what a plan-level move is, in Clojure, on these two records | untyped | F4 | no joint operation exists; the pieces are separate |
-| A5 | how a part-worked mission's existing phases become its starting records | set aside: no work on old missions (Joe 2026-12-28 23:50Z) | F5 | inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order |
-| A6 | what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data | untyped | Joe 2026-12-28 16:10Z | a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read) |
-| A7 | the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape | untyped | Joe 2026-12-28 16:26Z | the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it |
-| A8 | the probe: after delivery, whether each anticipated benefit was observed, confirmed by its holder and reviewed for harm, and what unanticipated benefit appeared | out of scope: a separate mission, not yet written (Joe 16:38Z) | Joe 2026-12-28 16:33Z | the Hazel benefit-path fixture has the three stages; no mission has been probed; Joe 16:36Z: it is part of DOCUMENT, which stays open to dated additions after the mission closes |
-| A9 | advancing: the step that carries a mission from one lifecycle phase to the next, checking that phase's exit conditions and writing the exit line; and making visible a mission that is worked on without advancing | untyped | Joe 2026-12-28 23:37Z ("a mission peripheral or a mission tool that will cause them to actually be moved forward item by item into their appropriate life cycle phase") | the lifecycle defines exit lines; the status check reads them; a mission peripheral of June 2026 has ordered phases with required outputs, but its phases are a work cycle, not the lifecycle; nothing writes an exit line or refuses work that skips one. Details in `M-mission-bookkeeping.md`, design points 6 and 7 |
+One heading per hole: `### Breadcrumb <id> — <state> — <name>`, the state one of
+untyped, typed, filled (the three typing states of the Lean `HoleTyping`).
+Beneath it, labelled lines: `Resolver:` (operator, or agent and a name),
+`Scope:` (in scope, or set aside), and `Statement:`, which is present exactly
+when the hole is typed or filled. `Record:` holds what was written before. This
+form replaced a table on 2026-12-29 00:07Z (Joe: "it's probably worth getting
+the apparatus mission readable"); the words are unchanged, and the reader is
+`futon2.aif.wm.lifecycle-hole-table`.
+
+### Breadcrumb A1 — typed — where a mission's cascade is stored and in what form
+
+State note: typed and partly filled 2026-12-29 00:03Z: holes are read from the mission file (futon2 `6897bc2fd`); fitted patterns and the store are not yet
+Resolver: agent claude-67
+Scope: in scope
+Statement: a mission's holes and its fitted patterns are written in the mission file in a form a program reads; the watcher that already ingests the file carries them to the store; nothing else is written by hand.
+
+Record: cited from F1. What MAP found: two precedents: sealed occurrence-square files; pattern hyperedges in substrate-2. Neither is a mission-level cascade with a version.
+
+### Breadcrumb A2 — untyped — the reader's quote check, run on a mission section instead of a turn
+
+State note: untyped
+Resolver: agent claude-67
+Scope: in scope
+
+Record: cited from F2. What MAP found: works on turns; needs its source changed from turn ids to mission path, digest and spans
+
+### Breadcrumb A3 — untyped — who or what judges a fit while the platform reader is down
+
+State note: untyped
+Resolver: agent claude-67
+Scope: in scope
+
+Record: cited from F3. What MAP found: no substitute is running; stored agent rulings are the only other verdicts
+
+### Breadcrumb A4 — untyped — what a plan-level move is, in Clojure, on these two records
+
+State note: untyped
+Resolver: agent claude-67
+Scope: in scope
+
+Record: cited from F4. What MAP found: no joint operation exists; the pieces are separate
+
+### Breadcrumb A5 — untyped — how a part-worked mission's existing phases become its starting records
+
+State note: set aside: no work on old missions (Joe 2026-12-28 23:50Z)
+Resolver: operator
+Scope: set aside (no work on old missions; Joe 2026-12-28 23:50Z)
+
+Record: cited from F5. What MAP found: inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order
+
+### Breadcrumb A6 — untyped — what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data
+
+State note: untyped
+Resolver: agent claude-67
+Scope: in scope
+
+Record: cited from Joe 2026-12-28 16:10Z. What MAP found: a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read)
+
+### Breadcrumb A7 — untyped — the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape
+
+State note: untyped
+Resolver: agent claude-67
+Scope: in scope
+
+Record: cited from Joe 2026-12-28 16:26Z. What MAP found: the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it
+
+### Breadcrumb A8 — untyped — the probe: after delivery, whether each anticipated benefit was observed, confirmed by its holder and reviewed for harm, and what unanticipated benefit appeared
+
+State note: out of scope: a separate mission, not yet written (Joe 16:38Z)
+Resolver: operator
+Scope: set aside for a separate mission, M-benefit-probing (Joe 2026-12-28 16:38Z)
+
+Record: cited from Joe 2026-12-28 16:33Z. What MAP found: the Hazel benefit-path fixture has the three stages; no mission has been probed; Joe 16:36Z: it is part of DOCUMENT, which stays open to dated additions after the mission closes
+
+### Breadcrumb A9 — untyped — advancing: the step that carries a mission from one lifecycle phase to the next, checking that phase's exit conditions and writing the exit line; and making visible a mission that is worked on without advancing
+
+State note: untyped
+Resolver: agent claude-67
+Scope: in scope
+
+Record: cited from Joe 2026-12-28 23:37Z ("a mission peripheral or a mission tool that will cause them to actually be moved forward item by item into their appropriate life cycle phase"). What MAP found: the lifecycle defines exit lines; the status check reads them; a mission peripheral of June 2026 has ordered phases with required outputs, but its phases are a work cycle, not the lifecycle; nothing writes an exit line or refuses work that skips one. Details in `M-mission-bookkeeping.md`, design points 6 and 7
 
 ## Cascade
 
