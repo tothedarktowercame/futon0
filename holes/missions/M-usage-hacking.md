@@ -9,6 +9,7 @@
 - `futon0/contrib/stack-hud.el` — operational display and APM formal-proof burndown
 - `futon3c/scripts/apm_formal_zai_cron.py` — current conservative Zai quota gate
 - `futon3c/.state/apm-formal-zai/formal-progress.jsonl` — formal-proof outcome history
+- `holes/excursions/E-usage-hacking-handoffs.md` — repeat wakes and bell-backs (opened 2026-12-29)
 
 ## 1. Motivation
 

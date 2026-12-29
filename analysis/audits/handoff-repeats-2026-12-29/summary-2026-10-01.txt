@@ -1,0 +1,16 @@
+files 123 inbound turns 19500 cost $20021
+  bell                     6589 $   11117  55.5%
+  park-resume              5086 $    3952  19.7%
+  emacs-repl               2253 $    2867  14.3%
+  auto-bellback            4158 $    1401   7.0%
+  park-resume-deadline     1121 $     449   2.2%
+  work-orders               172 $     156   0.8%
+  whistle                    85 $      67   0.3%
+  emacs-claude-repl          36 $      13   0.1%
+flags (overlap allowed):
+  same-body-again                         269 $     580   2.9%
+  same-edge-again                         120 $     352   1.8%
+  says-no-reply-needed                    508 $     197   1.0%
+  resume-all-deps-already-delivered        43 $      21   0.1%
+  bellback-of-whistle                      28 $      11   0.1%
+any flag 844 $809
