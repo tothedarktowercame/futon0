@@ -243,3 +243,49 @@ after the other usage-related items are done")**
   irrelevant; whether "applied" changed what the turn did (the reason clause),
   or whether the pattern merely fit; which patterns keep being supplied and
   rejected, and are candidates for a retrieval or pattern-text fix.
+
+### Item 6, first pass (2026-12-29, after H1/H2 landed)
+
+**Two existing owners; this item adds to them and builds nothing in parallel.**
+futon3c `holes/missions/M-pattern-donkey.md` (per-frame pick, show and use
+loop, built) and `holes/excursions/E-pattern-monkey.md` (board, threshold
+proposals and a gated application step; codex-78 built, claude-67 reviewed;
+Joe approved the thresholds 2026-12-20). There is also claude-67's X-RUL-1
+(2026-12-28): rulings searchable by situation, at
+`~/storage/codex-57/X-RUL-1/SUMMARY.md`.
+
+**Measured, from turn records** (`~/.emacs-graph/session-turn-analysis`,
+`pattern_use` with source `line`, 2026-12-07 → 12-29): 1,548 answers, 521
+distinct patterns. Applied 637, adapted 523, rejected 344 (22%), obvious 44
+(3%). Rejection rate by pick source: 驴/m40 17% (n 472), embedding 22% (n 661),
+驴/previous-round 28% (n 415). Most often rejected (shown ≥ 4 times):
+`operator/bare-continue-signal` 10 of 14, `vsatlatarium/cached-layout-computation`
+6 of 8, `problems/exotype-encoding-programme` 4 of 4. The 12-20 board: the
+retrieval score barely separates the two groups (mean 0.41 for none or
+scope-rejected, 0.45 for applied or adapted). Operator-message length
+separates them more (242 vs 350 characters).
+
+**What looks wrong.**
+1. "Applied" is probably over-claimed. "Obvious" ("you would have done the
+   same without it") is 3%, and only 72 of 637 applied reasons contain a
+   change word ("changed", "instead of", "decided", ...). Most restate what was
+   done in the pattern's own terms. X-RUL-1's leave-one-out check also notes
+   that it tests retrieval of the historical ruling, not whether that ruling
+   was right.
+2. Proposals are written but nothing applies them. The nine threshold
+   proposals of 2026-12-20 (7 text rewrites, 1 selection fault, 1 offer-zero
+   rule for `inbox-zero/*`) have no adjudication. The board and proposals were
+   run once by hand (scripts hardcode 12-20 output paths). E-pattern-monkey
+   keeps automatic application off until a replay result exists; manual,
+   receipted application is allowed by its protocol.
+3. Short operator turns (approvals, fragments) draw rejected picks, as in pilot
+   rows 42–44 and the board's length split. That is a candidate offer rule:
+   show no block below some length.
+
+**Proposed next steps (for Joe):** (a) rerun the board and proposals on data up
+to today; (b) apply the open text-rewrite proposals by hand, one pattern per
+packet, compare-and-swap on the shown sha, with a receipt; (c) test an offer
+rule for short turns on the board data before turning it on; (d) ask in the
+reply line what the agent did differently, and record "obvious" when nothing
+was. Coordinate with claude-67 before (a)–(c), because X-RUL-1 and the board
+are claude-67's.
