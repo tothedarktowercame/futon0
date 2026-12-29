@@ -786,7 +786,20 @@ writer that writes observation lines writes and commits these.
 - A span is `<start>-<end>#<sha256 hex>`: UTF-8 byte offsets into this file
   at `pin`, end not included, then the sha256 of those bytes. Each span is
   one fact; the citation of a fact is this file's path, the pinned sha and
-  the span. `however` has at least one span.
+  the span. `if`, `however` and `because` each have at least one span.
+  (Lean's `HoleFit` admits an empty IF or BECAUSE; this form is stricter,
+  following Joe 2026-12-29: the other elements of the pattern are matched
+  in the existing context, and it is tension with ground that yields the
+  result. A square with nothing cited for a part is not written.)
+- The hole's Statement span is the text after `Statement: ` up to, not
+  including, the newline. A line is refused if any of its spans overlaps
+  the Statement span of the hole it sits under: the want is not an input.
+- A hole cannot carry a fit while its want is already held: the hole is
+  filled and in scope, or some resolved span cited by any `Fit:` line in
+  this file (judged yes or no) is exactly its Statement span. Stale lines
+  cite nothing.
+- The reader checks that cited passages exist, not that they are true;
+  that rests on the judge's three judgments.
 - The writer refuses to write unless, for every span, bytes [start, end) of
   `git show <pin commit>:<path>` hash to the digest and occur exactly once
   in the file at the pin. This is the only use of git history; readers read
