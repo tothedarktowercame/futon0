@@ -128,7 +128,8 @@
         (progn
           (tt-mirror-native--draw-minibuffer frame (funcall snap "sent 76 words"))
           (with-current-buffer (window-buffer window)
-            (should (equal face-remapping-alist '((default :height 2.0))))
+            (should (equal face-remapping-alist
+                           '((default :height 2.0 :foreground "#2ec4b6"))))
             (should-not truncate-lines))
           (tt-mirror-native--draw-minibuffer frame (funcall snap "one\ntwo"))
           (with-current-buffer (window-buffer window)

@@ -313,6 +313,19 @@ lines, and the phone's own shorter messages then sat in a tall empty
 area (phone2, 2026-12-29)."
   :type 'integer)
 
+(defcustom tt-mirror-native-minibuffer-foreground "#2ec4b6"
+  "Colour of a large one-line message, or nil for the frame's own.
+Joe, 2026-12-29: teal or ocean green, \"so that it's visually distinct
+from the buttons below\".  Text the host sent with a colour of its own
+keeps that colour."
+  :type '(choice (const nil) color))
+
+(defun tt-mirror-native--mini-face ()
+  "The face attributes of a large one-line message."
+  (append (list :height tt-mirror-native-minibuffer-scale)
+          (and tt-mirror-native-minibuffer-foreground
+               (list :foreground tt-mirror-native-minibuffer-foreground))))
+
 (defvar tt-mirror-native--echo-remaps nil
   "Alist (BUFFER . COOKIE) of the face remaps put on the echo area buffers.")
 
@@ -327,8 +340,8 @@ area (phone2, 2026-12-29)."
     (dolist (name '(" *Echo Area 0*" " *Echo Area 1*"))
       (with-current-buffer (get-buffer-create name)
         (push (cons (current-buffer)
-                    (face-remap-add-relative
-                     'default :height tt-mirror-native-minibuffer-scale))
+                    (apply #'face-remap-add-relative
+                           'default (tt-mirror-native--mini-face)))
               tt-mirror-native--echo-remaps)))))
 
 (defun tt-mirror-native--mini-scale (text)
@@ -410,7 +423,8 @@ SCALE frame lines tall."
         ;; A single line is drawn large and wrapped; a list stays truncated.
         (setq-local truncate-lines (= scale 1.0) cursor-type nil
                     face-remapping-alist
-                    (and (> scale 1.0) `((default :height ,scale))))
+                    (and (> scale 1.0)
+                         `((default ,@(tt-mirror-native--mini-face)))))
         (setq buffer-read-only t)))
     (set-window-buffer window buffer)
     (with-current-buffer buffer
