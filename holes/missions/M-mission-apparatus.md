@@ -847,6 +847,16 @@ same first move as above, now as a consequence of the cascade's structure.
 The BECAUSE and HOWEVER corners of each square are empty until patterns are
 fitted to the holes' regions (A1, A2, A3).
 
+Not settled (Joe, 2026-12-29: "the commitment that the needs align with IF
+and THEN and that HOWEVER comes from somewhere else is not a commitment that
+I've specified, so I'd like to review that before we firm it up any
+further"). The table above is one proposed reading. A second, with the nine
+holes laid out from their own records (what exists, what is missing,
+statement; no hole states a ground), is on
+`wip/aif-three-layers.html`, section "The nine holes of the apparatus
+mission, read as squares". No packet is to be cut from either reading until
+Joe has reviewed them.
+
 ## Cascade
 
 First fitting, 2026-12-28 16:21Z, of the file as it stood at futon0 `e2d58bbc`
