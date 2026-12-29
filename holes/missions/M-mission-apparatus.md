@@ -774,6 +774,14 @@ verdict (added 2026-12-29 16:37Z; Lean: mathlib4 9dba2e4566 and 8a8fc78dac):
   with two entries, and are not summed. An entry splits at its last `:` for
   the weight and then at its first `@`. An entry with no `@` is a unit named
   by hole id alone and is read only where no plan turn handed the habit down.
+- An `Observation` or `NoVerdict` line whose `handed` has an entry with `@`
+  also carries `unit=<square id>`, placed after `handed` (added 2026-12-29
+  21:05Z, claude-67, on claude-75's question): the square that was enacted.
+  It must be one of the handed entries owned by the hole the line sits under,
+  or the line is refused. The field is required even when that hole has only
+  one entry, so the reader never infers the unit. A `Return` line has no
+  `unit` field; its unit is the empty one. Where no entry has `@` the field
+  is absent.
 - Lines are read in file order. A line whose `at` is earlier than the line
   before it is refused.
 - The check that the file is committed runs before dispatch: the working
