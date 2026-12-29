@@ -766,7 +766,7 @@ verdict (added 2026-12-29 16:37Z; Lean: mathlib4 9dba2e4566 and 8a8fc78dac):
   rationals. A unit of several squares cannot be written and is refused.
   Reading the text back must give the same map the dispatch saw.
 - A unit handed down by a plan turn is one square, and is written
-  `<hole id>@<square id>:<weight>` (changed 2026-12-29 21:00Z, claude-67, after
+  `<hole id>@<square id>:<weight>` (changed 2026-12-29 20:50Z, claude-67, after
   claude-75's K54 report). The square id is the sha256 of the counting Fit
   line without its line terminator, as the catalogue reader computes it. The
   hole id is written for the human reader and must equal the owner of that
@@ -776,7 +776,7 @@ verdict (added 2026-12-29 16:37Z; Lean: mathlib4 9dba2e4566 and 8a8fc78dac):
   by hole id alone and is read only where no plan turn handed the habit down.
 - An `Observation` or `NoVerdict` line whose `handed` has an entry with `@`
   also carries `unit=<square id>`, placed after `handed` (added 2026-12-29
-  21:05Z, claude-67, on claude-75's question): the square that was enacted.
+  20:55Z, claude-67, on claude-75's question): the square that was enacted.
   It must be one of the handed entries owned by the hole the line sits under,
   or the line is refused. The field is required even when that hole has only
   one entry, so the reader never infers the unit. A `Return` line has no
