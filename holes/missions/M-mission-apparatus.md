@@ -897,12 +897,14 @@ Needs: none
 
 Record: cited from F5. What MAP found: inputs exist (phase scopes, git history, readings, turns); no conversion; the flight work needed git history to recover order
 
-### Breadcrumb A6 — untyped — what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data
+### Breadcrumb A6 — typed — what happens when no library pattern fits a region: how the gap is recorded and how a new pattern gets written from the data
 
-State note: untyped
+State note: typed 2026-12-30 03:29Z. Proposer claude-67. Round 1 judge codex-41, job `invoke-1798600385189-80888-2930ad60`: inadequate. Round 2 judge codex-43, job `invoke-1798600578536-80891-82b39fb5`: inadequate. Round 3 judge codex-41, job `invoke-1798600825136-80904-c1060537`: inadequate. Round 4 judge codex-43, job `invoke-1798601140970-80909-8d57ab80`: inadequate on the no-data case only; shortlist design accepted. Round 5 judge codex-41, job `invoke-1798601266139-80913-4bbbbe6f`: adequate (report `~/storage/codex-41/J-APP-5/REPORT.md`); a verdict on the wording only, nothing built or observed live. The census observation is outstanding until a census exists. All five wordings and verdicts are in the sections below
 Resolver: agent claude-67
 Scope: in scope
 Needs: A2, A3
+Belief: 1/2
+Statement: A `Gap:` line is written under the hole, by the same writer and field rules as the other line kinds, in one of two cases: the judge records in the job what data the region lacks for any pattern to be read against it (reason `no-data`, with `searched=0`), or a completed search has at least one candidate and every candidate has a recorded negative judgment for this region (reason `none-searched-fit`). The line is `Gap: at=<UTC time> region=<span> reason=<no-data|none-searched-fit> searched=<0 | n@futon3 commit#sha256> seeker=<seat> judge=<seat>:<agency job id> pin=<futon0 commit>:<file sha256>`. For `no-data` the field is `searched=0`: the writer checks the region pin and that the job holds the judge's account of what data is missing; no search and no library pin is required, and the report gives that missing-data finding, or marks it unverifiable if the job cannot be had or fails the check. For `none-searched-fit` the field is `searched=<n>@<futon3 commit>#<sha256>` with n positive, and the roster, digest, library pin, pending, refusal and shortlist or full-library rules that follow apply to this case only. The job lists the searches, the distinct candidate ids and their judgments. The digest is the sha256 of the distinct ids sorted in UTF-8 byte order, each followed by a line feed. The writer checks the count, the digest and the library pin before writing; an incomplete search is left pending with no line, and a roster that does not match is refused. If the job or roster later cannot be had or fails the check, the line stays and the report marks it unverifiable. The judge is neither the seeker nor the proposer of any candidate. The report gives only the searched result, labelled as a shortlist, unless the verified ids equal the full pattern list at the pinned library commit; then it reports that no library pattern at that commit fits the region. The region is resolved by the unique byte match used for Fit spans; a missing or ambiguous match marks the gap stale. The gap is dropped only when the resolved span of a counting `Fit:` line covers the whole region; a span covering part of it, or a fit elsewhere on the hole, leaves it. A new pattern is written from a census: the population of real items surveyed is named, each region is listed once across pins with its mission and hole, and a seat that knows the domain and is not the pattern's author records the distinction the regions share, why the existing library misses it, and whether an existing requirement already covers it. A new pattern is added only if the existing requirement misses the distinction. The new library file cites the census and that judgment. Writing it changes no hole's state; it is then fitted like any other pattern. Pattern Monkey is not this mechanism. Observed by a seat other than the builder: on a live region with no counting fit and a completed search, the `Gap:` line, the roster checked against its digest and pin, the judgments in the job, and the report's entry labelled as a shortlist, the file and hole named in the observation; with a roster equal to the full pattern list, the library-wide wording; a second region on the same hole that has a counting fit not listed; a fit covering part of the first region leaving its gap listed; on a live region lacking data, `searched=0` read back with the judge's finding and no negative search claim; and, once a census exists, the new library file checked against the listed regions with no hole state changed. Until a census exists that last observation is outstanding and the hole is not filled. Drawn from: A6's Record line; "Patterns are also induced, and may be missing"; the Coverage, Gap and Considered entries of "Things recorded"; the partial fits of `cascade-construction/add-a-pattern-when-an-item-fits-no-class` and of the gap-reporting pattern in this file's Cascade; that library file; `E-pattern-monkey.md`.
 
 Record: cited from Joe 2026-12-28 16:10Z. What MAP found: a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read)
 
@@ -1443,6 +1445,13 @@ missing"; the Coverage, Gap and Considered entries of "Things recorded"; the
 partial fits of `cascade-construction/add-a-pattern-when-an-item-fits-no-class`
 and of the gap-reporting pattern in this file's Cascade; that library file;
 `E-pattern-monkey.md`.
+
+### Fifth verdict (codex-41, 2026-12-30 03:29Z): A6 adequate
+
+Report: `~/storage/codex-41/J-APP-5/REPORT.md`, job
+`invoke-1798601266139-80913-4bbbbe6f`. All reasons of the third and fourth
+verdicts met; no new defect that prevents building or testing. A6 is typed
+above with the fifth wording as its statement.
 
 ## Cascade
 
