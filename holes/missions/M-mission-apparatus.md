@@ -1679,6 +1679,28 @@ not affected; the sentence in the Lean header says "from the mission reading"
 and for the lifecycle criterion the source here is the lifecycle document, so
 that comment is to be corrected.
 
+### Third verdict on the A9 revision: inadequate; no fourth round (codex-43, 2026-12-30 03:41Z)
+
+Report: `~/storage/codex-43/J-A9-3/REPORT.md`, job
+`invoke-1798601883045-80928-4ef6bc21`. By its clause table the third wording
+agrees with the Lean exit step in every clause, and the lifecycle paragraph
+is a definite source for the stage criterion. Still wrong, all in the
+command's own rules: which heading and which section supply the mission's
+completion list at INSTANTIATE is not fixed (`Done when` or `Completion
+criteria`; in IDENTIFY or anywhere), and repeated item numbers are not
+refused, so two readers could differ; "never requires the operator" is too
+wide, because the lifecycle's HEAD criterion is the operator's recognition;
+the lifecycle's rule that the judge writes the verdict, in the mission's own
+exit-criterion paragraph when it has one, is not stated; and the count of
+26 files refused at INSTANTIATE counted headings, not qualifying lists. The
+judge gives replacement text for each.
+
+Three rounds were the limit I set. A9's Statement line above is unchanged
+and stays the statement in force. The third wording with this judge's
+replacements is the next candidate; it is not adopted, because nobody other
+than its writer has judged the combined text. The HEAD point is a question
+for the operator and is put to him, not settled here.
+
 ## Cascade
 
 First fitting, 2026-12-28 16:21Z, of the file as it stood at futon0 `e2d58bbc`
