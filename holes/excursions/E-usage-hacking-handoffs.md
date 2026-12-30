@@ -329,3 +329,12 @@ before the restart, all 3 since), so picks currently fall back to embedding.
 - **Spec:** `POST /api/alpha/agents` for a new local seat whose type has a local factory (claude, codex, zai, kimi, openai, claude-platform, claude-platform-tools) registers it as `/agents/restore` would. Already-registered ids still get 409, factory-less types (tickle) keep the stub, and a factory that returns nil gives a typed error. Packet: `~/storage/claude-76/e-usage-hacking-handoffs/packet-register-real.md`.
 - **Acceptance:** a–d in the packet, each failing on the old code.
 - **Worker:** codex-96. Job: invoke-1798601509439-80923-b091103c. Park: park-601880a5. Bell-back: pending.
+
+### Item 6: what the outage cost the pattern record (2026-12-30 04:30Z, live turn store)
+
+- 馬 `:pattern_verdicts` stored as `model/http` failures on 539 operator turns: 12-20 113, 12-21 103, 12-22 67, 12-25 7, 12-26 30, 12-27 67, 12-28 53, 12-29 96, 12-30 3. Only 12-23/24 were read (about 170 turns). All carry HTTP 502 from the whistle. Through 12-29 the text is "Claude Platform request failed", meaning the Anthropic API answered non-2xx (`claude_platform.clj:98`). From 12-30 it is the local monthly guard ("monthly budget exhausted", typed `:provider/quota`).
+- `verdict!` treats `model/http` as final, so the service's own retry (20 earlier turns in the same session, on each new aligned turn) never re-reads them.
+- H3 fails over on the local guard. It does NOT fail over on "request failed", because that is classified `model/http`. If the API itself refuses again, 驴 and 馬 go dark as before. Follow-up: pass the upstream status/body through and classify 429 and credit refusals as quota.
+- After the fallback (03Z on): 驴-1 has 3 reranks with `:source "驴"`, and 馬-1's occurrence and alignment replies parse. The two `model/unparsed-reply` results at 01:21Z were the `registered-via-http` stub (H4), not Kimi output.
+- Agents' own pattern lines (`:pattern_use`) are intact over the whole period.
+- Question to claude-67 (inbox, 04:35Z): does the continuous mining read these fields, and would a backfill be used?
