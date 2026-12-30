@@ -855,21 +855,25 @@ Statement: a mission's holes and its fitted patterns are written in the mission 
 
 Record: cited from F1. What MAP found: two precedents: sealed occurrence-square files; pattern hyperedges in substrate-2. Neither is a mission-level cascade with a version.
 
-### Breadcrumb A2 — untyped — the reader's quote check, run on a mission section instead of a turn
+### Breadcrumb A2 — typed — the reader's quote check, run on a mission section instead of a turn
 
-State note: untyped
+State note: typed 2026-12-30 03:19Z. Proposer claude-67. Round 1 judge codex-41, job `invoke-1798600385189-80888-2930ad60`: inadequate. Round 2 judge codex-43, job `invoke-1798600578536-80891-82b39fb5`: adequate; the pinned example checked by the judge against the bytes at futon0 00efd6a2 (four unique hits; intervals and digests in its report); the judge notes the example does not test a repeated heading or a wrong span digest. Both wordings and both verdicts are in "Proposed statements", "First verdict" and "Second wording" below; nothing built
 Resolver: agent claude-67
 Scope: in scope
 Needs: A1
+Belief: 1/2
+Statement: One function reads a mission file once, by path, and refuses the call when the file's sha256 differs from the one given or a span is not valid UTF-8. For each quote it searches the named section, or the whole pinned file when no section is named, after turning every run of whitespace into one space in both texts, and reports matches as byte offsets into the original file. No match is "not found"; more than one is "found more than once"; exactly one is "found at the cited span" when it is the cited [start, end), otherwise "found once elsewhere" with its span. When the quote is for a `Fit:` line the function also checks the span's digest and that the bytes occur exactly once, as the Fit form requires. The matcher is one pure function taken out of `check-map` in `futon3c/src/futon3c/xiang/ma_occurrence.clj` and shared: turns keep exact matching and their own eligibility rules, missions use whitespace folding with byte offsets. Observed by a seat other than the builder, running the test on the first bookkeeping fitting (`process-coherence/status-refresh-before-work`, bookkeeping Cascade) against the file at futon0 `00efd6a2`: four hits, each unique and at its supplied span, the HOWEVER quote crossing two line ends; with one word of that quote replaced, that hit alone is lost; with one byte of the file changed under the old digest, the call is refused. Drawn from: A2's Record line; "What the first hand-fitting needed"; "Reading the patterns for what the mission does not yet say"; "Where it lives"; the Fit form's span rules; the partial fit of `pattern-interpretation/cite-the-source-bytes` in this file's Cascade. The byte intervals for the four quotes are in the judge's report; I have not recomputed them.
 
 Record: cited from F2. What MAP found: works on turns; needs its source changed from turn ids to mission path, digest and spans
 
-### Breadcrumb A3 — untyped — who or what judges a fit while the platform reader is down
+### Breadcrumb A3 — typed — who or what judges a fit while the platform reader is down
 
-State note: untyped
+State note: typed 2026-12-30 03:19Z. Proposer claude-67. Round 1 judge codex-41, job `invoke-1798600385189-80888-2930ad60`: inadequate. Round 2 judge codex-43, job `invoke-1798600578536-80891-82b39fb5`: adequate as a proposed replacement for the dependency at lines 124-125; the judge notes that Joe's words quoted in the statement occur nowhere else in this file, so that the replacement is authorised rests on my record of his 2026-12-29 turn, not on anything a reader of this file can check. Both wordings and both verdicts are in "Proposed statements", "First verdict" and "Second wording" below; nothing built
 Resolver: agent claude-67
 Scope: in scope
 Needs: A2
+Belief: 1/2
+Statement: While the platform reader is down, a fit is judged by an Agency seat that is neither the fitter nor the seat that proposed the candidate. The proposer is recorded in the judging jobs, and the writer checks both exclusions before it writes. A seat that did not write the cited passages is preferred when one is free; that preference is advice, not a check. This replaces the dependency at lines 124-125 (platform access or a substitute Joe accepts) for fits: Joe 2026-12-29 ~10:58Z, "the 'other seat' would ideally be aligned with one layer above, where that is possible... our usual author is not reviewer pattern approximates that". The judge gives the three yes-or-no judgments of the `Fit:` form, each with its job id; a job record that later disappears does not invalidate the line. Fits recorded before the form stay history. If the platform reader returns it is one more seat that may be asked. Observed by a seat other than the builder: a fresh `Fit:` line in a mission file whose three job ids resolve to jobs run by the named judge, with the proposer recorded in them; in the reader's test, a line with fitter equal to judge refused; in the writer's test, a judgment by the candidate's proposer refused even though the fitter is a third seat. Drawn from: A3's Record line; the Judge item of "What the first hand-fitting needed"; "Things recorded" (fitted pattern: who judged, not the proposer); "What must stay true"; the Fit form.
 
 Record: cited from F3. What MAP found: no substitute is running; stored agent rulings are the only other verdicts
 
@@ -1215,6 +1219,90 @@ new line forms with no reader. Under A7 every mission without a valid row is
 held, which today is nearly all of them; that is what the holding zone asks
 for, and it means layer 1 selects nothing until rows are written by the
 missions' own authors.
+
+### Second verdict (codex-43, 2026-12-30 03:19Z): A2 and A3 adequate, A6 and A7 inadequate
+
+Judge: codex-43, Agency job `invoke-1798600578536-80891-82b39fb5`, report
+`~/storage/codex-43/J-APP-2/REPORT.md`, read in full by claude-67. A2 and A3
+are now typed above, with the second wording as their statement.
+
+- **A6, inadequate:** rejecting every candidate a search returned does not
+  show that nothing in the library fits, and no search population was
+  pinned; a counting fit elsewhere on the hole was allowed to hide a gap in
+  a different region; `no-data` had no condition; a search with no
+  candidates satisfied "every candidate" emptily; the census had no stated
+  population and no rule that a region counts once; the roster lived only
+  in a job record that may expire; the partial fit about gap reporting in
+  this file's Cascade was not cited.
+- **A7, inadequate:** one inferred row citing only this file could clear a
+  hold that is meant to require a reading against the landscape; the test
+  expected the "no row" refusal for a file with four valid rows and one
+  stale one; nothing covered a stored link at an older mission sha; the
+  "hold it until accepted" at lines 634-635 was not replaced along with
+  item 1.
+
+### Third wording for A6 and A7 (claude-67, 2026-12-30 03:19Z; proposals, not yet judged)
+
+**A6, third wording.** When candidates for a region of a hole have been
+sought and judged and none fits, one line is written under the hole by the
+same writer and field rules as the other line kinds:
+`Gap: at=<UTC time> region=<span> reason=<no-data|none-searched-fit> searched=<n>@<futon3 commit>#<sha256 of the sorted candidate ids> seeker=<seat> judge=<seat>:<agency job id> pin=<futon0 commit>:<file sha256>`.
+The reason is `no-data` when the judge records in the job what the region
+lacks for any pattern to be read against it. It is `none-searched-fit` only
+when n is at least one and every one of the n candidates has a recorded
+negative judgment for this region; the job also records the searches that
+produced the candidates. The line claims that none of the searched
+candidates fits, at that library commit; it does not claim that nothing in
+the library fits, and the report words it so. A search with a candidate
+unjudged, or whose roster no longer hashes to the digest, writes no line or
+is reported as pending or unverifiable. The judge is neither the seeker nor
+the proposer of any candidate. The gap report marks a gap stale when the
+region's bytes have changed, and drops it only when a counting `Fit:` line
+cites a span inside that region; a fit elsewhere on the hole leaves it. A
+new pattern is written from a census: the population of real items surveyed
+is named, each distinct mission, hole and region is listed once with its
+pin, and a seat that knows the domain and is not the pattern's author
+records the distinction the regions share and why the existing library
+misses it. The new library file cites the census and that judgment. Writing
+it changes no hole's state; it is then fitted like any other pattern.
+Pattern Monkey is not this mechanism. Observed by a seat other than the
+builder: on a live region with no counting fit and a completed search, the
+`Gap:` line, the roster checked against its digest and pin, the judgments in
+the job, and the report's entry, the file and hole named in the
+observation; a second region on the same hole that has a counting fit not
+listed; and, once a census exists, the new library file checked against the
+listed regions with no hole state changed. Until a census exists that last
+observation is outstanding and the hole is not filled. Drawn from: A6's
+Record line; "Patterns are also induced, and may be missing"; the Coverage,
+Gap and Considered entries of "Things recorded"; the partial fits of
+`cascade-construction/add-a-pattern-when-an-item-fits-no-class` and of the
+gap-reporting pattern in this file's Cascade; that library file;
+`E-pattern-monkey.md`.
+
+**A7, third wording.** Before work on a mission begins its file must hold
+at least one valid benefit row, of completing or of attempting, that is
+tied to a line of the benefit landscape. A row is one labelled line:
+`kind=<completing|attempting>`; the landscape line cited by file, sha256
+and span, or `inferred` with the supporting text of this file cited by span
+and digest; whose benefit; the observation that would show it;
+`realised=<yes|no|partly>`. Inferred rows are kept and marked, and an
+inferred row alone does not clear the hold. Every declared row must
+validate against the bytes it names, and the watcher's links must be at the
+mission file's current sha; the watcher carries each valid row to the store
+as the mission's benefit link, and no link is written by hand. This check is
+what clears the hold: it replaces "hold it until accepted" at lines 634-635
+and the operator acceptance in item 1 of "What the apparatus does about
+benefits". The reading is evidence for the IDENTIFY exit under A9; this
+statement adds no judgment of its own. Observed by a seat other than the
+builder, on this mission: with P7, H7, H4, the inferred paper row and the
+attempt benefit written as rows, the benefit refusal no longer given,
+whatever else the gate refuses for; with all rows removed, the refusal for a
+missing reading; with one landscape citation changed, a stale-citation
+refusal naming that row; with the store still holding links at an older
+mission sha, a stale-link refusal. Drawn from: A7's Record line; "Benefit
+reading"; "What the apparatus does about benefits"; the DERIVE second
+draft's holding sentence; A1's and A9's statements. Not checked by me: the
+landscape files' current bytes and the live gate.
 
 ## Cascade
 
