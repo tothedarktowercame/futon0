@@ -12,6 +12,13 @@ Installed copies live in `/usr/local/sbin/` (root). Edit here, then
   `~/.codex/logs_2.sqlite` and `~/.codex/cache` are symlinks into it (2026-11-03):
   rebuildable Codex data kept in RAM. The drop-in
   `user-units/futon3c-zone.service.d-codex-shm.conf` orders Agency after it.
+- `tt-mirror-host/start-if-stopped`, run by the drop-in
+  `user-units/futon3c-zone.service.d-tt-mirror.conf` (symlinked into
+  `~/.config/systemd/user/futon3c-zone.service.d/tt-mirror.conf`) after Agency
+  is up: starts the tt-mirror host in the desk Emacs on port 7097 if it is not
+  mirroring. The host stops when Agency goes down, and before this the phone
+  stayed at "connecting..." until `M-x tt-mirror-host-start` was run by hand.
+  It cannot fail the Agency unit.
 - `zone-site-backup` (run from here by `user-units/zone-site-backup.{service,timer}`,
   symlinked into `~/.config/systemd/user/`, nightly 02:50): verified off-box copy of
   the Caddyfile and docroots to both hubs. See README-hardening §4.

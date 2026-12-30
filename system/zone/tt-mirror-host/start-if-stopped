@@ -1,0 +1,23 @@
+#!/usr/bin/env bash
+# Start the tt-mirror host in the desk Emacs if it is not mirroring.
+#
+# The host stops when its Agency bridge exits, so a restart of
+# futon3c-zone.service left the phone at "connecting..." until someone ran
+# M-x tt-mirror-host-start by hand (Joe, 2026-12-30).  The drop-in
+# user-units/futon3c-zone.service.d-tt-mirror.conf runs this after Agency is
+# up.  It never fails the unit: every path exits 0 and says what it did.
+#
+#   TT_MIRROR_EMACS_SERVER  Emacs server name (default: server)
+#   TT_MIRROR_PORT          port to mirror on (default: 7097)
+set -uo pipefail
+server="${TT_MIRROR_EMACS_SERVER:-server}"
+port="${TT_MIRROR_PORT:-7097}"
+form="(cond ((not (fboundp 'tt-mirror-host-start)) 'not-loaded)
+            ((bound-and-true-p tt-mirror-host-mode) 'already-mirroring)
+            (t (tt-mirror-host-start ${port}) 'started))"
+if ! out="$(timeout 20 emacsclient -s "$server" --eval "$form" 2>&1)"; then
+  echo "tt-mirror-host: no answer from Emacs server '$server' (${out}); not started"
+  exit 0
+fi
+echo "tt-mirror-host: ${out} (server '$server', port ${port})"
+exit 0
