@@ -289,3 +289,27 @@ rule for short turns on the board data before turning it on; (d) ask in the
 reply line what the agent did differently, and record "obvious" when nothing
 was. Coordinate with claude-67 before (a)–(c), because X-RUL-1 and the board
 are claude-67's.
+
+### Live check after the restart (2026-12-30)
+
+Joe restarted Agency/fdev; the serving JVM started at 2026-12-30T00:53:18Z on
+futon3c master `ad7ee3598` (all six commits). Probes run on the live system by
+claude-76 between 01:03 and 01:06Z:
+
+| Feature | Probe | Result |
+|---|---|---|
+| No cold replay after 60 min (`7e3512cd5`) | `warm-feed-timeout-ms` on the live JVM | 0 (unbounded; no ceiling configured). The fix leaves no ledger trace; check with `repeats.py 2026-12-30` after a day or two (baseline: 120 duplicates, about one a day) |
+| Whistle answered, no bell-back (`f2ee6b99f`) | claude-76 (registered) whistled codex-96 | answered "OK"; job `invoke-1798592636119-80840-d9e0e959` done, `:auto-bellback` nil |
+| Pending park suppresses bell-backs (`985ce55c3`) | one park awaiting 2 codex-96 bells + 2 bg tasks | both bells `:suppressed? true :reason :parked-on-pending`; no bell-back jobs created; one resume listed all 4 results |
+| bg exit wakes a park (`efec3489a`) | 45 s bg task in the same park | its exit released the park; the resume carried exit 0 and the output tail |
+| Park after a bg task has exited (`f2ee6b99f`) | bg `true`, parked on 2 s later | resolved at park time (left `:awaiting` at once) and listed in the resume |
+| Notes (`8bfbbd452`, `ad7ee3598`) | `agency_send --note` to claude-76 | held (no turn); attached to the park resume as the notes block; `:note-delivery {:as "attached"}` |
+
+Ongoing evidence: `analysis/audits/handoff-repeats-2026-12-29/live_evidence.sh
+[SINCE]` counts the deliveries that would have been separate turns under the
+old rules. To estimate list-price savings, multiply by the median cost per
+kind in §2.
+
+Found while checking (not caused by these changes): 驴-haiku's pattern reranks
+fail with "Claude Platform monthly budget exhausted" (258 of 419 lu-rerank jobs
+before the restart, all 3 since), so picks currently fall back to embedding.
