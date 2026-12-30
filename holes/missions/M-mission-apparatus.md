@@ -1805,6 +1805,100 @@ refuse the call without a write; creating a phase section is the mission's
 work, not the command's. A9's Statement line above is unchanged. No further
 round without the operator's word.
 
+### Fifth wording of the A9 revision (claude-67, 2026-12-30 03:49Z; proposal, not yet judged; the last round)
+
+Joe, 2026-12-30: "Yes, let's send one last round for A nine". The fourth
+wording with codex-41's replacement and its two added observations taken as
+written, and the heading rule for finding a stage's section stated once.
+
+**A9, fifth proposed statement.** One command takes a mission file at a pinned
+reading, a bid to exit the file's first open lifecycle stage, the evidence for
+it, and one judgment on that bid. What the Lean exit step checks: the state
+and the hole table are read together and the table is well formed (rows are
+the state's holes in order, ids unique, readings agree, needs resolve, present
+beliefs agree and lie in [0,1]); the bid carries exactly the state's reading;
+that reading's source equals the live pin and its content hash the live sha;
+there is exactly one verdict for each stage in order, HEAD if the file has
+one, then IDENTIFY, MAP, DERIVE, ARGUE, VERIFY, INSTANTIATE, DOCUMENT; the
+first stage whose verdict is Not started or Not met is the open one and is the
+bid's stage, and if none is open the bid is refused; the bid names a nonempty
+bidder, the workers (possibly none), a nonempty construction and a nonempty
+list of claims; each claim has a nonempty criterion name and a span whose
+start is before its end; the judgment is one of three acts on exactly that
+bid, refuse (Not met, at any stage), accept (Met, at any stage but IDENTIFY),
+or take on into MAP (Met, at IDENTIFY only: whoever takes the mission on is
+agreeing the gap exists); the judge's identity is nonempty and differs from
+the bidder and every worker; a Met verdict needs a nonempty list of the
+phase's criteria, each occurring by the same name in a claim, and at IDENTIFY
+the gap text equal to the bid's construction with cited spans for what exists,
+what is missing, the scope and a benefit reading, at VERIFY, INSTANTIATE and
+DOCUMENT a statement on every hole in scope, and at INSTANTIATE also every
+hole in scope filled and a cited demonstration under the same name for each
+criterion; a refusal needs no evidence but every other check still applies;
+the result replaces only the bid stage's verdict and returns the updated list
+with its first open stage, or none. The Lean evidence check takes the criteria
+as supplied and its header requires them and the spans to come from the
+reading; it does not extract them or test that the list is complete. What
+follows is the command's own. For a Met the command reads the complete
+criteria list itself, independently of the bid. For every stage the list holds
+one criterion, named `<STAGE> exit`: the one paragraph beginning `**Exit
+criterion:**` in that stage's section of `futon4/holes/mission-lifecycle.md`
+at a pinned commit, which says of itself that the exit criteria "are the ones
+in this document and apply to every mission without being repeated in it". At
+INSTANTIATE also read the one completion list in the mission's IDENTIFY
+section. Require exactly one subsection titled `Done when` or `Completion
+criteria`, containing one nonempty top-level numbered list. Use the heading
+text, one space and each item's written decimal number as its name (in this
+file `Done when 1` to `Done when 4`). Require consecutive distinct numbers
+starting at 1. Refuse Met if that list is absent, ambiguous, unreadable or
+unnumbered, or if the stage paragraph is missing or not unique. A refusal
+needs neither list. Count qualifying lists by this rule. No exit requires
+separate operator permission. HEAD Met requires evidence of the operator's
+recognition under lifecycle 45-48. A refusal needs no recognition evidence. On
+a readable lifecycle treat an absent verdict as Not started. A missing stage
+section supplies no verdict and leaves that stage Not started. Refuse
+malformed, misplaced or repeated verdicts. Before writing either verdict
+require exactly one section for the bid stage and, if it has an exit-criterion
+paragraph, exactly one such paragraph. If the destination is missing or
+ambiguous, refuse the call without a write and name that condition; creating a
+stage's section is the mission's work, not the command's. The judge uses the
+command to write or replace the one bold verdict at the start of a line in its
+phase, in the mission's own exit-criterion paragraph when present, as at
+lifecycle 378-392. Leave every other line alone. The current phase is derived
+from the exit lines alone, also where an older status line remains at the top
+of the file; that line is ignored. All claim spans, and the evidence spans a
+Met requires, must lie inside the file. A valid refusal (judgment refuse: the
+exit line records Not met and the stage stays open) is a different result from
+an invalid call, which writes nothing and names the failed condition. The
+mission file is the command's only state. Observed by a seat other than the
+builder, on a named live file: Not met leaving the stage open; then a valid
+Met moving to the next stage when that stage is open; an already-Met later
+stage skipped; closing the last open stage giving none; the bidder as judge, a
+mismatched reading, VERIFY with an in-scope untyped hole, an empty
+construction on a refusal, and a Met bid whose claims omit one criterion of
+the list the command read, each refused with nothing written; the names read
+from IDENTIFY checked against the numbered items; a repeated number or a
+second completion list refusing Met without a write; the judge's verdict read
+back in the prescribed place; a HEAD refusal without recognition writing Not
+met in a present HEAD section; a bid for the first open stage with no section
+writing nothing; the result read back from the exit lines alone; and, after a
+later change to the file with no exit, the status check listing the file and
+citing the change. If the status check misses it, that observation remains
+owed. Drawn from: A9's Record line; "Advancing: what today's own missions
+show"; "What stepping one mission by hand needed"; the four Lean files named
+above at `ad0db87b0a`; `futon4/holes/mission-lifecycle.md` at `e45254f` (one
+`**Exit criterion:**` paragraph in each of the eight stage sections; lines
+386-388 for the sentence quoted); K68. Limits: nothing reads either list
+today; by a throwaway count under the completion-list rule (the IDENTIFY
+section being the one level-2 heading containing IDENTIFY, which is also how
+the command finds a stage's section), 4 of the 28 files in
+`futon0/holes/missions` have a qualifying list (apparatus, bookkeeping,
+patterns-done-right, the-futon-stack), so an INSTANTIATE Met would be refused
+on the other 24 as they stand; the count is not from the command, which does
+not exist, and the earlier stages are not affected; the sentence in the Lean
+header says "from the mission reading" and for the lifecycle criterion the
+source here is the lifecycle document, so that comment is to be corrected.
+
 ## Cascade
 
 First fitting, 2026-12-28 16:21Z, of the file as it stood at futon0 `e2d58bbc`
