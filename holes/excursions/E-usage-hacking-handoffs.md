@@ -323,3 +323,9 @@ before the restart, all 3 since), so picks currently fall back to embedding.
   - Finding: `POST /api/alpha/agents` with `type kimi` registers a stub invoke-fn that returns the text `registered-via-http` as a successful reply. The first live rerank went to 驴-1, got that text, and fell back to embedding (`zero-surviving-picks`). This is a façade in http.clj (pre-existing): a seat that looks live and answers OK without a model behind it.
   - Re-registered both seats via `POST /api/alpha/agents/restore` (type kimi, session-file, cwd). The same live rerank on `turn-EyZz7s` then came back `:source "驴" :seat "驴-1"` with three grounded picks in 18 s.
   - 馬-1 not yet observed on live traffic.
+
+### H4: plain registration builds a real invoke function (Joe, 2026-12-30: "fix the placehold Probably via actually restoring the agents ... rather than by simply refusing, because refusing will leave someone else to pick up the pieces")
+
+- **Spec:** `POST /api/alpha/agents` for a new local seat whose type has a local factory (claude, codex, zai, kimi, openai, claude-platform, claude-platform-tools) registers it as `/agents/restore` would. Already-registered ids still get 409, factory-less types (tickle) keep the stub, and a factory that returns nil gives a typed error. Packet: `~/storage/claude-76/e-usage-hacking-handoffs/packet-register-real.md`.
+- **Acceptance:** a–d in the packet, each failing on the old code.
+- **Worker:** codex-96. Job: invoke-1798601509439-80923-b091103c. Park: park-601880a5. Bell-back: pending.
