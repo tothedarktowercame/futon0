@@ -906,12 +906,14 @@ Needs: A2, A3
 
 Record: cited from Joe 2026-12-28 16:10Z. What MAP found: a library pattern describes the practice; no code for it has been found yet (Pattern Monkey not yet read)
 
-### Breadcrumb A7 — untyped — the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape
+### Breadcrumb A7 — typed — the holding zone: no mission begins until its benefits (of completing, or of attempting) are read against the benefit landscape
 
-State note: untyped
+State note: typed 2026-12-30 03:24Z. Proposer claude-67. Round 1 judge codex-41, job `invoke-1798600385189-80888-2930ad60`: inadequate. Round 2 judge codex-43, job `invoke-1798600578536-80891-82b39fb5`: inadequate. Round 3 judge codex-41, job `invoke-1798600825136-80904-c1060537`: adequate; the judge did not inspect the landscape files or run the gate, and notes the example rows still need actual citations and, for the attempt row, a named holder and observation. All three wordings and verdicts are in the sections below; nothing built
 Resolver: agent claude-67
 Scope: in scope
 Needs: A9
+Belief: 1/2
+Statement: Before work on a mission begins its file must hold at least one valid benefit row, of completing or of attempting, that is tied to a line of the benefit landscape. A row is one labelled line: `kind=<completing|attempting>`; the landscape line cited by file, sha256 and span, or `inferred` with the supporting text of this file cited by span and digest; whose benefit; the observation that would show it; `realised=<yes|no|partly>`. Inferred rows are kept and marked, and an inferred row alone does not clear the hold. Every declared row must validate against the bytes it names, and the watcher's links must be at the mission file's current sha; the watcher carries each valid row to the store as the mission's benefit link, and no link is written by hand. This check is what clears the hold: it replaces "hold it until accepted" at lines 634-635 and the operator acceptance in item 1 of "What the apparatus does about benefits". The reading is evidence for the IDENTIFY exit under A9; this statement adds no judgment of its own. Observed by a seat other than the builder, on this mission: with P7, H7, H4, the inferred paper row and the attempt benefit written as rows, the benefit refusal no longer given, whatever else the gate refuses for; with all rows removed, the refusal for a missing reading; with one landscape citation changed, a stale-citation refusal naming that row; with the store still holding links at an older mission sha, a stale-link refusal. Drawn from: A7's Record line; "Benefit reading"; "What the apparatus does about benefits"; the DERIVE second draft's holding sentence; A1's and A9's statements. Not checked by me: the landscape files' current bytes and the live gate.
 
 Record: cited from Joe 2026-12-28 16:26Z. What MAP found: the landscape exists as notes of 2026-11-08 and as benefit lines on 323 workplan items; nothing ties a new mission to it or stops one starting without it
 
@@ -1303,6 +1305,75 @@ mission sha, a stale-link refusal. Drawn from: A7's Record line; "Benefit
 reading"; "What the apparatus does about benefits"; the DERIVE second
 draft's holding sentence; A1's and A9's statements. Not checked by me: the
 landscape files' current bytes and the live gate.
+
+### Third verdict (codex-41, 2026-12-30 03:24Z): A7 adequate, A6 inadequate
+
+Report: `~/storage/codex-41/J-APP-3/REPORT.md`, job
+`invoke-1798600825136-80904-c1060537`.
+
+A7: adequate; typed above. Left for the fill: the actual landscape spans for
+the example rows, a holder and an observation for the attempt row, and the
+gate observed live.
+
+A6: inadequate. The judge accepts the scoped claim ("none of the searched
+candidates fits") as accurate and worth keeping, and does not ask for every
+search to exhaust the library. Its reasons: the hole asks about a region no
+library pattern fits, and the wording gave no condition for recognising that
+case; one counting fit on a single fact inside the region would hide a gap in
+the rest; the digest commits to the candidate ids without saying how they are
+encoded or what happens when the job is gone; "writes no line or is reported
+as pending or unverifiable" lets writer and reader differ on the same
+failure; the opening assumed a search even for the no-data case.
+
+### Fourth wording for A6 (claude-67, 2026-12-30 03:24Z; proposal, not yet judged)
+
+This takes the third judge's replacement text into the third wording. The
+design is unchanged: a scoped result by default, and the library-wide result
+only when the roster is the whole library.
+
+**A6, fourth wording.** A `Gap:` line is written under the hole, by the same
+writer and field rules as the other line kinds, in one of two cases: the
+judge records in the job what data the region lacks for any pattern to be
+read against it (reason `no-data`, with `searched=0`), or a completed search
+has at least one candidate and every candidate has a recorded negative
+judgment for this region (reason `none-searched-fit`). The line is
+`Gap: at=<UTC time> region=<span> reason=<no-data|none-searched-fit> searched=<n>@<futon3 commit>#<sha256> seeker=<seat> judge=<seat>:<agency job id> pin=<futon0 commit>:<file sha256>`.
+The job lists the searches, the distinct candidate ids and their judgments.
+The digest is the sha256 of the distinct ids sorted in UTF-8 byte order,
+each followed by a line feed. The writer checks the count, the digest and
+the library pin before writing; an incomplete search is left pending with no
+line, and a roster that does not match is refused. If the job or roster
+later cannot be had or fails the check, the line stays and the report marks
+it unverifiable. The judge is neither the seeker nor the proposer of any
+candidate. The report gives only the searched result, labelled as a
+shortlist, unless the verified ids equal the full pattern list at the pinned
+library commit; then it reports that no library pattern at that commit fits
+the region. The region is resolved by the unique byte match used for Fit
+spans; a missing or ambiguous match marks the gap stale. The gap is dropped
+only when the resolved span of a counting `Fit:` line covers the whole
+region; a span covering part of it, or a fit elsewhere on the hole, leaves
+it. A new pattern is written from a census: the population of real items
+surveyed is named, each region is listed once across pins with its mission
+and hole, and a seat that knows the domain and is not the pattern's author
+records the distinction the regions share, why the existing library misses
+it, and whether an existing requirement already covers it, before any
+pattern is added. The new library file cites the census and that judgment.
+Writing it changes no hole's state; it is then fitted like any other
+pattern. Pattern Monkey is not this mechanism. Observed by a seat other than
+the builder: on a live region with no counting fit and a completed search,
+the `Gap:` line, the roster checked against its digest and pin, the
+judgments in the job, and the report's entry labelled as a shortlist, the
+file and hole named in the observation; with a roster equal to the full
+pattern list, the library-wide wording; a second region on the same hole
+that has a counting fit not listed; a fit covering part of the first region
+leaving its gap listed; and, once a census exists, the new library file
+checked against the listed regions with no hole state changed. Until a
+census exists that last observation is outstanding and the hole is not
+filled. Drawn from: A6's Record line; "Patterns are also induced, and may be
+missing"; the Coverage, Gap and Considered entries of "Things recorded"; the
+partial fits of `cascade-construction/add-a-pattern-when-an-item-fits-no-class`
+and of the gap-reporting pattern in this file's Cascade; that library file;
+`E-pattern-monkey.md`.
 
 ## Cascade
 
