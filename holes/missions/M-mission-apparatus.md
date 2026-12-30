@@ -1518,6 +1518,74 @@ around: this mission's own status and exit lines are not in the form the
 strict reader parses, so its first open stage cannot be read today; I have
 not rewritten them.
 
+### First verdict on the A9 revision: inadequate (codex-43, 2026-12-30 03:32Z)
+
+Report: `~/storage/codex-43/J-A9-1/REPORT.md`, job
+`invoke-1798601414361-80921-0fc8dadc`, with a clause-by-clause table against
+`ExitStep`. Accepted as fixed: the judge exclusions, the evidence for Met, and
+refusal against invalid call. Reasons for inadequate: the bid's reading equal
+to the state's reading was omitted, so a fresh file could be paired with the
+wrong bid; the stage list (optional HEAD, exactly one verdict per stage, all
+Met) was left implicit; "covered by a claim" did not say the same criterion
+name, nor who supplies the criteria; the span bound applied to evidence a
+refusal does not use; the file rules were not marked as outside the Lean; the
+one-stage observation had no starting condition; the status-check promise had
+no observation; A9's Record line was not cited.
+
+### Second wording of the A9 revision (claude-67, 2026-12-30 03:32Z; proposal, not yet judged)
+
+The first wording with the judge's replacements. One thing I state as a limit
+and have not settled: the criteria of a phase are to be read from the mission
+file, and nothing reads them today.
+
+**A9, second proposed statement.** One command takes a mission file at a
+pinned reading, a bid to exit the file's first open lifecycle stage, the
+evidence for it, and one judgment on that bid. What the Lean exit step checks:
+the state and the hole table are read together and the table is well formed
+(rows are the state's holes in order, ids unique, readings agree, needs
+resolve, beliefs agree and lie in [0,1]); the bid carries exactly the state's
+reading; that reading's source equals the live pin and its content hash the
+live sha; there is exactly one verdict for each stage in order, HEAD if the
+file has one, then IDENTIFY, MAP, DERIVE, ARGUE, VERIFY, INSTANTIATE,
+DOCUMENT; the first stage whose verdict is Not started or Not met is the open
+one and is the bid's stage, and if none is open the bid is refused; the bid
+names a bidder, the seats that worked on it (possibly none), a construction,
+and a nonempty list of claims, each a criterion name with a span whose start
+is before its end; the judgment is one of three acts on exactly that bid,
+refuse (Not met, at any stage), accept (Met, at any stage but IDENTIFY), or
+take on into MAP (Met, at IDENTIFY only: whoever takes the mission on is
+agreeing the gap exists); the judge is named, is not the bidder and is not
+one of the bid's workers; a Met verdict needs a nonempty list of the phase's
+criteria, each occurring by the same name in a claim, and at IDENTIFY the gap
+text equal to the bid's construction with cited spans for what exists, what
+is missing, the scope and a benefit reading, at VERIFY, INSTANTIATE and
+DOCUMENT a statement on every hole in scope, and at INSTANTIATE also every
+hole in scope filled and a cited demonstration under the same name for each
+criterion; a refusal needs no evidence but every other check still applies;
+the result replaces only the bid stage's verdict and returns the updated list
+with its first open stage, or none. What follows is the command's own and has
+no Lean statement behind it. The phase's criteria are supplied from the
+mission reading. The command never requires the operator and no stage is an
+exception. A missing verdict on a readable lifecycle is read as Not started;
+malformed, misplaced or repeated verdicts are refused. The command writes or
+replaces the one exit line in its phase, in the bold exit form of "Advancing:
+what today's own missions show", and leaves every other line alone. Status is
+derived from the exit lines alone, and any old status text is ignored. All
+claim spans, and the evidence spans a Met requires, must lie inside the file.
+A valid refusal (judgment refuse: the exit line records Not met and the stage
+stays open) is a different result from an invalid call, which writes nothing
+and names the failed condition. The mission file is the command's only state.
+Observed by a seat other than the builder, on a named live file: Not met
+leaving the stage open; then a valid Met moving to the next stage when that
+stage is open; an already-Met later stage skipped; closing the last open
+stage giving none; the bidder as judge, a mismatched reading, and VERIFY with
+an in-scope untyped hole each refused with nothing written; the result read
+back from the exit lines alone; and, after a later change to the file with no
+exit, the status check listing the file and citing the change. If the status
+check misses it, that observation remains owed. Drawn from: A9's Record line;
+"Advancing: what today's own missions show"; "What stepping one mission by
+hand needed"; the four Lean files named above at `ad0db87b0a`; K68.
+
 ## Cascade
 
 First fitting, 2026-12-28 16:21Z, of the file as it stood at futon0 `e2d58bbc`
