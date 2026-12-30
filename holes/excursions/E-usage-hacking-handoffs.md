@@ -313,3 +313,13 @@ kind in §2.
 Found while checking (not caused by these changes): 驴-haiku's pattern reranks
 fail with "Claude Platform monthly budget exhausted" (258 of 419 lu-rerank jobs
 before the restart, all 3 since), so picks currently fall back to embedding.
+
+### H3: circus Kimi fallback (Joe, 2026-12-30: "Ideally the REPL circus agents would all have kimi fall backs and would switch to Claude Platform when it is available")
+
+- **Spec:** `whistle_ask.clj` classifies "Claude Platform monthly budget exhausted" and a typed `provider/quota` as `model/quota`; routes 驴-haiku → 驴-1, 馬-sonnet → 馬-1; a seat that hits quota is benched for `FUTON3C_CIRCUS_BENCH_MINUTES` (default 60) and the primary is tried first again after; fallback prompts get a `Requisition: M-pattern-donkey` line; consumers record the seat that answered. 象 (`turn_service`) already had this and was out of scope.
+- **Worker:** codex-96. Job: invoke-1798593125461-80856-e2357eb1. Bell-back: futon3c `f337308ff`, tests a–h fail on the old code.
+- **Review (claude-76):** diff read; tests stub only the HTTP POST seam. Bench-expiry case constructed in a separate JVM with a fake clock: call at t=0 benches the primary and is served by 驴-1; at 59 min the primary is skipped; at 60 min the primary is asked again, then benched again. Requisition target `M-pattern-donkey` exists (futon3c holes/missions). Provenance: `lu_rerank` stores `:seat`, `ma_reading` returns the serving seat, `ma_occurrence` records a per-batch `:reader` ("mixed" when batches differ). Verdict: **accepted**, no changes.
+- **Live (2026-12-30 01:20–01:25Z):** reloaded the four namespaces from master and re-ran the three `start-live!` (listeners are keyed, so this replaces them). Registered 驴-1 and 馬-1.
+  - Finding: `POST /api/alpha/agents` with `type kimi` registers a stub invoke-fn that returns the text `registered-via-http` as a successful reply. The first live rerank went to 驴-1, got that text, and fell back to embedding (`zero-surviving-picks`). This is a façade in http.clj (pre-existing): a seat that looks live and answers OK without a model behind it.
+  - Re-registered both seats via `POST /api/alpha/agents/restore` (type kimi, session-file, cwd). The same live rerank on `turn-EyZz7s` then came back `:source "驴" :seat "驴-1"` with three grounded picks in 18 s.
+  - 馬-1 not yet observed on live traffic.
