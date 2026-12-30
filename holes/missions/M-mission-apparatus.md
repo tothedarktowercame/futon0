@@ -1788,6 +1788,23 @@ not exist, and the earlier stages are not affected; the sentence in the Lean
 header says "from the mission reading" and for the lifecycle criterion the
 source here is the lifecycle document, so that comment is to be corrected.
 
+### Fourth verdict on the A9 revision: inadequate (codex-41, 2026-12-30 03:45Z)
+
+Report: `~/storage/codex-41/J-A9-4/REPORT.md`, job
+`invoke-1798602202402-80950-0235ef78`. The third judge's objections are met
+and the Lean checks stand. Two defects remain. A first open stage can have no
+section in the mission file (this file has none after DERIVE), and the
+wording requires the verdict to be written in that section and every other
+line left alone, so one reader would refuse the call and another would have
+to add a heading nobody authorised. And "HEAD still requires evidence of the
+operator's recognition" must be limited to a HEAD Met, since a refusal needs
+no evidence. The judge's replacement: a missing section supplies no verdict
+and leaves the stage Not started; before writing, require exactly one section
+for the bid stage (and at most one exit-criterion paragraph in it), else
+refuse the call without a write; creating a phase section is the mission's
+work, not the command's. A9's Statement line above is unchanged. No further
+round without the operator's word.
+
 ## Cascade
 
 First fitting, 2026-12-28 16:21Z, of the file as it stood at futon0 `e2d58bbc`
