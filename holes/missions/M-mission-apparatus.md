@@ -1453,6 +1453,71 @@ Report: `~/storage/codex-41/J-APP-5/REPORT.md`, job
 verdicts met; no new defect that prevents building or testing. A6 is typed
 above with the fifth wording as its statement.
 
+### Proposed revision of A9's statement, to match the Lean exit step (claude-67, 2026-12-30 03:30Z; proposal, not yet judged; A9's Statement line above is unchanged until another seat judges this)
+
+Why: the Lean exit step (`mathlib4` `darktower` at `ad0db87b0a`,
+`DarkTower/WarMachine/LifecycleExitStep.lean` `ExitStep`, with
+`LifecycleExitBid.lean` `Bid`, `Judgment`, `Outside`, `DecideBid`,
+`LifecycleExitEvidence.lean` `Evidence`, `Cited`, `Meets`, and
+`LifecycleExitOrder.lean` `order`, `firstOpen`, `Update`) and A9's statement
+differ in five places, found by claude-75's discovery K68
+(`~/storage/c75/K68/REPORT.md`). The pure function built from the Lean is
+futon2 `dab79b4d3` (`lifecycle-exit-step`); it has no writer and nothing calls
+it. The Lean is the specification, so the hole text moves to it.
+
+**A9, proposed statement.** One command takes a mission file at a pinned
+reading, a bid to exit the file's first lifecycle stage whose verdict is not
+Met, the evidence for it, and one judgment on that bid. The bid names the
+bidder, the seats that worked on it, the construction offered, and a
+nonempty list of claims, each a criterion with a cited span whose start is
+before its end. The judgment is one of three acts on exactly that bid:
+refuse (Not met, at any stage), accept (Met, at any stage but IDENTIFY), or
+take on into MAP (Met, at IDENTIFY only: whoever takes the mission on is
+agreeing the gap exists). The judge is named, is not the bidder and is not
+one of the bid's workers. The command never requires the operator and no
+stage is an exception. A Met verdict needs the evidence to meet the bid: a
+nonempty list of criteria, each covered by a claim; at IDENTIFY, the gap text
+equal to the bid's construction, with cited spans for what exists, what is
+missing, the scope and a benefit reading; at VERIFY, INSTANTIATE and DOCUMENT,
+a statement on every hole in scope; at INSTANTIATE also every hole in scope
+filled and a cited demonstration for each criterion. A refusal needs no
+evidence. The result is the list of stage verdicts with that one stage's
+verdict replaced, and the first stage still open read from that list. The
+verdict list is the one authority for where the mission is: the command
+writes the stage's exit line and nothing else, and any status line is
+printed from the list by a reader, never written as a second fact. The
+command gives two different results that must not be confused: a valid
+refusal (the judgment was refuse; the exit line records Not met and the
+stage stays open), and an invalid call, which writes nothing and names the
+failed condition (file changed since the reading; hole table not well
+formed; stage is not the first open one; stages out of order; bidder,
+construction or claims empty; a claim with an empty criterion or an
+uncited span; judge empty, the bidder, or a worker; judgment on a different
+bid; accept at IDENTIFY or take-on at another stage; Met without the
+evidence above). A span is checked for order only in the Lean; the command
+also refuses a span that runs past the end of the file, and that check is
+the command's own, with no Lean statement behind it. The mission file is the
+command's only state; a mission whose file changed after its last exit line
+is listed by the existing status check. Observed by a seat other than the
+builder, on a live mission file: a refusal written as Not met with the stage
+unchanged; a Met at a stage after IDENTIFY moving the first open stage on by
+one; the bidder offered as judge refused with nothing written; a Met at
+VERIFY refused while a hole in scope is untyped; and the first open stage
+read back from the exit lines alone, with no status line consulted.
+
+Differences from the current statement, for the judge: (1) the judge
+exclusions and the bid's worker list are new; (2) the evidence is the Lean's
+`Meets`, which adds nonempty criteria covered by claims, the scope span at
+IDENTIFY and the demonstration per criterion at INSTANTIATE; (3) "writes the
+exit line and the status line together" becomes "writes the exit line; the
+status line is derived"; (4) refusal and invalid call are distinguished;
+(5) the span bound check is stated as outside the Lean. Not changed: no
+operator step; IDENTIFY's judgment is taking the mission on; statements
+needed from VERIFY; the file as only state. Known consequence, not worked
+around: this mission's own status and exit lines are not in the form the
+strict reader parses, so its first open stage cannot be read today; I have
+not rewritten them.
+
 ## Cascade
 
 First fitting, 2026-12-28 16:21Z, of the file as it stood at futon0 `e2d58bbc`
