@@ -2728,6 +2728,25 @@ host frame, so send `C-x 1' there instead."
     map)
   "Remote command map for native projection leaf buffers.")
 
+;; A GUI Emacs (Android) reports C-SPC, C-/, C-1 and modified arrow keys as
+;; events outside the 128 codes named above, and the sparse map's [t] does
+;; not beat their global bindings: C-SPC set a mark in the projection buffer
+;; on the phone and never reached Zone (2027-01-01).  Name them too.
+(defun tt-mirror-native--bind-gui-only-keys (map)
+  "Bind in MAP the keys a GUI reports outside the 128 terminal codes."
+  (dotimes (i 95)
+    (let ((event (event-convert-list (list 'control (+ 32 i)))))
+      (when (and (integerp event) (>= event 128))
+        (define-key map (vector event) #'tt-mirror-type))))
+  (dolist (base '(left right up down home end prior next delete backspace
+                  return tab))
+    (dolist (mods '((control) (meta) (shift) (control shift) (meta shift)
+                    (control meta)))
+      (define-key map (vector (event-convert-list (append mods (list base))))
+                  #'tt-mirror-type))))
+
+(tt-mirror-native--bind-gui-only-keys tt-mirror-native-input-mode-map)
+
 ;; Install on reload too: the native map may already exist from Part 2.
 (dotimes (i 9)
   (let* ((number (1+ i))

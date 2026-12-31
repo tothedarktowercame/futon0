@@ -1583,3 +1583,15 @@
 
 
 ;;; test-native-relay.el ends here
+
+(ert-deftest tt-mirror-native-gui-only-keys-go-to-host ()
+  ;; On Android C-SPC is event 67108896, not NUL; the map's [t] default lost
+  ;; to the global `set-mark-command' and the mark was set on the phone.
+  (let ((map tt-mirror-native-input-mode-map))
+    (dolist (keys (list (kbd "C-SPC") (kbd "C-/") (kbd "C-1")
+                        (kbd "C-<right>") (kbd "M-<left>") (kbd "S-<down>")))
+      (should (eq (lookup-key map keys) #'tt-mirror-type)))
+    ;; The mirror's own controls are not replaced.
+    (should (eq (lookup-key map (kbd "C-M-=")) #'tt-mirror-font-larger))
+    (should (equal (tt-mirror-encode (aref (kbd "C-SPC") 0))
+                   (unibyte-string 0)))))

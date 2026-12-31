@@ -189,3 +189,37 @@
     (should (eq (plist-get tt-mirror--line-ended :reason) 'host-edit))))
 
 ;;; test-line-mode.el ends here
+
+(ert-deftest tt-mirror-host-tick-reads-acks-written-after-the-command ()
+  ;; phoneclient can publish key N after post-command-hook read the file;
+  ;; with no further command the tick must still pick the number up.
+  (let* ((file (make-temp-file "tt-acks"))
+         (id (make-string 32 ?a))
+         (proc (make-pipe-process :name "tt-ack-test" :noquery t))
+         (tt-mirror--phoneclient-acks-file file)
+         (tt-mirror--clients (list proc))
+         (tt-mirror--ack-refresh-pending nil))
+    (unwind-protect
+        (progn
+          (process-put proc 'tt-mirror-client-id id)
+          (process-put proc 'tt-mirror-key-acked 4)
+          (write-region (format "%s 5\n" id) nil file nil 'silent)
+          (cl-letf (((symbol-function 'tt-mirror--capture-shown-frame)
+                     (lambda () nil))
+                    ((symbol-function 'tt-mirror--slot-free-p)
+                     (lambda (&rest _) nil))
+                    ((symbol-function 'input-pending-p) (lambda (&rest _) nil)))
+            (process-put proc 'tt-mirror-outstanding nil)
+            (tt-mirror--tick-1))
+          (should (= (process-get proc 'tt-mirror-key-acked) 5))
+          ;; While input is still pending the number is not taken.
+          (write-region (format "%s 6\n" id) nil file nil 'silent)
+          (cl-letf (((symbol-function 'tt-mirror--capture-shown-frame)
+                     (lambda () nil))
+                    ((symbol-function 'tt-mirror--slot-free-p)
+                     (lambda (&rest _) nil))
+                    ((symbol-function 'input-pending-p) (lambda (&rest _) t)))
+            (tt-mirror--tick-1))
+          (should (= (process-get proc 'tt-mirror-key-acked) 5)))
+      (delete-process proc)
+      (delete-file file))))

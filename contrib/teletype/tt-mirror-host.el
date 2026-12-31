@@ -1356,6 +1356,13 @@ for the heartbeat's answer before its snapshot could go."
     ;; A fast command can reach post-command-hook before phoneclient publishes
     ;; its completed write.  Close that race under the complete-input guard.
     (tt-mirror--refresh-pending-acks)
+    ;; The same race exists when no further input was pending at the end of
+    ;; the command: the hook read the file before phoneclient wrote the new
+    ;; number, and nothing read it again until the next command, so the last
+    ;; key stayed unacknowledged and the phone withheld line editing
+    ;; (measured 2027-01-01).  Read it on every tick once input is drained.
+    (unless (let ((inhibit-quit t)) (input-pending-p))
+      (tt-mirror--refresh-client-acks))
     (let ((snap (tt-mirror--capture-shown-frame))
           (now (float-time)))
       (dolist (c (copy-sequence tt-mirror--clients))
