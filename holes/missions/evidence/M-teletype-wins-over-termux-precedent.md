@@ -1,4 +1,5 @@
 # How the Emacs agent REPL replaced the CLI (for M-teletype-wins-over-termux)
+**Status:** OPEN — REPL adoption research for teletype
 
 claude-70, 2026-12-20. Read-only research. Sources: futon3c + futon0 git, futon1b evidence
 (:7073, Joe's `role "user"` turns), `~/.claude/history.jsonl`, `~/.codex/sessions`.

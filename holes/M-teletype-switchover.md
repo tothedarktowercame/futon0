@@ -1,7 +1,7 @@
 # M-teletype-switchover: build spec for leaving Termux + mosh + tmux
 
 Date: 2026-12-20.  Written by claude-70 with Joe (voice session).
-Status: DRAFT; packet list amended with claude-69 2026-12-20.  Owners in
+Status: OPEN — DRAFT; packet list amended with claude-69 2026-12-20.  Owners in
 `E-teletype-switchover-readiness.md`.  Joe's open questions at the end.
 
 ## Goal

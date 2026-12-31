@@ -1,6 +1,6 @@
 # M-joe-told-me-about-futon
 
-**Status:** HEAD and IDENTIFY accepted 2026-09-26 · **MAP closed** 2026-09-26
+**Status:** OPEN — HEAD and IDENTIFY accepted 2026-09-26 · **MAP closed** 2026-09-26
 (§2 install, §2b value, §2c public pain signals, §2d mathematics) · DERIVE,
 ARGUE and VERIFY 2026-09-26 (§3–§5) · **INSTANTIATE open** 2026-09-27 (§6,
 end of file): the campaign as a lightweight active-inference model ·

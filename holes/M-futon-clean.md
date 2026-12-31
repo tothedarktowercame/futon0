@@ -1,6 +1,6 @@
 # M-futon-clean
 
-Status: notes only (2026-12-20). This file was created by claude-67 at Joe's
+Status: OPEN — notes only (2026-12-20). This file was created by claude-67 at Joe's
 request to hold the note below; no mission file of this name existed. The
 existing `futon-clean` tooling (`scripts/futon-clean-check.py`,
 `futon-clean-worker`) covers publication cleanliness of git checkouts and is

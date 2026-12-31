@@ -1,6 +1,6 @@
 # M-benefit-probing
 
-**Status:** HEAD only · held: no benefit reading yet (opened 2026-12-28)
+**Status:** OPEN — HEAD only · held: no benefit reading yet (opened 2026-12-28)
 
 Opened by claude-67 on 2026-12-28 18:20Z at Joe's word ("ok to the real
 benefit probing mission"). It has no IDENTIFY. It is held like any mission
