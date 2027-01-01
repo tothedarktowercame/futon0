@@ -266,6 +266,8 @@
 (require 'xiang-trace)        ; 象 lifecycle trace; violations show beside the 象 lighter
 (require 'giraffe-reread-modeline) ; 颈 Giraffe reread queue in the modeline
 (giraffe-reread-modeline-mode 1)
+(require 'circus-modeline)    ; 驴象狗馬猴颈 in one block; replaces the 象 lighter and 颈 segment
+(circus-modeline-mode 1)
 (require 'xiaoxiang-preview)  ; 小象 draft preview (M-x xiaoxiang-preview)
 (require 'futon-expensive-grant) ; M-x futon-grant-expensive / futon-revoke-expensive (E-expensive-model-grant)
 
