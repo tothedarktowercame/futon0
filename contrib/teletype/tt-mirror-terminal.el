@@ -2800,7 +2800,9 @@ host frame, so send `C-x 1' there instead."
                   #'tt-mirror-native-type-sequence)
       (define-key c-c-prefix (vector event)
                   #'tt-mirror-native-type-sequence))
-    (define-key c-c-prefix (kbd "l") tt-mirror-native-local-prefix-map)
+    ;; Capital L: `C-c l' is a command on Zone (Joe's REPL hydra) and must
+    ;; travel like any other C-c key (2027-01-01).
+    (define-key c-c-prefix (kbd "L") tt-mirror-native-local-prefix-map)
     ;; Prefixes known to the local Emacs must not resolve through its global
     ;; map.  Consume the shortest complete prefix pair and send both events;
     ;; longer host sequences continue naturally in the next command.
@@ -2837,6 +2839,12 @@ host frame, so send `C-x 1' there instead."
                   #'tt-mirror-type))))
 
 (tt-mirror-native--bind-gui-only-keys tt-mirror-native-input-mode-map)
+
+;; Install on reload too: move the Android-local prefix from C-c l to C-c L.
+(let ((c-c (lookup-key tt-mirror-native-input-mode-map (kbd "C-c"))))
+  (when (keymapp c-c)
+    (define-key c-c (kbd "l") #'tt-mirror-native-type-sequence)
+    (define-key c-c (kbd "L") tt-mirror-native-local-prefix-map)))
 
 ;; Install on reload too: the native map may already exist from Part 2.
 (dotimes (i 9)

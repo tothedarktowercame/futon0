@@ -1597,3 +1597,10 @@
     (should (eq (lookup-key map (kbd "C-M-=")) #'tt-mirror-font-larger))
     (should (equal (tt-mirror-encode (aref (kbd "C-SPC") 0))
                    (unibyte-string 0)))))
+
+(ert-deftest tt-mirror-native-c-c-l-goes-to-host ()
+  ;; C-c l is a Zone command; the Android-local prefix is C-c L.
+  (let ((map tt-mirror-native-input-mode-map))
+    (should (eq (lookup-key map (kbd "C-c l")) #'tt-mirror-native-type-sequence))
+    (should (eq (lookup-key map (kbd "C-c L f")) #'tt-mirror-native-local-frame))
+    (should (eq (lookup-key map (kbd "C-c L o")) #'other-frame))))

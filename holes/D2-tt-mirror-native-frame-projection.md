@@ -452,7 +452,7 @@ control, Meta-prefix and common terminal function events to Zone.  Ordinary
 `C-x` commands, `M-x`, `C-c C-c`, navigation and editing are therefore remote.
 The shortest complete prefix pair is sent together and longer Zone key
 sequences continue normally.  Android-local authority is explicit under
-`C-c l`: `C-c l f` creates a separate ordinary local frame and `C-c l o`
+`C-c L` (capital; `C-c l` goes to Zone since 2027-01-01): `C-c L f` creates a separate ordinary local frame and `C-c L o`
 moves among local frames.  The old hard-coded local `C-x 0/1/2/3` carve-out is
 not installed in native leaves.
 
