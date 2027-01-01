@@ -1068,6 +1068,59 @@
                                 (plist-get (cadr (car sent)) :op))
                      '("host" 2))))))
 
+;; phone2, 2027-01-01: C-/ straight after M-DEL did nothing.  The M-DEL ran
+;; on Zone, the next grant started with no local undo entries, and the grant
+;; swallowed C-/ without sending it anywhere.
+(ert-deftest tt-mirror-rga-undo-with-nothing-local-goes-to-zone ()
+  (require 'futon4a-together)
+  (let* ((doc (futon4a-together-from-runs
+               '(((id . ("host" 1)) (text . "abc")
+                  (attrs . ((author . "host"))) (deleted . nil)))))
+         (tt-mirror-line-mode-enabled t)
+         (tt-mirror--rga-command-n nil)
+         (tt-mirror--client-id "11111111111111111111111111111111")
+         (tt-mirror--rga-line
+          (list :id "grant" :window "w" :doc doc :text "abc" :point 3
+                :undo nil :last-n 0))
+         (tt-mirror--connected t) (tt-mirror--sent 0) sent)
+    (cl-letf (((symbol-function 'tt-mirror--send-line-now)
+               (lambda (kind payload)
+                 (push (list kind payload) sent) (cl-incf tt-mirror--sent)))
+              ((symbol-function 'tt-mirror--rga-window-selected-p)
+               (lambda (_) t))
+              ((symbol-function 'tt-mirror--rga-paint-change) #'ignore)
+              ((symbol-function 'tt-mirror--rga-restore) #'ignore))
+      ;; Nothing typed in this grant: the key is not the grant's.
+      (dolist (key (list ?\C-/ ?\C-_))
+        (should-not (tt-mirror--rga-line-event key)))
+      (should-not sent)
+      (should (equal (plist-get tt-mirror--rga-line :text) "abc"))
+      ;; After a local edit the grant owns undo again and reverts the edit.
+      (should (tt-mirror--rga-line-event ?d))
+      (should (equal (plist-get tt-mirror--rga-line :text) "abcd"))
+      (should (tt-mirror--rga-line-event ?\C-/))
+      (should (equal (plist-get tt-mirror--rga-line :text) "abc"))
+      ;; That used the one entry; the next C-/ belongs to Zone.
+      (should-not (tt-mirror--rga-line-event ?\C-/)))))
+
+(ert-deftest tt-mirror-native-draft-undo-with-nothing-local-goes-to-zone ()
+  (let* ((tt-mirror-native-drafts-enabled t)
+         (tt-mirror--rga-command-n nil)
+         (tt-mirror-native--drafts (make-hash-table :test #'equal))
+         (tt-mirror-native--draft-key '("w" . "b"))
+         applied)
+    (puthash tt-mirror-native--draft-key
+             (list :text "abc" :point 3 :undo nil) tt-mirror-native--drafts)
+    (cl-letf (((symbol-function 'tt-mirror-native--apply-draft-operation)
+               (lambda (op) (push op applied) t)))
+      (should-not (tt-mirror-native-draft-event ?\C-/))
+      (should-not applied)
+      (puthash tt-mirror-native--draft-key
+               (list :text "abcd" :point 4 :undo '(("abc" . 3)))
+               tt-mirror-native--drafts)
+      (should (tt-mirror-native-draft-event ?\C-/))
+      (should (equal applied '(:undo))))))
+
 (ert-deftest tt-mirror-rga-paint-failure-still-sends-the-operation ()
   ;; Emulator, 2026-12-20: painting raised args-out-of-range after a host
   ;; redraw, the OP was never sent, and Zone refused every later one.

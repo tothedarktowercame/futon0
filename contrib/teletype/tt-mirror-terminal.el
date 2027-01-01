@@ -1788,7 +1788,10 @@ whether it is selected."
              (not tt-mirror--rga-command-n)
              (not tt-mirror--rga-line)
              (let ((operation (tt-mirror--line-edit-operation event)))
-               (and operation (not (eq operation :return))))
+               (and operation (not (eq operation :return))
+                    (not (and (null tt-mirror--rga-held)
+                              (tt-mirror--undo-goes-to-zone-p
+                               operation nil)))))
              (tt-mirror--rga-window-selected-p
               (car tt-mirror--rga-line-request)))
     (unless tt-mirror--rga-held
@@ -2302,6 +2305,14 @@ authoritative snapshot; reset the replacement origin and painted text from it."
    ((memq event (list ?\C-_ ?\C-/)) :undo)
    ((memq event (list ?\C-m 'return)) :return)))
 
+(defun tt-mirror--undo-goes-to-zone-p (operation undo)
+  "Return non-nil when OPERATION is an undo with no local UNDO entries.
+The local draft only remembers its own edits.  After a kill, a yank or any
+other command that ran on Zone, the grant or draft starts again with an empty
+list, and C-/ has to reach Zone's own undo (phone2, 2027-01-01: C-/ after
+M-DEL did nothing)."
+  (and (eq operation :undo) (null undo)))
+
 (defun tt-mirror-native--draft-for-window (window-id)
   "Return (KEY . DRAFT) for WINDOW-ID, if one is retained."
   (let (found)
@@ -2490,14 +2501,19 @@ authoritative snapshot; reset the replacement origin and painted text from it."
     (let* ((key tt-mirror-native--draft-key)
            (draft (and key (gethash key tt-mirror-native--drafts)))
            (conflict (and draft (plist-get draft :conflict))))
-      (if conflict
+      (cond
+       ((and (not conflict)
+             (tt-mirror--undo-goes-to-zone-p
+              operation (and draft (plist-get draft :undo))))
+        nil)
+       (conflict
           (progn
             ;; A retained draft still owns its editing keys after the host
             ;; input region disappears.  Do not let them fall through into
             ;; agent output which has since become read-only.
             (message "tt-mirror: draft is stale; %s" conflict)
-            t)
-        (tt-mirror-native--apply-draft-operation operation))))))
+            t))
+       (t (tt-mirror-native--apply-draft-operation operation)))))))
 
 (defun tt-mirror-native--number-queued-draft (key number)
   "Assign reconnect NUMBER to the queued native draft at KEY."
@@ -2817,6 +2833,10 @@ An RGA grant already has ordered OPs and needs only the normal END."
                          (append (plist-get tt-mirror--rga-line :after-recovery)
                                  (list event))))
         t)
+       ((tt-mirror--undo-goes-to-zone-p
+         operation (plist-get tt-mirror--rga-line :undo))
+        ;; Nothing of this grant to undo: Zone's undo runs as a key.
+        nil)
        ((and operation (not (eq operation :return)))
         ;; Return t, not the painter's value: a nil here sent the key to Zone
         ;; as well.
