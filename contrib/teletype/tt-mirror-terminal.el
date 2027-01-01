@@ -1342,6 +1342,9 @@ With no connection, say so rather than drop the key silently."
   (if-let* ((number (tt-mirror-frame-key-number event)))
       (tt-mirror-select-host-frame number)
     (when (tt-mirror--sendable-event-p event)
+      (when (and (not (eq tt-mirror--keyboard-role 'viewer))
+                 (tt-mirror--kill-command-p event))
+        (tt-mirror--finish-draft-before-kill))
       (cond
        ((eq tt-mirror--keyboard-role 'viewer)
         (message "tt-mirror: read-only viewer; M-x tt-mirror-request-keyboard asks for control"))
@@ -1563,11 +1566,13 @@ line kept capturing every editing key, and on phone1 no key reached Zone)."
                   text "\n")))
       (setq tt-mirror--rga-line nil
             tt-mirror--rga-deferred-ops nil)
-      (message "tt-mirror: line grant lost (%s)%s" reason
+      (message "tt-mirror: line grant lost (%s)%s%s" reason
                (if (and (stringp text) (not (string-empty-p text)))
                    (format "; text kept in the kill ring and %s"
                            tt-mirror-lost-lines-buffer)
-                 "")))))
+                 "")
+               (if (plist-get state :after-recovery)
+                   "; deferred keys not sent" "")))))
 
 (defun tt-mirror--rga-row-break-before-p (pos gutter)
   "Non-nil when POS starts a projected row, after its GUTTER, below another row."
@@ -1794,7 +1799,10 @@ other, and when neither text is in the buffer nothing is painted."
           (unless (equal text target)
             (tt-mirror--rga-apply-change
              (list target (plist-get draft :point) (plist-get draft :undo))))))
-      (tt-mirror--rga-release-held)))))
+      (tt-mirror--rga-release-held)
+      ;; The recovered OPs must precede the command and every later key.
+      (dolist (event (plist-get draft :after-recovery))
+        (tt-mirror-send-event event))))))
 
 (defun tt-mirror--rga-reconcile (snapshot)
   "Reconcile local granted line state with authoritative SNAPSHOT."
@@ -1958,6 +1966,12 @@ authoritative snapshot; reset the replacement origin and painted text from it."
       (error nil))
     (1- (point))))
 
+(defun tt-mirror--kill-command-p (event)
+  "Whether EVENT must operate on the host's kill ring."
+  (member event (list ?\C-k ?\C-y ?\C-w 'M-backspace
+                      (aref (kbd "M-DEL") 0) (aref (kbd "M-d") 0)
+                      (aref (kbd "M-w") 0) (aref (kbd "M-y") 0))))
+
 (defun tt-mirror--line-edit-operation (event)
   "Return a local line-edit operation for EVENT, or nil."
   (cond
@@ -1967,16 +1981,14 @@ authoritative snapshot; reset the replacement origin and painted text from it."
    ;; showed the line twice (phone2, 2026-12-21).
    ((memq event (list (aref (kbd "DEL") 0) ?\C-h 'backspace)) :delete-backward)
    ((memq event (list ?\C-d 'delete)) :delete-forward)
-   ((eq event ?\C-k) :kill-line)
+   ;; Kill, copy, yank and yank-pop belong to Zone.  An ordinary event
+   ;; ends the grant before it is numbered, after all preceding OPs.
    ((memq event (list ?\C-b 'left)) :backward)
    ((memq event (list ?\C-f 'right)) :forward)
    ((eq event ?\C-a) :beginning)
    ((eq event ?\C-e) :end)
    ((equal event (aref (kbd "M-b") 0)) :backward-word)
    ((equal event (aref (kbd "M-f") 0)) :forward-word)
-   ((member event (list (aref (kbd "M-DEL") 0) 'M-backspace))
-    :delete-backward-word)
-   ((eq event ?\C-y) :yank)
    ((memq event (list ?\C-_ ?\C-/)) :undo)
    ((memq event (list ?\C-m 'return)) :return)))
 
@@ -2090,14 +2102,22 @@ authoritative snapshot; reset the replacement origin and painted text from it."
         (setq tt-mirror-native--draft-key key)
         draft))))
 
-(defun tt-mirror-native--submit-draft (key draft)
-  "Atomically submit DRAFT at KEY, returning non-nil when accepted."
+(defun tt-mirror--prompt-bytes (draft submit preserve-point)
+  "Encode a legacy DRAFT handover, preserving point before a host command."
   (let* ((events (append
                   (list ?\C-e)
                   (make-list (length (plist-get draft :base))
                              (aref (kbd "DEL") 0))
-                  (string-to-list (plist-get draft :text)) (list ?\C-m)))
-         (bytes (apply #'concat (mapcar #'tt-mirror-encode events)))
+                  (string-to-list (plist-get draft :text))
+                  (cond (submit (list ?\C-m))
+                        (preserve-point
+                         (make-list (- (length (plist-get draft :text))
+                                       (plist-get draft :point)) ?\C-b))))))
+    (apply #'concat (mapcar #'tt-mirror-encode events))))
+
+(defun tt-mirror-native--submit-draft (key draft &optional handover)
+  "Send DRAFT at KEY.  With HANDOVER, restore point instead of submitting."
+  (let* ((bytes (tt-mirror--prompt-bytes draft (not handover) handover))
          (commit (tt-mirror--submit-bytes bytes key)))
     (when commit
       (puthash key (plist-put draft :commit-n commit) tt-mirror-native--drafts)
@@ -2127,7 +2147,6 @@ authoritative snapshot; reset the replacement origin and painted text from it."
              (when (> (point) start) (delete-region (1- (point)) (point))))
             (:delete-forward
              (when (< (point) end) (delete-region (point) (1+ (point)))))
-            (:kill-line (when (< (point) end) (kill-region (point) end)))
             (:backward (when (> (point) start) (backward-char 1)))
             (:forward (when (< (point) end) (forward-char 1)))
             (:beginning (goto-char start))
@@ -2138,11 +2157,6 @@ authoritative snapshot; reset the replacement origin and painted text from it."
             (:forward-word
              (goto-char (+ start (tt-mirror--line-edit-move-word
                                   old-point 1 old-text))))
-            (:delete-backward-word
-             (let ((before (tt-mirror--line-edit-move-word
-                            old-point -1 old-text)))
-               (delete-region (+ start before) (point))))
-            (:yank (insert (condition-case nil (current-kill 0 t) (error ""))))
             (:undo
              (when-let* ((prior (car (plist-get draft :undo))))
                (delete-region start end)
@@ -2160,6 +2174,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror-native-draft-event (event)
   "Handle EVENT in a native projection draft; return non-nil if owned."
   (when (and tt-mirror-native-drafts-enabled
+             (not tt-mirror--rga-command-n)
              (tt-mirror--line-edit-operation event))
     (let ((operation (tt-mirror--line-edit-operation event)))
     (let* ((key tt-mirror-native--draft-key)
@@ -2224,25 +2239,12 @@ authoritative snapshot; reset the replacement origin and painted text from it."
        (when (< point (length text))
          (setq text (concat (substring text 0 point)
                             (substring text (1+ point))))))
-      (:kill-line
-       (when (< point (length text))
-         (kill-new (substring text point))
-         (setq text (substring text 0 point))))
       (:backward (setq point (max 0 (1- point))))
       (:forward (setq point (min (length text) (1+ point))))
       (:beginning (setq point 0))
       (:end (setq point (length text)))
       (:backward-word (setq point (tt-mirror--line-edit-move-word point -1 text)))
       (:forward-word (setq point (tt-mirror--line-edit-move-word point 1 text)))
-      (:delete-backward-word
-       (let ((before (tt-mirror--line-edit-move-word point -1 text)))
-         (setq text (concat (substring text 0 before)
-                            (substring text point))
-               point before)))
-      (:yank
-       (let ((yank (condition-case nil (current-kill 0 t) (error ""))))
-         (setq text (concat (substring text 0 point) yank (substring text point))
-               point (+ point (length yank)))))
       (:undo
        (let ((prior (car (plist-get tt-mirror--line-edit :undo))))
          (when prior
@@ -2254,8 +2256,8 @@ authoritative snapshot; reset the replacement origin and painted text from it."
     (tt-mirror--line-edit-refresh)
     (tt-mirror--line-edit-schedule)))
 
-(defun tt-mirror--line-edit-flush (&optional submit)
-  "Replace the host prompt with the local text; when SUBMIT, append RET."
+(defun tt-mirror--line-edit-flush (&optional submit preserve-point)
+  "Replace the prompt, appending RET for SUBMIT or restoring PRESERVE-POINT."
   (when (and tt-mirror--line-edit
              (not (plist-get tt-mirror--line-edit :commit-n)))
     (when (timerp tt-mirror--line-edit-timer)
@@ -2263,25 +2265,30 @@ authoritative snapshot; reset the replacement origin and painted text from it."
     (setq tt-mirror--line-edit-timer nil)
     ;; Delete the old input from its end instead of C-k: replacing a prompt
     ;; must not overwrite the host's kill ring with an implementation detail.
-    (let* ((events (append
-                    (list ?\C-e)
-                    (make-list (length (plist-get tt-mirror--line-edit :base))
-                               (aref (kbd "DEL") 0))
-                    (string-to-list (plist-get tt-mirror--line-edit :text))
-                    (and submit (list ?\C-m))))
+    (let* ((bytes (tt-mirror--prompt-bytes tt-mirror--line-edit submit preserve-point))
            ;; phoneclient writes one KEY payload completely before publishing
            ;; its number.  A whole replacement is therefore one atomic,
            ;; replayable item rather than a synchronous loop of key sends.
-           (bytes (apply #'concat (mapcar #'tt-mirror-encode events)))
            (commit (tt-mirror--submit-bytes bytes t)))
       (when commit
         (setq tt-mirror--line-edit
               (plist-put tt-mirror--line-edit :commit-n commit))))))
 
+(defun tt-mirror--finish-draft-before-kill ()
+  "Hand off any unsent legacy draft before the host acts at its point.
+An RGA grant already has ordered OPs and needs only the normal END."
+  (when (and tt-mirror--line-edit (not (plist-get tt-mirror--line-edit :commit-n)))
+    (tt-mirror--line-edit-flush nil t))
+  (when-let* ((key (and tt-mirror-native-drafts-enabled tt-mirror-native--draft-key))
+              (draft (gethash key tt-mirror-native--drafts)))
+    (when (and (not (plist-get draft :commit-n)) (not (plist-get draft :conflict)))
+      (tt-mirror-native--submit-draft key draft t))))
+
 (defun tt-mirror--line-edit-event (event)
   "Handle EVENT locally in an advertised prompt; return non-nil if owned."
   (let ((operation (tt-mirror--line-edit-operation event)))
     (when (and tt-mirror-line-mode-enabled
+               (not tt-mirror--rga-command-n)
                ;; With the native frame, line mode is the grant; until one
                ;; arrives keys go to Zone directly.  The prompt-edit path
                ;; took the RET that ended a grant and retyped the line, and
@@ -2321,10 +2328,6 @@ authoritative snapshot; reset the replacement origin and painted text from it."
        (when (< point (length text))
          (setq text (concat (substring text 0 point)
                             (substring text (1+ point))))))
-      (:kill-line
-       (when (< point (length text))
-         (kill-new (substring text point))
-         (setq text (substring text 0 point))))
       (:backward (setq point (max 0 (1- point))))
       (:forward (setq point (min (length text) (1+ point))))
       (:beginning (setq point 0))
@@ -2333,14 +2336,6 @@ authoritative snapshot; reset the replacement origin and painted text from it."
        (setq point (tt-mirror--line-edit-move-word point -1 text)))
       (:forward-word
        (setq point (tt-mirror--line-edit-move-word point 1 text)))
-      (:delete-backward-word
-       (let ((before (tt-mirror--line-edit-move-word point -1 text)))
-         (setq text (concat (substring text 0 before) (substring text point))
-               point before)))
-      (:yank
-       (let ((yank (condition-case nil (current-kill 0 t) (error ""))))
-         (setq text (concat (substring text 0 point) yank (substring text point))
-               point (+ point (length yank)))))
       (:undo
        (when-let* ((prior (car undo)))
          (setq text (car prior) point (cdr prior) undo (cdr undo)))))
@@ -2502,9 +2497,19 @@ authoritative snapshot; reset the replacement origin and painted text from it."
               (plist-get tt-mirror--rga-line :window)))
     (let ((operation (tt-mirror--line-edit-operation event)))
       (cond
+       ((and (plist-get tt-mirror--rga-line :recovering)
+             (or (plist-get tt-mirror--rga-line :after-recovery)
+                 (tt-mirror--kill-command-p event)))
+        ;; A kill or yank cannot run on the old grant. Keep subsequent
+        ;; typing behind it, rather than folding it into the recovered text.
+        (setq tt-mirror--rga-line
+              (plist-put tt-mirror--rga-line :after-recovery
+                         (append (plist-get tt-mirror--rga-line :after-recovery)
+                                 (list event))))
+        t)
        ((and operation (not (eq operation :return)))
         ;; Return t, not the painter's value: a nil here sent the key to Zone
-        ;; as well (M-DEL deleted two words, emulator 2026-12-20).
+        ;; as well.
         (tt-mirror--rga-apply-operation operation)
         t)
        ((plist-get tt-mirror--rga-line :recovering)
@@ -2682,10 +2687,8 @@ host frame, so send `C-x 1' there instead."
   (interactive)
   (tt-mirror-native--ensure-remote-selection)
   (let* ((keys (this-command-keys-vector))
-         ;; ESC DEL, ESC b, ESC f reach here through the ESC prefix map; under
-         ;; a line grant they are line edits (M-DEL, M-b, M-f), not keys for
-         ;; Zone.  Sent as keys they edited the input on Zone and ended the
-         ;; grant (emulator, 2026-12-20).
+         ;; ESC b and ESC f are local word motion under a grant. ESC DEL
+         ;; is a kill, so it must run on Zone with the rest of the ring.
          (meta (cond
                 ((and (= (length keys) 2) (eql (aref keys 0) ?\e)
                       (characterp (aref keys 1)))
@@ -2702,7 +2705,9 @@ host frame, so send `C-x 1' there instead."
       (when tt-mirror--rga-held (tt-mirror--rga-release-held))
       ;; Never interpret a prefix in isolation: C-h f is help, not DEL.
       (when (> (length keys) 0) (tt-mirror--rga-finish))
-      (mapc #'tt-mirror-send-event (append keys nil)))))
+      (if (and meta (tt-mirror--kill-command-p meta))
+          (tt-mirror-send-event meta)
+        (mapc #'tt-mirror-send-event (append keys nil))))))
 
 ;; Termux grows and shrinks its font with Ctrl+Alt+plus and Ctrl+Alt+minus.
 ;; Joe (2026-12-21) wants the same keys, scaling the whole phone frame,
@@ -2909,6 +2914,11 @@ other local selection change would take keys away from the minibuffer."
     (define-key map (kbd "C-]") #'tt-mirror-switch-view)
     map)
   "Host input map with phone-local window commands and navigation.")
+
+;; The catch-all does not override every global binding. Install these
+;; explicitly, including on reload and for the indirect relay's parent.
+(dolist (key '("C-k" "C-y" "C-w" "M-d" "M-w" "M-y" "M-DEL" "M-<backspace>"))
+  (define-key tt-mirror-input-mode-map (kbd key) #'tt-mirror-type))
 
 (defvar-local tt-mirror--inactive-face-remap nil)
 (defvar-local tt-mirror--buffer-input-mode nil)

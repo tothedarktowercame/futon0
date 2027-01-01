@@ -594,3 +594,151 @@
           (tt-mirror--offer-cached-frame proc)
           (should-not offered))
       (delete-process proc))))
+
+(defun tt-ring-run (keys &optional at-start recovering)
+  "Send KEYS from a granted input, keeping the host and phone rings separate."
+  (tt-line-test-with-region
+    (let* ((proc (make-pipe-process :name "tt-ring-test" :noquery t))
+           (tt-mirror--connection proc)
+           (tt-mirror--input-connection proc)
+           (tt-mirror--client-id tt-line-test-client)
+           (tt-mirror--keyboard-role 'keyboard)
+           (tt-mirror--connected t)
+           (tt-mirror--want t)
+           (tt-mirror-native-frame-enabled t)
+           (tt-mirror--native-frame (selected-frame))
+           (tt-mirror-native-drafts-enabled nil)
+           (tt-mirror--inflight-items nil)
+           (tt-mirror--queued-events nil)
+           (tt-mirror--sent 0)
+           (tt-mirror--hold 0)
+           (tt-mirror--rga-line nil)
+           (tt-mirror--rga-line-request nil)
+           (tt-mirror--rga-begin-n nil)
+           (tt-mirror--rga-command-n nil)
+           (tt-mirror--rga-held nil)
+           (tt-mirror--line-edit nil)
+           (tt-mirror-last-snapshot nil)
+           (kill-ring '("phone"))
+           (kill-ring-yank-pointer kill-ring)
+           (interprogram-paste-function nil)
+           (interprogram-cut-function nil)
+           (ordinary (generate-new-buffer " *tt-ring-ordinary*"))
+           trace pending host-ring host-text other-text)
+      (unwind-protect
+          (progn
+            ;; Establish the previous host kill before taking the grant.
+            (let ((kill-ring '("older")) (kill-ring-yank-pointer nil))
+              (set-window-buffer window ordinary)
+              (with-current-buffer ordinary
+                (insert "Zone")
+                (goto-char (point-min))
+                (execute-kbd-macro (kbd "C-k C-a")))
+              (setq host-ring kill-ring))
+            (set-window-buffer window buffer)
+            (set-window-point window (with-current-buffer buffer (point-max)))
+            (when at-start (set-window-point window 9))
+            (cl-letf (((symbol-function 'tt-mirror--rga-window-selected-p)
+                       (lambda (id) (equal id window-id)))
+                      ((symbol-function 'tt-mirror-native--ensure-remote-selection) #'ignore)
+                      ((symbol-function 'tt-mirror--rga-projection-window) #'ignore)
+                      ((symbol-function 'tt-mirror--predict) #'ignore)
+                      ((symbol-function 'tt-mirror--send-input-line)
+                       (lambda (line)
+                         (push line trace)
+                         (push (car (last tt-mirror--inflight-items)) pending)
+                         t)))
+              (should (tt-mirror--line-begin tt-line-test-client
+                                             (list :window window-id :revision revision)))
+              (setq tt-mirror-last-snapshot
+                    (list :windows
+                          (list (list :selected t :id window-id :buffer-id "b"
+                                      :input-region (tt-mirror--window-input-region window)))
+                          :line-grant (tt-mirror--line-wire-grant tt-line-test-client)))
+              (tt-mirror--rga-reconcile tt-mirror-last-snapshot)
+              (when recovering
+                ;; The host has the whole line and the fresh grant is in
+                ;; flight. Delay delivery of its snapshot until after KEYS.
+                (tt-mirror--line-end 'owner-disconnected)
+                (setq tt-mirror--rga-line-request
+                      (tt-mirror--rga-request-key tt-mirror-last-snapshot)
+                      tt-mirror--rga-begin-n 1
+                      tt-mirror--rga-line
+                      (plist-put tt-mirror--rga-line :recovering
+                                 tt-mirror--rga-line-request))
+                (should (tt-mirror--line-begin tt-line-test-client
+                                               (list :window window-id :revision revision))))
+              (dolist (key keys)
+                (if (sequencep key)
+                    (cl-letf (((symbol-function 'this-command-keys-vector)
+                               (lambda () (vconcat key))))
+                      (tt-mirror-native-type-sequence))
+                  (let ((last-command-event key)) (tt-mirror-type))))
+              (when recovering
+                (should-not trace)
+                (setq tt-mirror-last-snapshot
+                      (plist-put tt-mirror-last-snapshot :line-grant
+                                 (tt-mirror--line-wire-grant tt-line-test-client)))
+                (tt-mirror--rga-reconcile tt-mirror-last-snapshot)))
+            (let ((kill-ring host-ring) (kill-ring-yank-pointer host-ring))
+              (with-current-buffer buffer
+                (goto-char (if at-start 9 (point-max)))
+                (let ((bytes ""))
+                  (dolist (item (reverse pending))
+                    (let ((payload (plist-get item :line-payload)))
+                      (pcase (plist-get item :line-kind)
+                        ("OP" (should (tt-mirror--line-apply tt-line-test-client payload)))
+                        ("END" (should (tt-mirror--line-end 'client-ended)))
+                        (_ (setq bytes (concat bytes (plist-get item :bytes)))))))
+                  (goto-char (window-point window))
+                  (unless (string-empty-p bytes)
+                    (execute-kbd-macro bytes)))
+                (setq host-text (buffer-substring-no-properties 9 (point-max))))
+              (set-window-buffer window ordinary)
+              (with-current-buffer ordinary
+                (goto-char (point-max))
+                (execute-kbd-macro (kbd "C-y"))
+                (setq other-text (buffer-string))))
+            (list :text host-text :other other-text :phone kill-ring
+                  :wire (mapcar (lambda (line) (nth 2 (split-string line)))
+                                (reverse trace))))
+        (delete-process proc)
+        (kill-buffer ordinary)))))
+
+(ert-deftest tt-ring-yank-uses-ordinary-host-kill ()
+  (let ((result (tt-ring-run '(?\C-y))))
+    (should (equal (plist-get result :text) "abcZone"))
+    (should (equal (plist-get result :wire) '("END" "19")))
+    (should (equal (plist-get result :phone) '("phone")))))
+
+(ert-deftest tt-ring-kill-is-available-in-another-buffer ()
+  (let ((result (tt-ring-run '(?\C-k) t)))
+    (should (equal (plist-get result :text) ""))
+    (should (equal (plist-get result :other) "abc"))
+    (should (equal (plist-get result :wire) '("END" "0b")))
+    (should (equal (plist-get result :phone) '("phone")))))
+
+(ert-deftest tt-ring-yank-pop-cycles-host-ring ()
+  (let ((result (tt-ring-run (list ?\C-y (kbd "M-y")))))
+    (should (equal (plist-get result :text) "abcolder"))
+    (should (equal (plist-get result :wire) '("END" "19" "1b79")))
+    (should (equal (plist-get result :phone) '("phone")))))
+
+(ert-deftest tt-ring-typing-keeps-ops-before-word-kill ()
+  (let ((result (tt-ring-run (list ?x ?y (kbd "M-DEL")))))
+    (should (equal (plist-get result :wire) '("OP" "OP" "END" "1b7f")))
+    (should (equal (plist-get result :other) "abcxy"))
+    (should (equal (plist-get result :phone) '("phone")))))
+
+(ert-deftest tt-ring-rapid-typing-around-kill-and-yank ()
+  (let ((result (tt-ring-run '(?x ?\C-k ?y ?\C-y ?z) t)))
+    (should (equal (plist-get result :wire) '("OP" "END" "0b" "79" "19" "7a")))
+    (should (equal (plist-get result :text) "xyabcz"))
+    (should (equal (plist-get result :other) "abc"))
+    (should (equal (plist-get result :phone) '("phone")))))
+
+(ert-deftest tt-ring-yank-and-typing-wait-for-recovered-grant ()
+  (let ((result (tt-ring-run '(?\C-y ?z) nil t)))
+    (should (equal (plist-get result :wire) '("END" "19" "7a")))
+    (should (equal (plist-get result :text) "abcZonez"))
+    (should (equal (plist-get result :phone) '("phone")))))

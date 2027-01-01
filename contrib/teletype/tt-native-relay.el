@@ -280,8 +280,6 @@ whole draft for an ordinary insertion, deletion, or motion."
              (when (> (point) start) (delete-region (1- (point)) (point))))
             (:delete-forward
              (when (< (point) end) (delete-region (point) (1+ (point)))))
-            (:kill-line
-             (when (< (point) end) (kill-region (point) end)))
             (:backward (when (> (point) start) (backward-char 1)))
             (:forward (when (< (point) end) (forward-char 1)))
             (:beginning (goto-char start))
@@ -292,11 +290,6 @@ whole draft for an ordinary insertion, deletion, or motion."
             (:forward-word
              (goto-char (+ start (tt-mirror--line-edit-move-word
                                   (- (point) start) 1 old-text))))
-            (:delete-backward-word
-             (let ((before (tt-mirror--line-edit-move-word
-                            (- (point) start) -1 old-text)))
-               (delete-region (+ start before) (point))))
-            (:yank (insert (condition-case nil (current-kill 0 t) (error ""))))
             (:undo
              (let ((prior (car (plist-get tt-mirror--line-edit :undo))))
                (when prior
@@ -347,7 +340,8 @@ when that barrier is acknowledged."
   ;; During an idle handover the line editor intentionally refuses to start
   ;; from its still-stale snapshot.  Ordinary tt-mirror falls back to the exact
   ;; event path here; the indirect view must do the same, especially for RET.
-  (let* ((operation (tt-mirror--line-edit-operation event)))
+  (let* ((operation (and (not tt-mirror--rga-command-n)
+                         (tt-mirror--line-edit-operation event))))
     (when (and operation (not (eq operation :return)))
       (tt-native-relay--continue-after-commit))
     (let ((owned (if (eq operation :return)
@@ -403,7 +397,7 @@ remap of `self-insert-command' alone never reaches the real command loop."
     (tt-native-relay--edit-event ?\C-d)))
 
 (defun tt-native-relay-kill-line ()
-  "Kill from point to the end of the local draft."
+  "Send C-k to Zone."
   (interactive)
   (tt-native-relay--edit-event ?\C-k))
 
@@ -440,13 +434,13 @@ COMMAND is retained in the call shape for compatibility with the prototype."
   (dotimes (_ count) (tt-native-relay--edit-event (aref (kbd "M-f") 0))))
 
 (defun tt-native-relay-delete-backward-word (count)
-  "Delete COUNT words backward in the local draft."
+  "Send COUNT backward word kills to Zone."
   (interactive "p")
   (dotimes (_ count)
     (tt-native-relay--edit-event (aref (kbd "M-DEL") 0))))
 
 (defun tt-native-relay-yank ()
-  "Yank into the local draft without contacting Zone."
+  "Yank from Zone's kill ring."
   (interactive)
   (tt-native-relay--edit-event ?\C-y))
 
