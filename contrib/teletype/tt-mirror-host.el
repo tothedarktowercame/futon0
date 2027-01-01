@@ -492,7 +492,10 @@ read from buffer positions so overlay invisibility is honored.
 REGION-POINT is the window's point for highlighting the active region,
 even when there is no POINT to map in this slice.
 With POSITIONS, return a third element of sparse source spans."
-  (let ((pos begin) (out "") (region-point (or region-point point)) mapped spans)
+  ;; A mapped leaf carries its source mark separately.  Baking the region
+  ;; into its faces would leave a stale highlight after a local C-g.
+  (let ((pos begin) (out "")
+        (region-point (and (not positions) (or region-point point))) mapped spans)
     (while (< pos end)
       (let* ((invisible (invisible-p pos))
              (ellipsis (eq invisible 2))
@@ -1087,6 +1090,10 @@ the current picture, leaving mode lines and other live state to the caller."
          (when positions
            (list :start (window-start w) :point (window-point w)
                  :mark (mark t) :mark-active (and mark-active t)
+                 :mark-keys (cl-loop for key in '(?\C-@ ?\C-\s)
+                                     when (eq (key-binding (vector key) nil nil (window-point w))
+                                              'set-mark-command)
+                                     collect key)
                  :bounds (list (point-min) (point-max))
                  :tick (buffer-chars-modified-tick)
                  :positions positions :row-ends row-ends :words words))
@@ -1549,6 +1556,21 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                                                (1- pt) 'display)))))
                               (eq (key-binding "a") 'self-insert-command)))))))
 
+(defun tt-mirror--position-mark-valid-p (payload)
+  "Check both ends of a mark change before moving point or mark."
+  (let ((mark (plist-get payload :mark))
+        (active (plist-get payload :mark-active)))
+    (and (plist-member payload :from-mark)
+         (plist-member payload :from-mark-active)
+         (plist-member payload :mark)
+         (plist-member payload :mark-active)
+         (equal (plist-get payload :from-mark) (mark t))
+         (eq (plist-get payload :from-mark-active) (and mark-active t))
+         (memq active '(nil t))
+         (if mark
+             (and (integerp mark) (<= (point-min) mark (point-max)))
+           (and (not active) (not (mark t)))))))
+
 (defun tt-mirror--position-apply (client payload)
   "Move the selected window only if CLIENT's entire source pin still holds."
   (when-let* ((frame (tt-mirror--shown-frame))
@@ -1556,7 +1578,11 @@ the desk terminal is selected, so read the mirrored terminal's binding."
               (window (tt-mirror--line-window (plist-get payload :window)))
               (point (plist-get payload :point)))
     (with-current-buffer (window-buffer window)
-      (when (and (stringp client) (equal client tt-mirror--keyboard-owner)
+      (let ((region (or (plist-member payload :mark)
+                        (plist-member payload :mark-active)
+                        (plist-member payload :from-mark)
+                        (plist-member payload :from-mark-active))))
+        (when (and (stringp client) (equal client tt-mirror--keyboard-owner)
                  (not tt-mirror--line-grant)
                  (not (minibufferp))
                  (not (minibuffer-window-active-p (minibuffer-window frame)))
@@ -1569,9 +1595,17 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                  (equal (plist-get payload :tick) (buffer-chars-modified-tick))
                  (equal (plist-get payload :bounds) (list (point-min) (point-max)))
                  (equal (plist-get payload :from) (window-point window))
-                 (integerp point) (<= (point-min) point (point-max)))
-        (set-window-point window point)
-        t))))
+                 (integerp point) (<= (point-min) point (point-max))
+                 (or (not region) (tt-mirror--position-mark-valid-p payload)))
+          (set-window-point window point)
+          (when region
+            (let ((mark (plist-get payload :mark))
+                  (active (plist-get payload :mark-active)))
+              (when (and mark (not (equal mark (mark t))))
+                (push-mark mark t active))
+              (cond ((and active (not mark-active)) (activate-mark))
+                    ((and (not active) mark-active) (deactivate-mark t)))))
+          t)))))
 
 (defun tt-mirror--client-snapshot (proc snapshot)
   "Return SNAPSHOT with PROC's executed key number."
@@ -1587,6 +1621,7 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                   :position-supported (and (processp tt-mirror--phoneclient)
                                            (process-get tt-mirror--phoneclient
                                                         'tt-mirror-position-supported))
+                  :position-region-supported t
                   :position-result (and (eq snapshot tt-mirror--last)
                                         (cdr (assoc client tt-mirror--last-position-results)))
                   :line-grant grant :line-grant-ended ended))))
@@ -1599,7 +1634,8 @@ When ROWS is non-nil, encode a same-length :rows value as indexed changes."
     ;; The delta otherwise visits only keys still present in NEW.
     (when (and rows (plist-get old :positions) (not (plist-get new :positions)))
       (setq changes (list :start nil :point nil :mark nil :mark-active nil
-                          :bounds nil :tick nil :positions nil :row-ends nil :words nil)))
+                          :mark-keys nil :bounds nil :tick nil :positions nil
+                          :row-ends nil :words nil)))
     (setq tail new)
     (while tail
       (let* ((key (pop tail)) (value (pop tail)) (before (plist-get old key)))
