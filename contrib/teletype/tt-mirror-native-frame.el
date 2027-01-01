@@ -167,23 +167,28 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
               (push line lines)))))
       (nreverse lines))))
 
+(defvar tt-mirror-native--held-projection nil
+  "Projection (BUFFER . POINT) to keep during a single handover redraw.")
+
 (defun tt-mirror-native--draw-leaf (frame window snapshot node &optional hint-rows)
   "Draw leaf NODE from SNAPSHOT in local WINDOW on FRAME."
   (let* ((id (plist-get node :window-id))
          (payload (or (tt-mirror-native--payload snapshot id)
                       (error "tt-mirror: missing payload for %s" id)))
          (buffer (tt-mirror-native--projection-buffer frame snapshot payload))
-         (hint-rows (or hint-rows (tt-mirror-native--hint-rows payload window))))
+         (hint-rows (or hint-rows (tt-mirror-native--hint-rows payload window)))
+         (held (eq buffer (car tt-mirror-native--held-projection))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
-        (erase-buffer)
-        (let ((rows (or hint-rows (tt-mirror-native--rows-with-line-numbers payload)))
-              (wrapped-rows (and (not hint-rows) (plist-get payload :wrapped-rows))))
-          (insert (mapconcat #'identity
-                             (if wrapped-rows
-                                 (tt-mirror-native--hide-wrap-marks rows wrapped-rows)
-                               rows)
-                             "\n")))
+        (unless held
+          (erase-buffer)
+          (let ((rows (or hint-rows (tt-mirror-native--rows-with-line-numbers payload)))
+                (wrapped-rows (and (not hint-rows) (plist-get payload :wrapped-rows))))
+            (insert (mapconcat #'identity
+                               (if wrapped-rows
+                                   (tt-mirror-native--hide-wrap-marks rows wrapped-rows)
+                                 rows)
+                               "\n"))))
         ;; A line painted locally under a grant can outgrow its host row and
         ;; take one more screen line before the host's redraw arrives.  With
         ;; the default `scroll-conservatively' redisplay then recentres the
@@ -210,15 +215,17 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
       (let ((row (or (plist-get payload :point-row) 0))
             (column (+ (or (plist-get payload :line-number-width) 0)
                        (or (plist-get payload :point-col) 0))))
-        (goto-char (point-min))
-        (forward-line row)
-        (move-to-column column)
+        (if held
+            (goto-char (cdr tt-mirror-native--held-projection))
+          (goto-char (point-min))
+          (forward-line row)
+          (move-to-column column))
         (set-window-point window (point))
         (set-window-start window (point-min) t)))
     (set-window-parameter window 'tt-mirror-remote-window-id id)
     (with-current-buffer buffer
       (setq-local tt-mirror-native--payload payload)
-      (when (fboundp 'tt-mirror-native--restore-draft)
+      (when (and (not held) (fboundp 'tt-mirror-native--restore-draft))
         (tt-mirror-native--restore-draft buffer payload window)))
     (when (fboundp 'tt-mirror-native-input-mode)
       (with-current-buffer buffer (tt-mirror-native-input-mode 1)))
@@ -559,6 +566,8 @@ projection-buffer changes are rolled back together if embodiment fails."
          (previous-key (frame-parameter frame 'tt-mirror-projection-key))
          (minibuffer-window (minibuffer-window frame))
          (previous-minibuffer-buffer (window-buffer minibuffer-window))
+         (hold-mini (eq previous-minibuffer-buffer
+                        (car tt-mirror-native--held-projection)))
          (previous-minibuffer-height (window-total-height minibuffer-window))
          (previous-projection-minibuffer
           (frame-parameter frame 'tt-mirror-projection-minibuffer-buffer))
@@ -586,7 +595,8 @@ projection-buffer changes are rolled back together if embodiment fails."
           (delete-other-windows anchor)
           ;; Reserve the minibuffer first. Resizing it after the split would
           ;; take a row from the hint and hide its last entry.
-          (when hint (tt-mirror-native--draw-minibuffer frame snapshot))
+          (when (and hint (not hold-mini))
+            (tt-mirror-native--draw-minibuffer frame snapshot))
           (setq root (frame-root-window frame))
           (tt-mirror-native--draw-node frame root snapshot
                                        (plist-get snapshot :tree))
@@ -616,7 +626,8 @@ projection-buffer changes are rolled back together if embodiment fails."
                      (window-list frame 'no-minibuf))))))
           (when selected-window
             (set-frame-selected-window frame selected-window 'norecord))
-          (unless hint (tt-mirror-native--draw-minibuffer frame snapshot))
+          (unless (or hint hold-mini)
+            (tt-mirror-native--draw-minibuffer frame snapshot))
           (unless previous-saved
             (set-frame-parameter frame 'tt-mirror-saved-window-state
                                  window-checkpoint))

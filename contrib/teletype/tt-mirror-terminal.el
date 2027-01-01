@@ -932,17 +932,37 @@ it as `browse-url' to follow the phone's normal browser configuration.")
            (message "tt-mirror: terminal render failed: %s"
                       (error-message-string err))))))))
 
+(defun tt-mirror--rga-handover-pending-p (acked)
+  "Whether ACKED still precedes this grant's END or the following command."
+  (when-let* ((end (plist-get tt-mirror--rga-line :ending)))
+    (< acked (max end (or tt-mirror--rga-command-n end)))))
+
+(defun tt-mirror--rga-held-projection (snapshot)
+  "Keep the local projection only for the same remote window and buffer."
+  (when-let* ((scope (plist-get tt-mirror--rga-line :scope))
+              (id (car scope))
+              (window (tt-mirror--rga-projection-window id))
+              (buffer-id (if (equal id (plist-get snapshot :minibuffer-window-id))
+                             (plist-get snapshot :minibuffer-buffer-id)
+                           (plist-get (tt-mirror-native--payload snapshot id) :buffer-id)))
+              ((equal buffer-id (cadr scope))))
+    (cons (window-buffer window) (window-point window))))
+
 (defun tt-mirror--render-snapshot (snapshot)
   "Render full SNAPSHOT through the selected frame embodiment."
   ;; Retire acknowledged input here, not only in `tt-mirror-render': with the
   ;; native frame on, `tt-mirror-render' never runs, the in-flight list grew
   ;; without bound, and a check for unacknowledged keys was always true
   ;; (emulator, 2026-12-20).
-  (tt-mirror--ack-inflight-items (or (plist-get snapshot :acked) 0))
-  (if (and tt-mirror-native-frame-enabled
-           (frame-live-p tt-mirror--native-frame))
-      (tt-mirror-native-apply-frame tt-mirror--native-frame snapshot)
-    (tt-mirror-render snapshot)))
+  (let ((acked (or (plist-get snapshot :acked) 0)))
+    (tt-mirror--ack-inflight-items acked)
+    (if (and tt-mirror-native-frame-enabled
+             (frame-live-p tt-mirror--native-frame))
+        (let ((tt-mirror-native--held-projection
+               (and (tt-mirror--rga-handover-pending-p acked)
+                    (tt-mirror--rga-held-projection snapshot))))
+          (tt-mirror-native-apply-frame tt-mirror--native-frame snapshot))
+      (tt-mirror-render snapshot))))
 
 (defun tt-mirror-ping (&optional n)
   "Measure the round trip to the host N times (default 5); show the times."
@@ -1831,6 +1851,11 @@ other, and when neither text is in the buffer nothing is painted."
          (acked (or (plist-get snapshot :acked) 0))
          (adopted nil))
     (cond
+     ;; END can be acknowledged separately from the command. Keep the
+     ;; ending grant as the paint barrier, even after its client-ended notice.
+     ((and (tt-mirror--rga-handover-pending-p acked)
+           (or (not ended) (eq (plist-get ended :reason) 'client-ended)))
+      nil)
      ((and tt-mirror--rga-line ended
            (equal (plist-get ended :id) (plist-get tt-mirror--rga-line :id)))
       (pcase (plist-get ended :reason)
@@ -1893,6 +1918,7 @@ other, and when neither text is in the buffer nothing is painted."
       ;; The command can leave the same window and revision selected.
       (setq tt-mirror--rga-command-n nil tt-mirror--rga-line-request nil))
     (unless (or tt-mirror--rga-command-n
+                (tt-mirror--rga-handover-pending-p acked)
                 (eq t (plist-get tt-mirror--rga-line :recovering)))
       ;; Adoption may already have painted the missing text.  In particular
       ;; an empty host string always matches, even inside a painted line.
