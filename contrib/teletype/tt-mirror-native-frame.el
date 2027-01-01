@@ -307,10 +307,8 @@ twenty lines.  1.0 turns it off."
   :type 'number)
 
 (defcustom tt-mirror-native-minibuffer-max-lines 2
-  "Most wrapped lines a large one-line message may take; the rest is hidden.
-Without a limit a 72-character message took three large lines, six frame
-lines, and the phone's own shorter messages then sat in a tall empty
-area (phone2, 2026-12-29)."
+  "Most wrapped lines a prompt or message may take at the large size.
+Longer text wraps at the frame's ordinary size."
   :type 'integer)
 
 (defcustom tt-mirror-native-minibuffer-foreground "#2ec4b6"
@@ -344,22 +342,27 @@ keeps that colour."
                            'default (tt-mirror-native--mini-face)))
               tt-mirror-native--echo-remaps)))))
 
-(defun tt-mirror-native--mini-scale (text)
-  "The scale to draw minibuffer TEXT at: the custom one for a single line."
-  (if (and (> tt-mirror-native-minibuffer-scale 1.0)
-           (not (string-search "\n" text)))
-      tt-mirror-native-minibuffer-scale
-    1.0))
-
-(defun tt-mirror-native--mini-rows (text width scale)
-  "Frame lines the minibuffer needs for TEXT in a window WIDTH columns wide.
-At SCALE above 1 the single line is wrapped, and each wrapped line is
-SCALE frame lines tall."
-  (if (= scale 1.0)
-      (max 1 (1+ (cl-count ?\n text)))
-    (let ((wrapped (max 1 (ceiling (* scale (string-width text))
-                                   (max 1 width)))))
-      (ceiling (* scale (min wrapped (max 1 tt-mirror-native-minibuffer-max-lines)))))))
+(defun tt-mirror-native--mini-rows (window text)
+  "Choose the face for TEXT in the current projection buffer and return its height.
+WINDOW already displays the buffer, including the remote cursor."
+  (let ((scale tt-mirror-native-minibuffer-scale)
+        wrapped)
+    (when (and (not truncate-lines) (> scale 1.0))
+      (setq face-remapping-alist
+            `((default ,@(tt-mirror-native--mini-face))))
+      ;; Graphical frames can measure the remapped font.  A text frame
+      ;; ignores face height, so calculate the scaled width in columns.
+      (setq wrapped (if (display-graphic-p (window-frame window))
+                        (count-screen-lines nil nil nil window)
+                      (max 1 (ceiling (* scale (string-width text))
+                                      (max 1 (window-body-width window))))))
+      (when (> wrapped (max 1 tt-mirror-native-minibuffer-max-lines))
+        (setq face-remapping-alist nil)))
+    (cond (truncate-lines (1+ (cl-count ?\n text)))
+          ((and face-remapping-alist (not (display-graphic-p (window-frame window))))
+           (ceiling (* scale wrapped)))
+          (t (max 1 (ceiling (cdr (window-text-pixel-size window))
+                             (frame-char-height (window-frame window))))))))
 
 (defun tt-mirror-native--hold-mini-window-size ()
   "Turn off automatic minibuffer resizing, remembering the old value."
@@ -381,10 +384,7 @@ SCALE frame lines tall."
          (buffer (tt-mirror-native--minibuffer-buffer frame snapshot))
          (text (tt-mirror-native--completion-text
                 snapshot (tt-mirror-native--minibuffer-text snapshot)))
-         ;; The height follows the rows TEXT draws, including completion rows
-         ;; from the snapshot's :completion record.
-         (scale (tt-mirror-native--mini-scale text))
-         (rows (tt-mirror-native--mini-rows text (window-body-width window) scale))
+         rows
          (point (and (plist-get snapshot :minibuffer-selected)
                      (plist-get snapshot :minibuffer-point)))
          ;; Vertico's candidate rows are a before-string at the end of the
@@ -420,19 +420,19 @@ SCALE frame lines tall."
         ;; Android keeps the projected main window selected locally, and an
         ;; inactive real minibuffer does not paint its native cursor.  The
         ;; overlay above embodies the remote cursor without selecting it.
-        ;; A single line is drawn large and wrapped; a list stays truncated.
-        (setq-local truncate-lines (= scale 1.0) cursor-type nil
-                    face-remapping-alist
-                    (and (> scale 1.0)
-                         `((default ,@(tt-mirror-native--mini-face)))))
+        ;; Wrap a single line at either size; a list stays truncated.
+        (setq-local truncate-lines (and (string-search "\n" text) t)
+                    cursor-type nil face-remapping-alist nil)
         (setq buffer-read-only t)))
     (set-window-buffer window buffer)
     (with-current-buffer buffer
       (set-window-point window (min (point-max) (1+ (or point 0))))
-      (when (< (save-excursion (goto-char (window-point window))
-                               (current-column))
-               (window-body-width window))
-        (set-window-hscroll window 0)))
+      (when (or (not truncate-lines)
+                (< (save-excursion (goto-char (window-point window))
+                                   (current-column))
+                   (window-body-width window)))
+        (set-window-hscroll window 0))
+      (setq rows (tt-mirror-native--mini-rows window text)))
     (condition-case nil
         (fit-window-to-buffer window rows rows)
       (error nil))
@@ -442,7 +442,24 @@ SCALE frame lines tall."
       (unless (zerop difference)
         (condition-case nil
             (window-resize window difference nil t)
-          (error nil))))))
+          (error nil))))
+    ;; If even ordinary text exceeds the frame, keep the remote cursor
+    ;; in view.  A subsequent shorter message must start at the top again.
+    (with-current-buffer buffer
+      (set-window-start
+       window (if (and point (not truncate-lines)
+                       (> rows (window-body-height window)))
+                  (save-excursion
+                    ;; At an exact wrap boundary the cursor's after-string
+                    ;; can occupy a line of its own beyond the last character.
+                    (if (= (window-point window) (point-max))
+                        (progn
+                          (goto-char (point-min))
+                          (vertical-motion (- rows (window-body-height window)) window))
+                      (goto-char (window-point window))
+                      (vertical-motion (- 1 (window-body-height window)) window))
+                    (point))
+                (point-min))))))
 
 (defun tt-mirror-native-apply-frame (frame snapshot)
   "Apply validated full SNAPSHOT to dedicated local FRAME.

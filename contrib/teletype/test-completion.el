@@ -99,26 +99,87 @@
               (should (= (line-number-at-pos (overlay-start cursor)) 1)))))
       (tt-mirror-native--release-mini-window-size))))
 
-;; Joe 2026-12-29: a one-line minibuffer is drawn at twice the size; a
+(ert-deftest tt-mirror-native-long-confirmation-wraps-at-normal-size ()
+  (require 'tt-mirror-native-frame)
+  (let* ((frame (selected-frame))
+         (window (minibuffer-window frame))
+         (prompt (concat "Reap 165 agent(s) idle >= 15.0h ("
+                         (mapconcat (lambda (n) (format "codex-%d" n))
+                                    (number-sequence 1 125) ", ")
+                         ")? (y or n) "))
+         (snapshot (list :host-id "h" :frame-id "f" :minibuffer prompt
+                         :minibuffer-active t :minibuffer-selected t
+                         :minibuffer-point (length prompt))))
+    (unwind-protect
+        (progn
+          (tt-mirror-native--draw-minibuffer frame snapshot)
+          (with-current-buffer (window-buffer window)
+            (should (equal (buffer-string) prompt))
+            (should (string-suffix-p "? (y or n) " (buffer-string)))
+            (should-not face-remapping-alist)
+            (should-not truncate-lines)
+            (should (= (window-hscroll window) 0))
+            (should (= (window-start window) (point-min)))
+            (should (>= (window-body-height window)
+                        (count-screen-lines nil nil nil window)))
+            (should (= (window-point window) (point-max)))
+            (should (seq-some (lambda (ov)
+                                (and (overlay-get ov 'tt-mirror-minibuffer-cursor)
+                                     (overlay-get ov 'after-string)))
+                              (overlays-in (1- (point-max)) (point-max))))))
+      (tt-mirror-native--release-mini-window-size))))
+
+(ert-deftest tt-mirror-native-message-fits-two-large-lines ()
+  (require 'tt-mirror-native-frame)
+  (let* ((frame (selected-frame))
+         (window (minibuffer-window frame))
+         (width (window-body-width window))
+         (tt-mirror-native-minibuffer-scale 2.0)
+         (tt-mirror-native-minibuffer-max-lines 2))
+    (unwind-protect
+        (progn
+          (tt-mirror-native--draw-minibuffer
+           frame (list :host-id "h" :frame-id "f" :echo (make-string width ?x)))
+          (with-current-buffer (window-buffer window)
+            (should (= (plist-get (cdar face-remapping-alist) :height) 2.0))
+            (should (= (window-total-height window) 4))
+            (should-not truncate-lines))
+          (tt-mirror-native--draw-minibuffer
+           frame (list :host-id "h" :frame-id "f" :echo (make-string (1+ width) ?x)))
+          (with-current-buffer (window-buffer window)
+            (should-not face-remapping-alist)
+            (should-not truncate-lines)
+            (should (= (window-total-height window) 2))))
+      (tt-mirror-native--release-mini-window-size))))
+
+(ert-deftest tt-mirror-native-prompt-taller-than-frame-shows-answer ()
+  (require 'tt-mirror-native-frame)
+  (let* ((frame (selected-frame))
+         (window (minibuffer-window frame))
+         (prompt (concat (make-string (* (frame-height frame)
+                                        (window-body-width window)) ?x)
+                         "? (y or n) ")))
+    (unwind-protect
+        (progn
+          (tt-mirror-native--draw-minibuffer
+           frame (list :host-id "h" :frame-id "f" :minibuffer prompt
+                       :minibuffer-active t :minibuffer-selected t
+                       :minibuffer-point (length prompt)))
+          (with-current-buffer (window-buffer window)
+            (should (equal (buffer-string) prompt))
+            (should (> (window-start window) (point-min)))
+            (should (= (window-point window) (point-max)))
+            (should (<= (cdr (window-text-pixel-size window (window-start window)))
+                        (window-body-height window t))))
+          (tt-mirror-native--draw-minibuffer
+           frame (list :host-id "h" :frame-id "f" :echo "sent"))
+          (should (= (window-start window) 1)))
+      (tt-mirror-native--release-mini-window-size))))
+
+;; Joe 2026-12-29: a short message is drawn at twice the size; a
 ;; completion list keeps the frame's size.
 (ert-deftest tt-mirror-native-minibuffer-scale ()
   (require 'tt-mirror-native-frame)
-  (let ((tt-mirror-native-minibuffer-scale 2.0))
-    (should (= (tt-mirror-native--mini-scale "sent 76 words") 2.0))
-    (should (= (tt-mirror-native--mini-scale "M-x\none\ntwo") 1.0))
-    ;; 13 characters at double width fit 60 columns: one wrapped line, two tall.
-    (should (= (tt-mirror-native--mini-rows "sent 76 words" 60 2.0) 2))
-    ;; 40 characters need 80 columns of 60: two wrapped lines, four tall.
-    (should (= (tt-mirror-native--mini-rows (make-string 40 ?x) 60 2.0) 4))
-    (should (= (tt-mirror-native--mini-rows "" 60 2.0) 2))
-    ;; 100 characters would need four wrapped lines; two are shown.
-    (should (= (tt-mirror-native--mini-rows (make-string 100 ?x) 60 2.0) 4))
-    (let ((tt-mirror-native-minibuffer-max-lines 1))
-      (should (= (tt-mirror-native--mini-rows (make-string 100 ?x) 60 2.0) 2)))
-    (should (= (tt-mirror-native--mini-rows "a\nb\nc" 60 1.0) 3)))
-  (let ((tt-mirror-native-minibuffer-scale 1.0))
-    (should (= (tt-mirror-native--mini-scale "sent 76 words") 1.0)))
-  ;; Drawn: the projection buffer carries the remap for one line only.
   (let* ((tt-mirror-native-minibuffer-scale 2.0)
          (frame (selected-frame))
          (window (minibuffer-window frame))
@@ -130,10 +191,22 @@
           (with-current-buffer (window-buffer window)
             (should (equal face-remapping-alist
                            '((default :height 2.0 :foreground "#2ec4b6"))))
+            (should (= (window-total-height window) 2))
             (should-not truncate-lines))
+          (tt-mirror-native--draw-minibuffer frame (funcall snap ""))
+          (should (= (window-total-height window) 2))
+          (let ((tt-mirror-native-minibuffer-scale 1.0))
+            (tt-mirror-native--draw-minibuffer frame (funcall snap "sent 76 words"))
+            (should-not (buffer-local-value 'face-remapping-alist (window-buffer window)))
+            (should (= (window-total-height window) 1)))
+          (let ((tt-mirror-native-minibuffer-max-lines 1))
+            (tt-mirror-native--draw-minibuffer
+             frame (funcall snap (make-string (1- (window-body-width window)) ?x)))
+            (should-not (buffer-local-value 'face-remapping-alist (window-buffer window))))
           (tt-mirror-native--draw-minibuffer frame (funcall snap "one\ntwo"))
           (with-current-buffer (window-buffer window)
             (should-not face-remapping-alist)
+            (should (= (window-total-height window) 2))
             (should truncate-lines)))
       (tt-mirror-native--release-mini-window-size))))
 
