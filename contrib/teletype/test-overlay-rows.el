@@ -106,3 +106,78 @@
     (goto-char (point-min)) (insert "x\n")
     (should (= (tt-mirror--line-number-cached 7) 4))
     (should (= (tt-mirror--line-number-cached 3) 2))))
+
+(ert-deftest tt-mirror-space-aligns-wide-cells-and-maps-point ()
+  ;; The mark menu uses one display space before each subsequent cell.
+  (let* ((gutter (lambda (n) (propertize " " 'display `(space :align-to ,n))))
+         (row (lambda (first)
+                (concat first (funcall gutter 8) "middle" (funcall gutter 18) "end")))
+         (text (concat (funcall row "left") "\n" (funcall row "🈸a")))
+         (point (+ 2 (string-search "middle" text)))
+         (expected "left    middle    end\n🈸a     middle    end"))
+    (pcase-let ((`(,shown ,mapped) (tt-mirror--displayed-string text point)))
+      (should (equal shown expected))
+      (should (= mapped (+ 2 (string-search "middle" expected))))
+      (dolist (line (split-string shown "\n"))
+        (should (= 8 (string-width (substring line 0 (string-search "middle" line)))))
+        (should (= 18 (string-width (substring line 0 (string-search "end" line)))))))
+    (with-temp-buffer
+      (insert (funcall row "🈸a"))
+      (pcase-let ((`(,shown ,mapped) (tt-mirror--displayed-region 1 (point-max) 6)))
+        (should (equal shown "🈸a     middle    end"))
+        (should (= mapped (+ 2 (string-search "middle" shown))))))))
+
+(ert-deftest tt-mirror-space-width-face-and-passed-offset ()
+  (let* ((face '(:foreground "#445566"))
+         (text (concat "abc" (propertize "xy" 'display '(space :width 3) 'face face)
+                       (propertize " " 'display '(space :align-to 2))
+                       (propertize "!" 'display '(raise 0.1))))
+         (shown (car (tt-mirror--displayed-string text))))
+    (should (equal shown "abc   !"))
+    (dotimes (i 3)
+      (should (equal (get-text-property (+ i 3) 'face shown) face)))
+    (with-temp-buffer
+      (insert text)
+      (let ((row (car (tt-mirror--displayed-region 1 (point-max)))))
+        (should (equal row "abc   !"))
+        (dotimes (i 3)
+          (should (equal (plist-get (get-text-property (+ i 3) 'face row) :foreground)
+                         "#445566")))))))
+
+(ert-deftest tt-mirror-space-counts-prefix-and-overlay-before-gutter ()
+  (save-window-excursion
+    (with-temp-buffer
+      (insert "a" (propertize " " 'display '(space :align-to 9)) "cell")
+      (setq-local line-prefix ">> ")
+      (overlay-put (make-overlay 2 2) 'before-string "🈸")
+      (let ((w (selected-window)))
+        (set-window-buffer w (current-buffer))
+        (set-window-start w 1)
+        (set-window-point w 4)
+        (let ((snapshot (tt-mirror--window w)))
+          (should (equal (car (plist-get snapshot :rows)) ">> a🈸   cell"))
+          (should (= (plist-get snapshot :point-col) 10)))))))
+
+(ert-deftest tt-mirror-space-in-display-string-uses-surrounding-column ()
+  (let* ((inner (concat "x" (propertize " " 'display '(space :align-to 6)) "y"))
+         (text (concat "aa" (propertize "_" 'display inner))))
+    (should (equal (car (tt-mirror--displayed-string text)) "aax   y"))
+    (with-temp-buffer
+      (insert text)
+      (should (equal (car (tt-mirror--displayed-region 1 (point-max))) "aax   y")))))
+
+(ert-deftest tt-mirror-space-in-overlay-uses-surrounding-column ()
+  (save-window-excursion
+    (with-temp-buffer
+      (insert "abZ")
+      (setq-local line-prefix "> ")
+      (let ((w (selected-window))
+            (ov (make-overlay 3 3)))
+        (overlay-put ov 'before-string
+                     (concat "x" (propertize " " 'display '(space :align-to 8)) "y"))
+        (set-window-buffer w (current-buffer))
+        (set-window-start w 1)
+        (set-window-point w 3)
+        (let ((snapshot (tt-mirror--window w)))
+          (should (equal (car (plist-get snapshot :rows)) "> abx   yZ"))
+          (should (= (plist-get snapshot :point-col) 9)))))))

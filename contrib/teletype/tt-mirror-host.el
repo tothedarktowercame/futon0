@@ -356,11 +356,29 @@ connection had opened, leaving it open with no hello on every retry."
         (setq pos next)))
     out))
 
-(defun tt-mirror--displayed-string (string &optional point depth)
+(defun tt-mirror--display-column (out column)
+  "Return the column after OUT, which started at COLUMN on its first row."
+  (let ((newline (cl-position ?\n out :from-end t)))
+    (if newline
+        (string-width out (1+ newline))
+      (+ (or column 0) (string-width out)))))
+
+(defun tt-mirror--display-space (display out column)
+  "Expand an integer space DISPLAY after OUT, or return nil for other specs."
+  (when (eq (car-safe display) 'space)
+    (let ((align (plist-get (cdr display) :align-to))
+          (width (plist-get (cdr display) :width)))
+      (cond
+       ((integerp align)
+        (make-string (max 0 (- align (tt-mirror--display-column out column))) ?\s))
+       ((and (integerp width) (>= width 0))
+        (make-string width ?\s))))))
+
+(defun tt-mirror--displayed-string (string &optional point depth column)
   "Return (DISPLAYED MAPPED-POINT) for STRING.
-Each run whose `display' property is an eq-identical string is replaced
-once by that string.  POINT, when non-nil, is a character offset in
-STRING and is mapped to the corresponding offset in DISPLAYED."
+Replace each eq-identical display string or space run once.  COLUMN is
+the initial display column.  POINT is a character offset in STRING and
+is mapped to the corresponding character offset in DISPLAYED."
   (let ((pos 0) (len (length string)) (out "") mapped
         (depth (or depth 0)))
     (while (< pos len)
@@ -370,10 +388,12 @@ STRING and is mapped to the corresponding offset in DISPLAYED."
         (while (and (< next len)
                     (eq (get-text-property next 'display string) display))
           (setq next (next-single-property-change next 'display string len)))
-        (let* ((replacement
-                (if (and (stringp display) (< depth 8))
-                    (car (tt-mirror--displayed-string display nil (1+ depth)))
-                  (substring string pos next)))
+        (let* ((shown (or (tt-mirror--display-space display out column)
+                          (and (stringp display) (< depth 8)
+                               (car (tt-mirror--displayed-string
+                                     display nil (1+ depth)
+                                     (tt-mirror--display-column out column))))))
+               (replacement (or shown (substring string pos next)))
                (face (get-text-property pos 'face string))
                (out-start (length out)))
           ;; A replacement keeps its own faces; inherit the covered text's
@@ -387,15 +407,16 @@ STRING and is mapped to the corresponding offset in DISPLAYED."
             (cond
              ((<= point pos) (setq mapped out-start))
              ((<= point next)
-              (setq mapped (+ out-start (length replacement))))))
+              (setq mapped (+ out-start (if shown (length replacement)
+                                          (- point pos)))))))
           (setq out (concat out replacement)
                 pos next))))
     (list out (and point (or mapped (length out))))))
 
-(defun tt-mirror--displayed-faces (string &optional point)
-  "Apply string-valued display properties in STRING, retaining faces.
+(defun tt-mirror--displayed-faces (string &optional point column)
+  "Apply display strings and spaces in STRING from COLUMN, retaining faces.
 Return (STRING MAPPED-POINT); see `tt-mirror--displayed-string'."
-  (pcase-let ((`(,shown ,mapped) (tt-mirror--displayed-string string point)))
+  (pcase-let ((`(,shown ,mapped) (tt-mirror--displayed-string string point nil column)))
     (list (tt-mirror--faces-only shown) mapped)))
 
 (defun tt-mirror--one-line (string)
@@ -451,9 +472,9 @@ This counts invisibility, display strings and faces from text or overlays."
        (next-single-char-property-change pos 'display nil end)
        (next-single-char-property-change pos 'face nil end)))
 
-(defun tt-mirror--displayed-region (begin end &optional point window region-point)
+(defun tt-mirror--displayed-region (begin end &optional point window region-point column)
   "Return (DISPLAYED MAPPED-POINT) for buffer text BEGIN through END.
-This applies string-valued `display' properties and buffer invisibility
+This applies display strings, spaces from initial COLUMN and invisibility
 in one pass.  Invisible runs whose `invisible-p' value is 2 become one
 ellipsis; other invisible runs disappear.  Character properties are
 read from buffer positions so overlay invisibility is honored.
@@ -478,19 +499,21 @@ even when there is no POINT to map in this slice."
                       (and (not (invisible-p next))
                            (eq (get-char-property next 'display) display))))
           (setq next (tt-mirror--next-boundary next end)))
-        (let* ((replacement
-                (cond
-                 (ellipsis "...")
-                 (invisible "")
-                 ((stringp display)
-                  (car (tt-mirror--displayed-faces display)))
-                 (t (tt-mirror--region-with-faces pos next window region-point))))
-               (replacement (tt-mirror--one-line replacement))
+        (let* ((shown (or (tt-mirror--display-space display out column)
+                          (and (stringp display)
+                               (car (tt-mirror--displayed-faces
+                                     display nil (tt-mirror--display-column out column))))))
+               (replacement (tt-mirror--one-line
+                             (cond (ellipsis "...")
+                                   (invisible "")
+                                   (shown shown)
+                                   (t (tt-mirror--region-with-faces
+                                       pos next window region-point)))))
                ;; Only a display replacement borrows the covered text's
                ;; face; plain runs keep their own text-property faces.
                ;; (A run can span several faces, and overlay faces such
                ;; as the region are not mirrored yet.)
-               (face (and (not invisible) (stringp display)
+               (face (and shown
                           (tt-mirror--face-at pos window region-point)))
                (out-start (length out)))
           (when (and face (> (length replacement) 0)
@@ -504,7 +527,7 @@ even when there is no POINT to map in this slice."
              ((<= point pos) (setq mapped out-start))
              ((<= point next)
               (setq mapped
-                    (if (or invisible (stringp display))
+                    (if (or invisible shown)
                         (+ out-start (length replacement))
                       (+ out-start (- point pos)))))))
           (setq out (concat out replacement)
@@ -512,12 +535,10 @@ even when there is no POINT to map in this slice."
     (list out (and point (or mapped (length out))))))
 
 (defun tt-mirror--overlay-affix (overlay property)
-  "Return OVERLAY's string PROPERTY ready for a snapshot, or nil.
-String display properties and faces on the affix are retained.  When the
-string has no face of its own, inherit OVERLAY's face."
+  "Return OVERLAY's string PROPERTY with its face, or nil.
+Keep display properties until the anchor's column is known."
   (let ((string (overlay-get overlay property)))
     (when (stringp string)
-      (setq string (car (tt-mirror--displayed-faces string)))
       (let ((face (overlay-get overlay 'face)))
         (when (and face (> (length string) 0)
                    (not (text-property-not-all
@@ -552,7 +573,8 @@ AFTER is the combined after-string; BEFORE is a reversed list of before-strings.
              by-position)
     (sort entries (lambda (a b) (< (car a) (car b))))))
 
-(defun tt-mirror--displayed-with-affixes (begin end point window affixes &optional region-point)
+(defun tt-mirror--displayed-with-affixes
+    (begin end point window affixes &optional region-point column)
   "Render BEGIN through END in WINDOW with sorted AFFIXES and map POINT.
 REGION-POINT is the window's point for highlighting the active region."
   (let ((pos begin) (out "") mapped)
@@ -564,7 +586,8 @@ REGION-POINT is the window's point for highlighting the active region."
                                      (or (< point stop)
                                          (and include-stop (= point stop)))
                                      point)
-                                window region-point)))
+                                window region-point
+                                (tt-mirror--display-column out column))))
                     (when offset (setq mapped (+ (length out) offset)))
                     (setq out (concat out shown) pos stop))))
       (dolist (entry affixes)
@@ -573,7 +596,9 @@ REGION-POINT is the window's point for highlighting the active region."
           ;; The cursor precedes an after-string but follows a before-string.
           (when (and point (= point anchor))
             (setq mapped (length out)))
-          (setq out (concat out after (apply #'concat (reverse before))))
+          (dolist (string (cons after (reverse before)))
+            (setq out (concat out (car (tt-mirror--displayed-faces
+                                         string nil (tt-mirror--display-column out column))))))
           (when (and before point (= point anchor))
             (setq mapped (length out)))))
       (emit end (null mapped)))
@@ -709,8 +734,10 @@ Overlay string newlines add rows without a wrap marker."
             (pcase-let* ((`(,shown ,mapped)
                           (if row-affixes
                               (tt-mirror--displayed-with-affixes
-                               b text-end target w (nreverse row-affixes) pt)
-                            (tt-mirror--displayed-region b text-end target w pt)))
+                               b text-end target w (nreverse row-affixes) pt
+                               (string-width prefix))
+                            (tt-mirror--displayed-region b text-end target w pt
+                                                         (string-width prefix))))
                          (segments (split-string shown "\n" nil))
                          (offset 0)
                          (row-pos b))
