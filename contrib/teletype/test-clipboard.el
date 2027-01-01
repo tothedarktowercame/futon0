@@ -18,6 +18,8 @@
           (tt-mirror--keyboard-owner nil)
           (tt-mirror--keyboard-role nil)
           (tt-mirror--connected t)
+          ;; Kills in these tests stand for M-w unless a test says otherwise.
+          (this-command 'kill-ring-save)
           (tt-mirror--connection client)
           (tt-mirror--input-connection client)
           (tt-mirror--native-frame (selected-frame))
@@ -214,3 +216,24 @@
     (should (= writes 1))))
 
 ;;; test-clipboard.el ends here
+
+;; Joe, 2027-01-01: every one-word M-DEL landed on the Android clipboard.
+(ert-deftest tt-clipboard-only-copies-reach-the-phone ()
+  (tt-clipboard-with-pair
+    (setq android "https://example.org/y")
+    (tt-mirror-send-event ?\C-y)
+    (should (equal (current-kill 0) android))
+    (dolist (command '(backward-kill-word kill-line kill-region))
+      (let ((this-command command))
+        (kill-new (symbol-name command))))
+    (tt-mirror--host-line client "(:got 1)")
+    (tt-mirror--offer client '(:windows nil))
+    (should-not (plist-get (car pictures) :clip))
+    (should (equal android "https://example.org/y"))
+    ;; C-y on Zone still yanks the newest kill, not the phone's clipboard.
+    (should (equal (current-kill 0) "kill-region"))
+    (let ((this-command 'kill-ring-save))
+      (kill-new "copied"))
+    (tt-mirror--host-line client "(:got 2)")
+    (tt-mirror--offer client '(:windows nil :frame-number 2))
+    (should (equal android "copied"))))

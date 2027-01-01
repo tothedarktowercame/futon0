@@ -142,14 +142,25 @@
       (when tt-mirror--clip-original-paste
         (funcall tt-mirror--clip-original-paste)))))
 
+(defcustom tt-mirror-clip-commands
+  '(kill-ring-save copy-region-as-kill clipboard-kill-ring-save)
+  "Commands whose kills are sent to the phone's clipboard.
+Other kills (M-DEL, C-k, C-w) stay in Zone's kill ring only: sending each
+one-word deletion cluttered the Android clipboard (Joe, 2027-01-01)."
+  :type '(repeat symbol)
+  :group 'tt-mirror)
+
 (defun tt-mirror--clip-cut (text)
-  "Publish TEXT to the original selection and queue the latest change."
+  "Publish TEXT to the original selection and queue a copy for the phone.
+Only kills made by `tt-mirror-clip-commands' are queued."
   (when tt-mirror--clip-original-cut
     (funcall tt-mirror--clip-original-cut text))
   (when-let* ((proc tt-mirror--clip-client))
-    ;; A later Zone kill supersedes any clipboard value not yet yanked.
+    ;; A later Zone kill supersedes any clipboard value not yet yanked,
+    ;; whether or not it goes to the phone: C-y yanks the newest kill.
     (process-put proc 'tt-mirror-clip-unseen nil)
     (cond
+     ((not (memq this-command tt-mirror-clip-commands)))
      ((> (string-bytes (encode-coding-string text 'utf-8-unix)) 65536)
       (process-put proc 'tt-mirror-clip-pending nil)
       (message "tt-mirror: clipboard exceeds 64 KB; refused"))
