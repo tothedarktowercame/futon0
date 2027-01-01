@@ -948,6 +948,150 @@ it as `browse-url' to follow the phone's normal browser configuration.")
               ((equal buffer-id (cadr scope))))
     (cons (window-buffer window) (window-point window))))
 
+(cl-defstruct tt-mirror--position
+  "One local motion run, from ORIGIN through SUBMITTED to the painted TARGET."
+  pin origin submitted target number timer deferred)
+
+(defvar tt-mirror--position-run nil)
+(defvar tt-mirror--input-connection nil "Terminal's direct input process.")
+(defvar tt-mirror--requested-window-id nil
+  "Remote leaf most recently requested by the native frame embodiment.")
+
+(defun tt-mirror--position-clear ()
+  (when-let* ((timer (and tt-mirror--position-run
+                          (tt-mirror--position-timer tt-mirror--position-run))))
+    (cancel-timer timer))
+  (setq tt-mirror--position-run nil))
+
+(defun tt-mirror--position-fail ()
+  (tt-mirror--position-clear)
+  (setq tt-mirror--requested-window-id nil)
+  (message "tt-mirror: cursor move unconfirmed; check Zone's point and retype any pending keys"))
+
+(defun tt-mirror--position-source (snapshot leaf)
+  "Identify the selected ordinary source, independent of its projected rows."
+  (when (and tt-mirror-native-frame-enabled (frame-live-p tt-mirror--native-frame)
+             (eq tt-mirror--keyboard-role 'keyboard)
+             (plist-get snapshot :position-supported)
+             (not (or (plist-get snapshot :command-input)
+                      (plist-get snapshot :minibuffer-active)
+                      (plist-get snapshot :minibuffer-selected)
+                      (plist-get snapshot :line-grant)))
+             (plist-get leaf :positions)
+             (stringp (plist-get snapshot :host-id))
+             (stringp (plist-get snapshot :frame-id))
+             (stringp (plist-get leaf :id))
+             (stringp (plist-get leaf :buffer-id))
+             (integerp (plist-get leaf :tick))
+             (plist-get leaf :bounds)
+             (integerp (plist-get leaf :point)))
+    (list :host-id (plist-get snapshot :host-id)
+          :frame-id (plist-get snapshot :frame-id)
+          :window (plist-get leaf :id) :buffer-id (plist-get leaf :buffer-id)
+          :tick (plist-get leaf :tick) :bounds (plist-get leaf :bounds))))
+
+(defun tt-mirror--position-paint (leaf point)
+  "Place the cursor at source POINT, accounting for the gutter."
+  ;; A missing or malformed map must leave this key on the ordinary path.
+  (when-let* ((cell (ignore-errors (tt-mirror-model-source-to-cell leaf point)))
+              (window (tt-mirror--rga-projection-window (plist-get leaf :id))))
+    (with-current-buffer (window-buffer window)
+      (goto-char (point-min))
+      (forward-line (car cell))
+      (move-to-column (+ (cadr cell) (or (plist-get leaf :line-number-width) 0)))
+      (set-window-point window (point)))
+    t))
+
+(defun tt-mirror--position-flush (run &optional confirmed)
+  "Submit at most one point change. Keep dependent commands unnumbered."
+  (when (and (eq run tt-mirror--position-run)
+             (not (tt-mirror--position-number run)))
+    (when-let* ((timer (tt-mirror--position-timer run)))
+      (cancel-timer timer)
+      (setf (tt-mirror--position-timer run) nil))
+    (let ((target (tt-mirror--position-target run))
+          (origin (tt-mirror--position-origin run)))
+      ;; Even a round trip back to the origin must validate that origin
+      ;; before releasing a command. Only a confirmed run can release it.
+      (if (and confirmed (= target origin))
+          (let ((commands (tt-mirror--position-deferred run)))
+            (tt-mirror--position-clear)
+            (dolist (command commands)
+              (apply (car command) (cdr command))))
+        (setf (tt-mirror--position-submitted run) target
+              (tt-mirror--position-number run)
+              (tt-mirror--send-line-now
+               "POSITION" (append (tt-mirror--position-pin run)
+                                  (list :from origin :point target))))
+        (when (and (eq tt-mirror--position-run run)
+                   (not (tt-mirror--position-number run)))
+          (tt-mirror--position-fail))))))
+
+(defun tt-mirror--position-defer (function &rest args)
+  "Hold a remote input behind a local move until Zone confirms it."
+  (when-let* ((run tt-mirror--position-run))
+    (setf (tt-mirror--position-deferred run)
+          (nconc (tt-mirror--position-deferred run) (list (cons function args))))
+    (tt-mirror--position-flush run)
+    t))
+
+(defun tt-mirror--position-event (event)
+  "Step by one source character, delegating uncovered positions to Zone."
+  (let* ((step (pcase event ((or ?\C-f 'right) 1) ((or ?\C-b 'left) -1)))
+         (run tt-mirror--position-run)
+         (snapshot tt-mirror-last-snapshot))
+    (when-let* ((step step)
+                (tt-mirror--connected)
+                ((process-live-p tt-mirror--input-connection))
+                ((not (or tt-mirror--rga-line tt-mirror--rga-begin-n
+                          tt-mirror--rga-command-n tt-mirror--line-edit
+                          (tt-mirror--ordinary-keys-pending-p)
+                          (and run (tt-mirror--position-deferred run)))))
+                (leaf (tt-mirror--rga-selected-window snapshot))
+                (pin (tt-mirror--position-source snapshot leaf))
+                ((equal (plist-get pin :window)
+                        (window-parameter (selected-window) 'tt-mirror-remote-window-id)))
+                (from (plist-get leaf :point))
+                (target (+ step (if run (tt-mirror--position-target run) from)))
+                ((tt-mirror--position-paint leaf target)))
+      (unless run
+        (setq run (make-tt-mirror--position :pin pin :origin from)
+              tt-mirror--position-run run))
+      (setf (tt-mirror--position-target run) target)
+      (unless (tt-mirror--position-number run)
+        (when-let* ((timer (tt-mirror--position-timer run)))
+          (cancel-timer timer))
+        (setf (tt-mirror--position-timer run)
+              (run-at-time 0.12 nil #'tt-mirror--position-flush run)))
+      t)))
+
+(defun tt-mirror--position-reconcile (snapshot acked)
+  "Keep local point over older pictures. An ack alone never authorizes a key."
+  (when-let* ((run tt-mirror--position-run))
+    (let* ((leaf (tt-mirror--rga-selected-window snapshot))
+           (pin (tt-mirror--position-pin run))
+           (number (tt-mirror--position-number run))
+           (result (plist-get snapshot :position-result))
+           (status (and number (equal number (plist-get result :number))
+                        (plist-get result :status))))
+      (cond
+       ((or (eq status 'refused)
+            (not (equal (tt-mirror--position-source snapshot leaf) pin))
+            (and (not number) (not (equal (plist-get leaf :point)
+                                         (tt-mirror--position-origin run)))))
+        (tt-mirror--position-fail))
+       ((and number (>= acked number) (eq status 'applied))
+        (if (not (equal (plist-get leaf :point) (tt-mirror--position-submitted run)))
+            (tt-mirror--position-fail)
+          (setf (tt-mirror--position-number run) nil
+                (tt-mirror--position-origin run) (plist-get leaf :point))
+          ;; More local steps may have arrived while Zone applied the first.
+          (if (tt-mirror--position-paint leaf (tt-mirror--position-target run))
+              (tt-mirror--position-flush run t)
+            (tt-mirror--position-fail))))
+       ((not (tt-mirror--position-paint leaf (tt-mirror--position-target run)))
+        (tt-mirror--position-fail))))))
+
 (defun tt-mirror--render-snapshot (snapshot)
   "Render full SNAPSHOT through the selected frame embodiment."
   ;; Retire acknowledged input here, not only in `tt-mirror-render': with the
@@ -961,7 +1105,8 @@ it as `browse-url' to follow the phone's normal browser configuration.")
         (let ((tt-mirror-native--held-projection
                (and (tt-mirror--rga-handover-pending-p acked)
                     (tt-mirror--rga-held-projection snapshot))))
-          (tt-mirror-native-apply-frame tt-mirror--native-frame snapshot))
+          (tt-mirror-native-apply-frame tt-mirror--native-frame snapshot)
+          (tt-mirror--position-reconcile snapshot acked))
       (tt-mirror-render snapshot))))
 
 (defun tt-mirror-ping (&optional n)
@@ -1011,7 +1156,6 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 (defvar tt-mirror-remote-cache-directory "/home/joe/.cache/tt-mirror"
   "Absolute cache directory on `tt-mirror-ssh-host'.")
 
-(defvar tt-mirror--input-connection nil "Terminal's direct input process.")
 (defvar tt-mirror--client-id nil "Random id for the current snapshot connection.")
 
 (defun tt-mirror--input-local-port (port)
@@ -1043,6 +1187,11 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 (defun tt-mirror--rga-suspend ()
   "Keep a scoped draft until the host accounts for its grant.
 An old OP names the old document and must never be replayed as a new edit."
+  (when tt-mirror--position-run
+    (tt-mirror--position-fail)
+    (setq tt-mirror--inflight-items
+          (seq-remove (lambda (item) (equal (plist-get item :line-kind) "POSITION"))
+                      tt-mirror--inflight-items)))
   (when (and tt-mirror--rga-line
              (not (plist-get tt-mirror--rga-line :conflict)))
     (if (and tt-mirror--want (plist-get tt-mirror--rga-line :scope)
@@ -1244,32 +1393,35 @@ an ordered selection item; replay uses the retained item kind and payload."
 
 (defun tt-mirror--send-event-now (event &optional no-predict)
   "Send EVENT immediately, returning non-nil if accepted by input transport."
-  (when (process-live-p tt-mirror--input-connection)
-    (let* ((print-escape-newlines t)
-           (print-escape-control-characters t)
-           (item (tt-mirror--register-input-item
-                  (tt-mirror-encode event) event)))
-      ;; Once numbered, this item belongs to the replay substrate even if the
-      ;; socket closes while process-send-string is accepting it.
-      (tt-mirror--send-input-line (tt-mirror--input-item-line item))
-      (if no-predict (setq tt-mirror--hold tt-mirror--sent)
-        (tt-mirror--predict event))
-      t)))
+  (or (tt-mirror--position-defer #'tt-mirror--send-event-now event no-predict)
+      (when (process-live-p tt-mirror--input-connection)
+        (let* ((print-escape-newlines t)
+               (print-escape-control-characters t)
+               (item (tt-mirror--register-input-item
+                      (tt-mirror-encode event) event)))
+          ;; Once numbered, this item belongs to the replay substrate even if the
+          ;; socket closes while process-send-string is accepting it.
+          (tt-mirror--send-input-line (tt-mirror--input-item-line item))
+          (if no-predict (setq tt-mirror--hold tt-mirror--sent)
+            (tt-mirror--predict event))
+          t))))
 
 (defun tt-mirror--send-bytes-now (bytes)
   "Send raw unibyte terminal BYTES as one numbered input item."
-  (when (process-live-p tt-mirror--input-connection)
-    (let ((item (tt-mirror--register-input-item bytes)))
-      (tt-mirror--send-input-line (tt-mirror--input-item-line item))
-      (setq tt-mirror--hold tt-mirror--sent)
-      t)))
+  (or (tt-mirror--position-defer #'tt-mirror--send-bytes-now bytes)
+      (when (process-live-p tt-mirror--input-connection)
+        (let ((item (tt-mirror--register-input-item bytes)))
+          (tt-mirror--send-input-line (tt-mirror--input-item-line item))
+          (setq tt-mirror--hold tt-mirror--sent)
+          t))))
 
 (defun tt-mirror--send-selection-now (window-id)
   "Send WINDOW-ID as an ordered numbered input item."
-  (when (process-live-p tt-mirror--input-connection)
-    (let ((item (tt-mirror--register-input-item nil nil window-id)))
-      (tt-mirror--send-input-line (tt-mirror--input-item-line item))
-      t)))
+  (or (tt-mirror--position-defer #'tt-mirror--send-selection-now window-id)
+      (when (process-live-p tt-mirror--input-connection)
+        (let ((item (tt-mirror--register-input-item nil nil window-id)))
+          (tt-mirror--send-input-line (tt-mirror--input-item-line item))
+          t))))
 
 (defun tt-mirror--send-line-now (kind payload)
   "Send ordered line-mode KIND and PAYLOAD, returning its number or nil."
@@ -1493,6 +1645,7 @@ EVENT is the key just sent, number `tt-mirror--sent'."
      ((and tt-mirror-line-mode-enabled tt-mirror-native-frame-enabled
            (frame-live-p tt-mirror--native-frame)
            (eq tt-mirror--keyboard-role 'keyboard) key
+           (not tt-mirror--position-run)
            (not tt-mirror--rga-command-n)
            (not (tt-mirror--ordinary-keys-pending-p))
            (not tt-mirror--rga-begin-n)
@@ -2639,6 +2792,7 @@ An RGA grant already has ordered OPs and needs only the normal END."
              (tt-mirror--rga-line-event ev))
       t)
      ((tt-mirror-native-draft-event ev) t)
+     ((tt-mirror--position-event ev) t)
      ((tt-mirror--line-edit-event ev) t)
      (t (tt-mirror-send-event ev)))))
 
@@ -2916,9 +3070,6 @@ host frame, so send `C-x 1' there instead."
   :lighter " ⌨→host"
   :keymap tt-mirror-native-input-mode-map)
 
-(defvar tt-mirror--requested-window-id nil
-  "Remote leaf most recently requested by the native frame embodiment.")
-
 (defun tt-mirror-native--ensure-remote-selection (&optional frame tap)
   "Tell Zone which projected leaf is selected in attached FRAME.
 While Zone's minibuffer is selected only a TAP moves Zone's selection: any
@@ -2932,7 +3083,9 @@ other local selection change would take keys away from the minibuffer."
                (not (plist-get tt-mirror-last-snapshot :command-input))
                (or tap (not (plist-get tt-mirror-last-snapshot
                                        :minibuffer-selected)))
-               (not (equal id tt-mirror--requested-window-id)))
+               (not (equal id tt-mirror--requested-window-id))
+               (or tap tt-mirror--requested-window-id
+                   (not (equal id (plist-get tt-mirror-last-snapshot :selected-window-id)))))
       (cond
        ((and tt-mirror--connected
              (process-live-p tt-mirror--input-connection))

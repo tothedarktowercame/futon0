@@ -234,6 +234,8 @@ def main():
                                 raise RuntimeError("invalid mirror token file")
                             token = candidate
                             ready = True
+                            # Older hosts ignore capabilities before READY.
+                            print("POSITION", flush=True)
                             print("READY", flush=True)
                 elif key.data in ("control-listener", "input-listener"):
                     source = listener if key.data == "control-listener" else input_listener
@@ -509,7 +511,7 @@ def main():
                                 line_kind = parts[2].decode("ascii")
                                 encoded = parts[3].decode("ascii")
                                 if (number <= state["last_n"] or number <= 0
-                                        or line_kind not in ("BEGIN", "OP", "END")
+                                        or line_kind not in ("BEGIN", "OP", "END", "POSITION")
                                         or len(encoded) > 131072
                                         or not re.fullmatch(
                                             r"(?:[0-9a-fA-F]{2})+", encoded)):

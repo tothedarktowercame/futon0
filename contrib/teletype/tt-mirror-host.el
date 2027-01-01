@@ -74,8 +74,13 @@
 (defvar tt-mirror--owned-frames nil "Owned tty frames in creation order.")
 (defvar tt-mirror--timer nil)
 (defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
+(defvar tt-mirror--phoneclient nil "The pty-owning helper process.")
 (defvar tt-mirror--last-line-state nil
   "Identity of the wire grant or end notice captured with `tt-mirror--last'.")
+(defvar tt-mirror--position-results nil
+  "Latest numbered POSITION outcome by client id, replaced on each result.")
+(defvar tt-mirror--last-position-results nil
+  "Results captured with the current picture, before client-specific delivery.")
 (defvar tt-mirror--row-cache nil "Window rows from the last successful capture.")
 (defvar tt-mirror--collect-rows nil "Non-nil while collecting rows for a capture.")
 (defvar tt-mirror--new-rows nil "Rows collected so far during this capture.")
@@ -1507,6 +1512,30 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                                                (1- pt) 'display)))))
                               (eq (key-binding "a") 'self-insert-command)))))))
 
+(defun tt-mirror--position-apply (client payload)
+  "Move the selected window only if CLIENT's entire source pin still holds."
+  (when-let* ((frame (tt-mirror--shown-frame))
+              ((stringp (plist-get payload :window)))
+              (window (tt-mirror--line-window (plist-get payload :window)))
+              (point (plist-get payload :point)))
+    (with-current-buffer (window-buffer window)
+      (when (and (stringp client) (equal client tt-mirror--keyboard-owner)
+                 (not tt-mirror--line-grant)
+                 (not (minibufferp))
+                 (not (minibuffer-window-active-p (minibuffer-window frame)))
+                 (stringp (plist-get payload :host-id))
+                 (stringp (plist-get payload :frame-id))
+                 (stringp (plist-get payload :buffer-id))
+                 (equal (plist-get payload :host-id) tt-mirror--host-id)
+                 (equal (plist-get payload :frame-id) (cdr (assq frame tt-mirror--frame-ids)))
+                 (equal (plist-get payload :buffer-id) (cdr (assq (current-buffer) tt-mirror--buffer-ids)))
+                 (equal (plist-get payload :tick) (buffer-chars-modified-tick))
+                 (equal (plist-get payload :bounds) (list (point-min) (point-max)))
+                 (equal (plist-get payload :from) (window-point window))
+                 (integerp point) (<= (point-min) point (point-max)))
+        (set-window-point window point)
+        t))))
+
 (defun tt-mirror--client-snapshot (proc snapshot)
   "Return SNAPSHOT with PROC's executed key number."
   (let* ((client (process-get proc 'tt-mirror-client-id))
@@ -1518,6 +1547,11 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                        notice))))
     (append snapshot
             (list :acked (or (process-get proc 'tt-mirror-key-acked) 0)
+                  :position-supported (and (processp tt-mirror--phoneclient)
+                                           (process-get tt-mirror--phoneclient
+                                                        'tt-mirror-position-supported))
+                  :position-result (and (eq snapshot tt-mirror--last)
+                                        (cdr (assoc client tt-mirror--last-position-results)))
                   :line-grant grant :line-grant-ended ended))))
 
 (defun tt-mirror--plist-delta (old new &optional rows)
@@ -1700,9 +1734,12 @@ for the heartbeat's answer before its snapshot could go."
             (or (tt-mirror--line-wire-grant (plist-get tt-mirror--line-grant :client))
                 tt-mirror--line-ended))
       (unless (equal-including-properties snap tt-mirror--last)
-        (setq tt-mirror--last snap
-              tt-mirror--seq (1+ tt-mirror--seq))
+        (setq tt-mirror--seq (1+ tt-mirror--seq))
         (tt-mirror--record-snapshot snap))
+      ;; A refusal may leave the pixels identical. Pin even that new capture
+      ;; separately so an older snapshot cannot acquire its result.
+      (setq tt-mirror--last snap
+            tt-mirror--last-position-results tt-mirror--position-results)
       snap)))
 
 (defun tt-mirror--offer-cached-frame (proc)
@@ -1710,7 +1747,8 @@ for the heartbeat's answer before its snapshot could go."
 The next tick captures a fresh picture after reading the ack file."
   (when-let* ((frame (tt-mirror--shown-frame))
               (id (cdr (assq frame tt-mirror--frame-ids))))
-    (when (and (equal id (plist-get tt-mirror--last :frame-id))
+    (when (and (eq tt-mirror--last-position-results tt-mirror--position-results)
+               (equal id (plist-get tt-mirror--last :frame-id))
                (or (not (processp proc))
                    (<= (or (process-get proc 'tt-mirror-key-acked) 0)
                        (or (plist-get (process-get proc 'tt-mirror-acked-snapshot)
@@ -1855,7 +1893,11 @@ continues to describe the last completed command in a timer."
       (tt-mirror--line-end 'owner-disconnected)
       (setq tt-mirror--keyboard-owner nil)
       (message "tt-mirror: keyboard owner disconnected; grant a viewer explicitly"))
-    (setq tt-mirror--clients (delq proc tt-mirror--clients))))
+    (setq tt-mirror--clients (delq proc tt-mirror--clients)
+          tt-mirror--position-results
+          (seq-remove (lambda (entry)
+                        (equal (car entry) (process-get proc 'tt-mirror-client-id)))
+                      tt-mirror--position-results))))
 
 (defun tt-mirror--suspend (original &rest args)
   "Refuse to suspend the mirror frame; otherwise call ORIGINAL with ARGS."
@@ -2051,6 +2093,7 @@ On an unowned terminal only deletion of the pinned frame matters."
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
         tt-mirror--row-cache nil
         tt-mirror--last-line-state nil
+        tt-mirror--position-results nil tt-mirror--last-position-results nil
         tt-mirror--token nil tt-mirror--token-file nil
         tt-mirror--ack-refresh-pending nil
         tt-mirror--keyboard-owner nil tt-mirror--keyboard-requests nil
@@ -2091,7 +2134,6 @@ On an unowned terminal only deletion of the pinned frame matters."
                     (file-name-directory (or load-file-name buffer-file-name)))
   "The packaged stdlib-only Agency stream bridge.")
 
-(defvar tt-mirror--phoneclient nil "The pty-owning helper process.")
 (defvar tt-mirror--phoneclient-control nil "Its Unix control connection.")
 (defvar tt-mirror--phoneclient-socket nil "Its Unix control socket path.")
 (defvar tt-mirror--phoneclient-input-socket nil "Its authenticated input socket.")
@@ -2196,7 +2238,9 @@ includes the preview.  Do not change the target buffer."
     (while (string-match "\\`\\([^\n]+\\)\n" text)
       (let ((line (match-string 1 text)))
         (if tt-mirror--phoneclient-slave
-            (when (equal line "READY") (setq tt-mirror--phoneclient-ready t))
+            (cond ((equal line "POSITION")
+                   (process-put proc 'tt-mirror-position-supported t))
+                  ((equal line "READY") (setq tt-mirror--phoneclient-ready t)))
           (setq tt-mirror--phoneclient-slave line)))
       (setq text (substring text (match-end 0))))
     (process-put proc 'partial text)))
@@ -2254,7 +2298,7 @@ phoneclient closes it when its bounded key queue overflows."
          ((and (= (length parts) 5) (equal (car parts) "LINE")
                (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'" (nth 1 parts))
                (string-match-p "\\`[1-9][0-9]*\\'" (nth 2 parts))
-               (member (nth 3 parts) '("BEGIN" "OP" "END"))
+               (member (nth 3 parts) '("BEGIN" "OP" "END" "POSITION"))
                (<= (length (nth 4 parts)) 131072)
                (string-match-p "\\`\\(?:[[:xdigit:]]\\{2\\}\\)+\\'"
                                (nth 4 parts)))
@@ -2280,6 +2324,9 @@ phoneclient closes it when its bounded key queue overflows."
                   (condition-case nil
                       (cond
                        ((not (listp payload)) "REFUSED")
+                       ((equal kind "POSITION")
+                        (if (tt-mirror--position-apply client-id payload)
+                            "APPLIED" "REFUSED"))
                        ((equal kind "BEGIN")
                         (if (tt-mirror--line-begin client-id payload)
                             "GRANTED" "REFUSED"))
@@ -2295,6 +2342,13 @@ phoneclient closes it when its bounded key queue overflows."
                         "ENDED")
                        (t "REFUSED"))
                     (error "REFUSED"))))
+            (when (equal kind "POSITION")
+              (setq tt-mirror--position-results
+                    (cons (cons client-id
+                                (list :number number :status
+                                      (if (equal status "APPLIED") 'applied 'refused)))
+                          (seq-remove (lambda (entry) (equal (car entry) client-id))
+                                      tt-mirror--position-results))))
             ;; Refusal is ordered and acknowledged too: a malformed/stale
             ;; operation cannot swallow the ordinary keys behind it.
             (process-send-string proc
