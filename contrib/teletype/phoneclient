@@ -20,6 +20,7 @@ import termios
 import time
 
 MAX_LINE = 16_384
+MAX_CLIP = 65_536
 MAX_QUEUE = 65_536
 MAX_CLIENT_QUEUE = MAX_QUEUE // 2
 HEX_32 = re.compile(r"[0-9a-fA-F]{32}\Z")
@@ -236,6 +237,7 @@ def main():
                             ready = True
                             # Older hosts ignore capabilities before READY.
                             print("POSITION", flush=True)
+                            print("CLIP", flush=True)
                             print("READY", flush=True)
                 elif key.data in ("control-listener", "input-listener"):
                     source = listener if key.data == "control-listener" else input_listener
@@ -383,8 +385,22 @@ def main():
                     state = clients[client]
                     buffer = state["buffer"]
                     buffer.extend(data)
-                    close_client = len(buffer) > MAX_LINE
-                    while not close_client and b"\n" in buffer:
+                    # A clip is hex-encoded UTF-8. Only authenticated CLIP
+                    # lines may exceed the ordinary bound. Check one line at
+                    # a time so a following KEY cannot overflow a full clip.
+                    close_client = False
+                    while buffer:
+                        end = buffer.find(b"\n")
+                        size = len(buffer) if end < 0 else end
+                        limit = MAX_LINE
+                        if (state["kind"] == "input" and state["authenticated"]
+                                and re.match(rb"LINE [0-9]+ CLIP ", buffer)):
+                            limit = 2 * MAX_CLIP + 64
+                        if size > limit:
+                            close_client = True
+                            break
+                        if end < 0:
+                            break
                         line, _, rest = buffer.partition(b"\n")
                         buffer[:] = rest
                         parts = line.split()
@@ -511,7 +527,7 @@ def main():
                                 line_kind = parts[2].decode("ascii")
                                 encoded = parts[3].decode("ascii")
                                 if (number <= state["last_n"] or number <= 0
-                                        or line_kind not in ("BEGIN", "OP", "END", "POSITION")
+                                        or line_kind not in ("BEGIN", "OP", "END", "POSITION", "CLIP")
                                         or len(encoded) > 131072
                                         or not re.fullmatch(
                                             r"(?:[0-9a-fA-F]{2})+", encoded)):
@@ -526,6 +542,13 @@ def main():
                                 state["last_n"] = number
                                 if already_written or already_queued:
                                     continue
+                                if line_kind == "CLIP":
+                                    pending = sum(len(item["payload_hex"]) // 2
+                                                  for item in queue
+                                                  if item.get("line_kind") == "CLIP")
+                                    if pending + len(encoded) // 2 > MAX_CLIP:
+                                        close_client = True
+                                        continue
                                 queue.append({"kind": "line", "data": b"",
                                               "offset": 0,
                                               "client_id": state["client_id"],
@@ -635,7 +658,7 @@ def main():
                             close_client = True
                     if close_client:
                         print(f"phoneclient: closing {state['kind']} client "
-                              f"after line {line!r}", file=sys.stderr, flush=True)
+                              "after invalid or oversized input", file=sys.stderr, flush=True)
                         selector.unregister(client)
                         clients.pop(client, None)
                         client.close()

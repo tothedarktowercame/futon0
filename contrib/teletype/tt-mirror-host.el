@@ -120,6 +120,80 @@
 (defvar tt-mirror--agency-bridge nil "Owned host-side Agency bridge process.")
 (defvar tt-mirror--keyboard-owner nil "Client id holding the input lease.")
 (defvar tt-mirror--keyboard-requests nil "Viewer client ids awaiting a grant.")
+(defvar tt-mirror--clip-client nil "Keyboard owner's opted-in snapshot connection.")
+(defvar tt-mirror--clip-original-paste nil)
+(defvar tt-mirror--clip-original-cut nil)
+
+(defun tt-mirror--clip-supported-p (proc)
+  "Allow clipboard exchange only for the authenticated keyboard owner."
+  (and (process-get proc 'tt-mirror-authenticated)
+       tt-mirror--keyboard-owner
+       (equal (process-get proc 'tt-mirror-client-id) tt-mirror--keyboard-owner)
+       (processp tt-mirror--phoneclient)
+       (process-get tt-mirror--phoneclient 'tt-mirror-clip-supported)))
+
+(defun tt-mirror--clip-paste ()
+  "Offer one unseen phone selection to Emacs's own `current-kill'."
+  (let ((text (process-get tt-mirror--clip-client 'tt-mirror-clip-unseen)))
+    (if text
+        (progn
+          (process-put tt-mirror--clip-client 'tt-mirror-clip-unseen nil)
+          text)
+      (when tt-mirror--clip-original-paste
+        (funcall tt-mirror--clip-original-paste)))))
+
+(defun tt-mirror--clip-cut (text)
+  "Publish TEXT to the original selection and queue the latest change."
+  (when tt-mirror--clip-original-cut
+    (funcall tt-mirror--clip-original-cut text))
+  (when-let* ((proc tt-mirror--clip-client))
+    ;; A later Zone kill supersedes any clipboard value not yet yanked.
+    (process-put proc 'tt-mirror-clip-unseen nil)
+    (cond
+     ((> (string-bytes (encode-coding-string text 'utf-8-unix)) 65536)
+      (process-put proc 'tt-mirror-clip-pending nil)
+      (message "tt-mirror: clipboard exceeds 64 KB; refused"))
+     ((not (equal text (process-get proc 'tt-mirror-clip-last)))
+      (let ((plain (substring-no-properties text)))
+        (process-put proc 'tt-mirror-clip-last plain)
+        (process-put proc 'tt-mirror-clip-pending plain))))))
+
+(defun tt-mirror--clip-detach ()
+  "Restore the exact hooks in use before this keyboard lease."
+  (when tt-mirror--clip-client
+    (dolist (key '(tt-mirror-clip-unseen tt-mirror-clip-pending
+                   tt-mirror-clip-last tt-mirror-clip-number))
+      (process-put tt-mirror--clip-client key nil))
+    (setq interprogram-paste-function tt-mirror--clip-original-paste
+          interprogram-cut-function tt-mirror--clip-original-cut
+          tt-mirror--clip-client nil
+          tt-mirror--clip-original-paste nil
+          tt-mirror--clip-original-cut nil)))
+
+(defun tt-mirror--clip-enable (proc)
+  "Install the selection hooks once for a capable, opted-in PROC."
+  (when (tt-mirror--clip-supported-p proc)
+    (unless (eq proc tt-mirror--clip-client)
+      (tt-mirror--clip-detach)
+      (setq tt-mirror--clip-client proc
+            tt-mirror--clip-original-paste interprogram-paste-function
+            tt-mirror--clip-original-cut interprogram-cut-function
+            interprogram-paste-function #'tt-mirror--clip-paste
+            interprogram-cut-function #'tt-mirror--clip-cut))
+    t))
+
+(defun tt-mirror--clip-apply (client number text)
+  "Record CLIENT's numbered external selection without editing the kill ring."
+  (when-let* ((proc (seq-find (lambda (p)
+                               (and (process-live-p p)
+                                    (equal client (process-get p 'tt-mirror-client-id))))
+                             tt-mirror--clients))
+              ((tt-mirror--clip-enable proc)))
+    (process-put proc 'tt-mirror-clip-number number)
+    (process-put proc 'tt-mirror-clip-pending nil)
+    (process-put proc 'tt-mirror-clip-last text)
+    (process-put proc 'tt-mirror-clip-unseen text)
+    t))
 (defvar tt-mirror--host-id nil "Opaque identity of this serving host run.")
 (defvar tt-mirror--identity-counter 0 "Counter for host-scoped object ids.")
 (defvar tt-mirror--frame-ids nil "Identity alist for published frames.")
@@ -175,6 +249,9 @@ only for objects on the pinned frame."
 
 (defun tt-mirror--publish-keyboard-owner ()
   "Publish the current keyboard owner to phoneclient and snapshot clients."
+  (when (and tt-mirror--clip-client
+             (not (tt-mirror--clip-supported-p tt-mirror--clip-client)))
+    (tt-mirror--clip-detach))
   (when (and tt-mirror--keyboard-owner
              (process-live-p tt-mirror--phoneclient-control))
     (process-send-string tt-mirror--phoneclient-control
@@ -1639,7 +1716,11 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                        (cl-remf notice :client)
                        notice))))
     (append snapshot
+            (when-let* (((eq proc tt-mirror--clip-client))
+                        (text (process-get proc 'tt-mirror-clip-pending)))
+              (list :clip text))
             (list :acked (or (process-get proc 'tt-mirror-key-acked) 0)
+                  :clip-supported (tt-mirror--clip-supported-p proc)
                   :position-supported (and (processp tt-mirror--phoneclient)
                                            (process-get tt-mirror--phoneclient
                                                         'tt-mirror-position-supported))
@@ -1730,11 +1811,17 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
 
 (defun tt-mirror--send (proc snapshot)
   "Send SNAPSHOT to PROC as its single outstanding numbered message."
-  (let ((print-escape-newlines t)
+  (let ((clip (plist-get snapshot :clip))
+        (print-escape-newlines t)
         (print-escape-control-characters t)
         (print-length nil)
         (print-level nil)
         (seq (1+ (or (process-get proc 'tt-mirror-next-seq) 0))))
+    ;; A clip is a one-shot delivery, not picture state. Keep it out of
+    ;; both delta bases and restorable pictures, even on a full resync.
+    (when clip
+      (cl-remf snapshot :clip)
+      (process-put proc 'tt-mirror-clip-pending nil))
     (process-put proc 'tt-mirror-next-seq seq)
     ;; A snapshot may overtake an unanswered heartbeat (see
     ;; `tt-mirror--slot-free-p'); keep the older time so a dead terminal
@@ -1759,7 +1846,12 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
                              (< (length (prin1-to-string delta-message))
                                 (length (prin1-to-string full))))
                         delta-message full))
-           (wire (concat (prin1-to-string message) "\n")))
+           (wire (concat (prin1-to-string
+                          (if clip
+                              (append message (list :clip clip :clip-after
+                                                    (process-get proc 'tt-mirror-clip-number)))
+                            message))
+                         "\n")))
       (process-put proc 'tt-mirror-last-wire-kind
                    (if (plist-get message :delta) 'delta 'full))
       (process-put proc 'tt-mirror-last-wire-size (string-bytes wire))
@@ -1981,6 +2073,8 @@ continues to describe the last completed command in a timer."
                        (not (process-get client 'tt-mirror-authenticated)))
               (delete-process client)))
           proc)))
+    (when (eq proc tt-mirror--clip-client)
+      (tt-mirror--clip-detach))
     (let ((timer (process-get proc 'tt-mirror-hello-timer)))
       (when (timerp timer) (cancel-timer timer)))
     (when (equal (process-get proc 'tt-mirror-client-id)
@@ -2175,6 +2269,7 @@ On an unowned terminal only deletion of the pinned frame matters."
   (remove-hook 'delete-frame-functions #'tt-mirror--mirror-frame-deleted)
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
   (remove-hook 'after-change-functions #'tt-mirror--line-after-change)
+  (tt-mirror--clip-detach)
   (tt-mirror--line-end 'host-stopped)
   ;; Tell each terminal this is deliberate, so it detaches instead of
   ;; reconnecting to nothing (2026-12-14: run from the phone itself, the
@@ -2333,7 +2428,9 @@ includes the preview.  Do not change the target buffer."
     (while (string-match "\\`\\([^\n]+\\)\n" text)
       (let ((line (match-string 1 text)))
         (if tt-mirror--phoneclient-slave
-            (cond ((equal line "POSITION")
+            (cond ((equal line "CLIP")
+                   (process-put proc 'tt-mirror-clip-supported t))
+                  ((equal line "POSITION")
                    (process-put proc 'tt-mirror-position-supported t))
                   ((equal line "READY") (setq tt-mirror--phoneclient-ready t)))
           (setq tt-mirror--phoneclient-slave line)))
@@ -2393,10 +2490,10 @@ phoneclient closes it when its bounded key queue overflows."
          ((and (= (length parts) 5) (equal (car parts) "LINE")
                (string-match-p "\\`[[:xdigit:]]\\{32\\}\\'" (nth 1 parts))
                (string-match-p "\\`[1-9][0-9]*\\'" (nth 2 parts))
-               (member (nth 3 parts) '("BEGIN" "OP" "END" "POSITION"))
+               (member (nth 3 parts) '("BEGIN" "OP" "END" "POSITION" "CLIP"))
                (<= (length (nth 4 parts)) 131072)
-               (string-match-p "\\`\\(?:[[:xdigit:]]\\{2\\}\\)+\\'"
-                               (nth 4 parts)))
+               (zerop (% (length (nth 4 parts)) 2))
+               (string-match-p "\\`[[:xdigit:]]+\\'" (nth 4 parts)))
           (let* ((client-id (downcase (nth 1 parts)))
                  (number (string-to-number (nth 2 parts)))
                  (kind (nth 3 parts))
@@ -2407,17 +2504,21 @@ phoneclient closes it when its bounded key queue overflows."
                                            collect (string-to-number
                                                     (substring (nth 4 parts)
                                                                i (+ i 2)) 16)))
-                           'utf-8))
-                 (read-result (let ((read-circle nil))
-                                (condition-case nil
-                                    (read-from-string decoded)
-                                  (error nil))))
+                           'utf-8-unix))
+                 (read-result (unless (equal kind "CLIP")
+                                (let ((read-circle nil))
+                                  (condition-case nil
+                                      (read-from-string decoded)
+                                    (error nil)))))
                  (payload (and read-result
                                (= (cdr read-result) (length decoded))
                                (car read-result)))
                  (status
                   (condition-case nil
                       (cond
+                       ((equal kind "CLIP")
+                        (if (tt-mirror--clip-apply client-id number decoded)
+                            "APPLIED" "REFUSED"))
                        ((not (listp payload)) "REFUSED")
                        ((equal kind "POSITION")
                         (if (tt-mirror--position-apply client-id payload)
@@ -2683,6 +2784,8 @@ phoneclient closes it when its bounded key queue overflows."
           (:ping
            (when (and (= (length msg) 2) (numberp (cadr msg)))
              (process-send-string proc (format "(:pong %S)\n" (cadr msg)))))
+          (:clip-enable
+           (when (= (length msg) 1) (tt-mirror--clip-enable proc)))
           (:request-keyboard
            (let ((id (process-get proc 'tt-mirror-client-id)))
              (when (and (= (length msg) 1) id

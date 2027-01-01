@@ -275,6 +275,10 @@ stream does not wait for this: the bridge sends (:relay-end)."
 (defvar tt-mirror--native-frame nil
   "Local frame explicitly attached by `tt-mirror-start', or nil.")
 (defvar tt-mirror--keyboard-role nil "This terminal's current host input role.")
+(defvar tt-mirror--clip-last nil "Last text exchanged with Zone, in either direction.")
+(defvar tt-mirror--clip-number nil "Number of the most recent CLIP on this connection.")
+(defvar tt-mirror--clip-focused nil "Whether the mirror frame last had focus.")
+
 (defvar tt-mirror--queued-events nil "Events typed while reconnecting, oldest first.")
 (defvar tt-mirror--inflight-items nil
   "Numbered input items retained until a host snapshot acknowledges them.
@@ -881,6 +885,9 @@ it as `browse-url' to follow the phone's normal browser configuration.")
               (:role
                (when (memq (cadr msg) '(keyboard viewer))
                  (setq tt-mirror--keyboard-role (cadr msg))
+                 (when (eq tt-mirror--keyboard-role 'viewer)
+                   (process-put proc 'tt-mirror-clip-enabled nil)
+                   (setq tt-mirror--clip-number nil tt-mirror--clip-last nil))
                  (message "tt-mirror: connected as %s" (cadr msg))))
               (:heartbeat
                (setq tt-mirror--last-host-activity (float-time))
@@ -896,6 +903,9 @@ it as `browse-url' to follow the phone's normal browser configuration.")
                    (setq tt-mirror--last-host-activity (float-time))
                    (let ((full (tt-mirror--accept-snapshot-message msg proc)))
                      (when full
+                       (tt-mirror--clip-receive proc full msg)
+                       (cl-remf full :clip)
+                       (cl-remf full :clip-after)
                        (process-send-string
                         proc (format "(:got %S)\n" (plist-get msg :seq)))
                        (setq latest full)))))))
@@ -954,6 +964,56 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 
 (defvar tt-mirror--position-run nil)
 (defvar tt-mirror--input-connection nil "Terminal's direct input process.")
+
+(defun tt-mirror--clip-receive (proc snapshot message)
+  "Negotiate clipboard delivery and apply only this MESSAGE's one-shot kill."
+  (when (and (eq tt-mirror--keyboard-role 'keyboard)
+             (plist-get snapshot :clip-supported))
+    (unless (process-get proc 'tt-mirror-clip-enabled)
+      (tt-mirror--send-snapshot-control proc "(:clip-enable)\n")
+      (process-put proc 'tt-mirror-clip-enabled t))
+    (when-let* ((text (plist-get message :clip))
+                ((stringp text))
+                ;; A kill already in flight must not overwrite a later
+                ;; local selection that Zone has yet to receive.
+                ((>= (or (plist-get message :clip-after) 0)
+                     (or tt-mirror--clip-number 0))))
+      (cond
+       ((> (string-bytes (encode-coding-string text 'utf-8-unix)) 65536)
+        (message "tt-mirror: clipboard exceeds 64 KB; refused"))
+       (t
+        (condition-case err
+            (progn
+              (gui-set-selection 'CLIPBOARD text)
+              (setq tt-mirror--clip-last text))
+          (error (message "tt-mirror: clipboard update failed: %s"
+                          (error-message-string err)))))))))
+
+(defun tt-mirror--clip-submit ()
+  "Send a changed Android selection before the next yank, if supported."
+  (when (and tt-mirror--connected (eq tt-mirror--keyboard-role 'keyboard)
+             (plist-get tt-mirror-last-snapshot :clip-supported)
+             (process-live-p tt-mirror--input-connection))
+    (when-let* ((text (ignore-errors (gui-get-selection 'CLIPBOARD 'STRING)))
+                ((stringp text)) ((not (string-empty-p text)))
+                ((not (equal text tt-mirror--clip-last))))
+      (if (> (string-bytes (encode-coding-string text 'utf-8-unix)) 65536)
+          (progn
+            (message "tt-mirror: clipboard exceeds 64 KB; refused")
+            'refused)
+        (let ((number (tt-mirror--send-line-now "CLIP" (substring-no-properties text))))
+          (when number
+            (setq tt-mirror--clip-last text tt-mirror--clip-number number)))))))
+
+(defun tt-mirror--clip-focus-change ()
+  "Check the clipboard once on focus gain, outside the focus callback."
+  (let* ((frame (or tt-mirror--native-frame
+                    (when-let* ((window (get-buffer-window "*tt-mirror*" t)))
+                      (window-frame window))))
+         (focused (and frame (frame-live-p frame) (eq (frame-focus-state frame) t))))
+    (when (and focused (not tt-mirror--clip-focused))
+      (run-at-time 0 nil #'tt-mirror--clip-submit))
+    (setq tt-mirror--clip-focused focused)))
 (defvar tt-mirror--requested-window-id nil
   "Remote leaf most recently requested by the native frame embodiment.")
 
@@ -1413,7 +1473,9 @@ different local file.")
     (set-process-coding-system proc 'utf-8 'utf-8)
     (set-process-filter proc #'tt-mirror--filter)
     (set-process-query-on-exit-flag proc nil)
-    (setq tt-mirror--connection proc tt-mirror--client-id client-id)
+    (setq tt-mirror--connection proc tt-mirror--client-id client-id
+          tt-mirror--clip-number nil tt-mirror--clip-last nil)
+    (add-function :after after-focus-change-function #'tt-mirror--clip-focus-change)
     (process-send-string proc
                          (concat (prin1-to-string
                                   (list :hello token :client client-id)) "\n"))
@@ -1452,7 +1514,10 @@ different local file.")
             (plist-get item :line-kind)
             (tt-mirror--hex-bytes
              (encode-coding-string
-              (prin1-to-string (plist-get item :line-payload)) 'utf-8))))
+              (if (equal (plist-get item :line-kind) "CLIP")
+                  (plist-get item :line-payload)
+                (prin1-to-string (plist-get item :line-payload)))
+              'utf-8-unix))))
    ((plist-get item :select-window)
     (format "SELECT %d %s\n" (plist-get item :n)
             (tt-mirror--hex-bytes
@@ -1498,7 +1563,9 @@ an ordered selection item; replay uses the retained item kind and payload."
 (defun tt-mirror--send-event-now (event &optional no-predict)
   "Send EVENT immediately, returning non-nil if accepted by input transport."
   (or (tt-mirror--position-defer #'tt-mirror--send-event-now event no-predict)
-      (when (process-live-p tt-mirror--input-connection)
+      (when (and (process-live-p tt-mirror--input-connection)
+                 ;; A refused clip must not turn into a yank of stale text.
+                 (not (and (eq event ?\C-y) (eq (tt-mirror--clip-submit) 'refused))))
         (let* ((print-escape-newlines t)
                (print-escape-control-characters t)
                (item (tt-mirror--register-input-item
@@ -3015,9 +3082,8 @@ host frame, so send `C-x 1' there instead."
 
 (defun tt-mirror-native-paste-clipboard ()
   "Type the Android clipboard into the selected Zone window.
-C-y and C-M-v run on Zone, which has only its own kill ring; the phone's
-clipboard is visible only to this Emacs (Joe, 2027-01-01).  Each character
-takes the path a typed key takes, so a line grant edits it locally."
+This explicit typing command remains available on older bridges.  Each
+character takes the path a typed key takes, so a line grant edits it locally."
   (interactive)
   (let ((text (or (ignore-errors (gui-get-selection 'CLIPBOARD 'STRING))
                   (ignore-errors (current-kill 0 t)))))
@@ -3584,6 +3650,8 @@ Close the connection and the tunnel, show again what `tt-mirror-start'
 replaced, and kill the mirror's buffers: a picture of the host left on
 screen read as still being attached (2026-12-14)."
   (interactive)
+  (remove-function after-focus-change-function #'tt-mirror--clip-focus-change)
+  (setq tt-mirror--clip-last nil tt-mirror--clip-number nil tt-mirror--clip-focused nil)
   (tt-mirror--cancel-line-edit)
   (clrhash tt-mirror-native--drafts)
   (when (frame-live-p tt-mirror--native-frame)
