@@ -652,7 +652,20 @@ Overlay string newlines add rows without a wrap marker."
               (and numbers-on
                    (+ 2 (with-selected-window w
                           (line-number-display-width)))))
-             (current-number (and numbers-on (line-number-at-pos pt t)))
+             ;; One whole-buffer count per snapshot.  Counting each row from
+             ;; the top of a 4.9 MB REPL buffer ten times a second took 11%
+             ;; of the host's CPU (profile, 2027-01-01).
+             (base-pos (and numbers-on
+                            (save-excursion (goto-char (window-start w))
+                                            (line-beginning-position))))
+             (base-line (and numbers-on (line-number-at-pos base-pos t)))
+             (line-at (lambda (pos)
+                        (let ((bol (save-excursion (goto-char pos)
+                                                   (line-beginning-position))))
+                          (if (>= bol base-pos)
+                              (+ base-line (count-lines base-pos bol))
+                            (line-number-at-pos pos t)))))
+             (current-number (and numbers-on (funcall line-at pt)))
              (affixes (tt-mirror--overlay-affixes w (window-start w) end))
              (row-count 0)
              rows row-positions point-row point-col wrapped-rows)
@@ -711,7 +724,7 @@ Overlay string newlines add rows without a wrap marker."
                               (= pos (save-excursion
                                        (goto-char pos)
                                        (line-beginning-position)))
-                              (line-number-at-pos pos t)))
+                              (funcall line-at pos)))
                    (current (and line (= line current-number)))
                    (number
                     (and line

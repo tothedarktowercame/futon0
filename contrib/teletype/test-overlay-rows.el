@@ -74,3 +74,25 @@
             (should (equal (plist-get snapshot :point-col) 2))))))))
 
 ;;; test-overlay-rows.el ends here
+
+(ert-deftest tt-mirror-rows-line-numbers-match-absolute-count ()
+  ;; Row numbers are counted from the window's first line, not from the top
+  ;; of the buffer for every row; the values must be the same.
+  (with-temp-buffer
+    (dotimes (i 300) (insert (format "line %d\n" (1+ i))))
+    (setq-local display-line-numbers t)
+    (save-window-excursion
+      (switch-to-buffer (current-buffer))
+      (goto-char (point-min)) (forward-line 104)
+      (set-window-start (selected-window)
+                        (save-excursion (goto-char (point-min))
+                                        (forward-line 99) (point)))
+      (narrow-to-region (save-excursion (goto-char (point-min))
+                                        (forward-line 50) (point))
+                        (point-max))
+      (let* ((result (tt-mirror--rows (selected-window)))
+             (numbers (delq nil (copy-sequence (nth 3 result)))))
+        (should (equal (car numbers) '(100 . nil)))
+        (should (member '(105 . t) numbers))
+        (should (equal (mapcar #'car numbers)
+                       (number-sequence 100 (+ 99 (length numbers)))))))))
