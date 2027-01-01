@@ -956,6 +956,7 @@ the current picture, leaving mode lines and other live state to the caller."
               ;; because the window is narrow (`truncate-partial-width-windows').
               :truncate (or truncate-lines
                             (truncated-partial-width-window-p w))
+              :word-wrap (and word-wrap t)
               :tab-line (and tab (tt-mirror--faces-only
                                   (format-mode-line tab 'tab-line w)))
               :header-line (and header (tt-mirror--faces-only

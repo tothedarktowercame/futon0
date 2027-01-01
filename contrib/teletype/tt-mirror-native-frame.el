@@ -8,6 +8,7 @@
 ;;; Code:
 
 (require 'cl-lib)
+(require 'disp-table)
 (require 'seq)
 (require 'subr-x)
 (require 'tt-mirror-model)
@@ -170,6 +171,22 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
 (defvar tt-mirror-native--held-projection nil
   "Projection (BUFFER . POINT) to keep during a single handover redraw.")
 
+(defun tt-mirror-native--wrap-settings (payload)
+  "Use PAYLOAD's wrapping for text painted locally into this projection."
+  ;; Host rows already have explicit breaks. A grant replaces them with
+  ;; editable text, so Emacs must wrap that text without adding arrows.
+  (setq-local word-wrap (plist-get payload :word-wrap)
+              truncate-partial-width-windows nil)
+  (unless (equal (cdr (assq 'continuation fringe-indicator-alist)) '(nil nil))
+    (setq-local fringe-indicator-alist
+                (cons '(continuation nil nil) fringe-indicator-alist)))
+  (unless (and buffer-display-table (eq (display-table-slot buffer-display-table 'wrap) ?\s))
+    (setq-local buffer-display-table
+                (if-let* ((table (or buffer-display-table standard-display-table)))
+                    (copy-sequence table)
+                  (make-display-table)))
+    (set-display-table-slot buffer-display-table 'wrap ?\s)))
+
 (defun tt-mirror-native--draw-leaf (frame window snapshot node &optional hint-rows)
   "Draw leaf NODE from SNAPSHOT in local WINDOW on FRAME."
   (let* ((id (plist-get node :window-id))
@@ -196,6 +213,7 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
         ;; down.  Scroll by one line instead, as the host itself does.
         (setq-local scroll-conservatively 101
                     scroll-margin 0)
+        (unless hint-rows (tt-mirror-native--wrap-settings payload))
         (setq-local truncate-lines (and (not hint-rows) (plist-get payload :truncate))
                     cursor-type (and (plist-get payload :selected)
                                      (not (plist-get snapshot :minibuffer-selected))
@@ -280,12 +298,14 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
 (defun tt-mirror-native--buffer-checkpoint (buffer)
   "Return the projection state needed to restore BUFFER after an error."
   (with-current-buffer buffer
-    (list buffer (buffer-string) buffer-read-only truncate-lines
+    (list buffer (buffer-string) buffer-read-only truncate-lines word-wrap
+          truncate-partial-width-windows fringe-indicator-alist buffer-display-table
           header-line-format tab-line-format mode-line-format)))
 
 (defun tt-mirror-native--restore-buffer (checkpoint)
   "Restore one projection buffer from CHECKPOINT."
-  (pcase-let ((`(,buffer ,text ,read-only ,truncate ,header ,tab ,mode)
+  (pcase-let ((`(,buffer ,text ,read-only ,truncate ,wrap ,partial ,fringes ,table
+                         ,header ,tab ,mode)
                checkpoint))
     (when (buffer-live-p buffer)
       (with-current-buffer buffer
@@ -294,6 +314,10 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
           (insert text)
           (setq buffer-read-only read-only
                 truncate-lines truncate
+                word-wrap wrap
+                truncate-partial-width-windows partial
+                fringe-indicator-alist fringes
+                buffer-display-table table
                 header-line-format header
                 tab-line-format tab
                 mode-line-format mode))))))
