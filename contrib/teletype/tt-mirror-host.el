@@ -478,15 +478,16 @@ This counts invisibility, display strings and faces from text or overlays."
        (next-single-char-property-change pos 'display nil end)
        (next-single-char-property-change pos 'face nil end)))
 
-(defun tt-mirror--displayed-region (begin end &optional point window region-point column)
+(defun tt-mirror--displayed-region (begin end &optional point window region-point column positions)
   "Return (DISPLAYED MAPPED-POINT) for buffer text BEGIN through END.
 This applies display strings, spaces from initial COLUMN and invisibility
 in one pass.  Invisible runs whose `invisible-p' value is 2 become one
 ellipsis; other invisible runs disappear.  Character properties are
 read from buffer positions so overlay invisibility is honored.
 REGION-POINT is the window's point for highlighting the active region,
-even when there is no POINT to map in this slice."
-  (let ((pos begin) (out "") (region-point (or region-point point)) mapped)
+even when there is no POINT to map in this slice.
+With POSITIONS, return a third element of sparse source spans."
+  (let ((pos begin) (out "") (region-point (or region-point point)) mapped spans)
     (while (< pos end)
       (let* ((invisible (invisible-p pos))
              (ellipsis (eq invisible 2))
@@ -536,9 +537,14 @@ even when there is no POINT to map in this slice."
                     (if (or invisible shown)
                         (+ out-start (length replacement))
                       (+ out-start (- point pos)))))))
+          (when (and positions (or invisible shown))
+            (push (vector out-start (length replacement) (- next pos)
+                          (if (string-empty-p replacement) 'hidden 'display))
+                  spans))
           (setq out (concat out replacement)
                 pos next))))
-    (list out (and point (or mapped (length out))))))
+    (let ((result (list out (and point (or mapped (length out))))))
+      (if positions (append result (list (nreverse spans))) result))))
 
 (defun tt-mirror--overlay-affix (overlay property)
   "Return OVERLAY's string PROPERTY with its face, or nil.
@@ -580,12 +586,12 @@ AFTER is the combined after-string; BEFORE is a reversed list of before-strings.
     (sort entries (lambda (a b) (< (car a) (car b))))))
 
 (defun tt-mirror--displayed-with-affixes
-    (begin end point window affixes &optional region-point column)
+    (begin end point window affixes &optional region-point column positions)
   "Render BEGIN through END in WINDOW with sorted AFFIXES and map POINT.
 REGION-POINT is the window's point for highlighting the active region."
-  (let ((pos begin) (out "") mapped)
+  (let ((pos begin) (out "") mapped spans)
     (cl-labels ((emit (stop include-stop)
-                  (pcase-let ((`(,shown ,offset)
+                  (pcase-let ((`(,shown ,offset . ,extra)
                                (tt-mirror--displayed-region
                                 pos stop
                                 (and point (null mapped) (<= pos point)
@@ -593,7 +599,10 @@ REGION-POINT is the window's point for highlighting the active region."
                                          (and include-stop (= point stop)))
                                      point)
                                 window region-point
-                                (tt-mirror--display-column out column))))
+                                (tt-mirror--display-column out column) positions)))
+                    (dolist (span (car extra))
+                      (aset span 0 (+ (length out) (aref span 0)))
+                      (push span spans))
                     (when offset (setq mapped (+ (length out) offset)))
                     (setq out (concat out shown) pos stop))))
       (dolist (entry affixes)
@@ -602,13 +611,18 @@ REGION-POINT is the window's point for highlighting the active region."
           ;; The cursor precedes an after-string but follows a before-string.
           (when (and point (= point anchor))
             (setq mapped (length out)))
-          (dolist (string (cons after (reverse before)))
-            (setq out (concat out (car (tt-mirror--displayed-faces
-                                         string nil (tt-mirror--display-column out column))))))
+          (cl-loop for string in (cons after (reverse before))
+                   for side = 'after then 'before
+                   for shown = (car (tt-mirror--displayed-faces
+                                     string nil (tt-mirror--display-column out column)))
+                   do (when (and positions (not (string-empty-p shown)))
+                        (push (vector (length out) (length shown) 0 side) spans))
+                   do (setq out (concat out shown)))
           (when (and before point (= point anchor))
             (setq mapped (length out)))))
       (emit end (null mapped)))
-    (list out (and point (or mapped (length out))))))
+    (let ((result (list out (and point (or mapped (length out))))))
+      (if positions (append result (list (nreverse spans))) result))))
 
 (defun tt-mirror--minibuffer-displayed (window &optional point)
   "Return WINDOW's displayed minibuffer text and mapped POINT."
@@ -636,6 +650,62 @@ wider line on the terminal, where the tab stops would fall elsewhere."
             (setq col (+ col (char-width c)))))
         (setq i (1+ i)))
       (apply #'concat (nreverse parts)))))
+
+(defun tt-mirror--segment-spans (spans offset stop)
+  "Clip SPANS to one rendered segment from OFFSET through STOP.
+A newline inside an affix starts another fragment at the same anchor."
+  (let (result)
+    (dolist (span spans)
+      (let* ((begin (aref span 0))
+             (end (+ begin (aref span 1)))
+             (kind (aref span 3)))
+        (when (and (<= begin stop) (>= end offset))
+          (push (vector (- (max offset begin) offset)
+                        (- (min stop end) (max offset begin))
+                        (aref span 2)
+                        (cond ((>= begin offset) kind)
+                              ((eq kind 'before) 'before-continuation)
+                              (t 'after-continuation)))
+                result))))
+    (nreverse result)))
+
+(defun tt-mirror--position-row (start segment column prefix spans)
+  "Encode START and the source count for SEGMENT, then its exceptional spans.
+SPANS use character offsets before expanding tabs and adding PREFIX."
+  (let ((count (length segment))
+        (shift (length prefix))
+        (col column)
+        (i 0) result)
+    (unless (string-empty-p prefix)
+      (push (vector 0 shift 0 'prefix) result))
+    (dolist (span spans)
+      (cl-incf count (- (aref span 2) (aref span 1))))
+    (if (not (string-search "\t" segment))
+        (dolist (span spans)
+          (aset span 0 (+ shift (aref span 0)))
+          (push span result))
+      ;; Use the same tab stops as tt-mirror--expand-tabs. A tab inside
+      ;; replacement text expands that span, not a second source character.
+      (while (< i (length segment))
+        (let* ((span (and spans (= i (aref (car spans) 0)) (pop spans)))
+               (end (if span (+ i (aref span 1)) (1+ i)))
+               (shown (+ i shift)))
+          (while (< i end)
+            (let* ((c (aref segment i))
+                   (width (if (eq c ?\t) (- tab-width (% col tab-width)) (char-width c))))
+              (when (eq c ?\t)
+                (unless span (push (vector (+ i shift) width 1 'tab) result))
+                (cl-incf shift (1- width)))
+              (cl-incf col width)
+              (cl-incf i)))
+          (when span
+            (aset span 0 shown)
+            (aset span 1 (- (+ i shift) shown))
+            (push span result))))
+      (dolist (span spans)
+        (aset span 0 (+ shift (aref span 0)))
+        (push span result)))
+    (apply #'vector start count (nreverse result))))
 
 (defun tt-mirror--row-prefix (pos continuation)
   "Return the displayed string prefix at POS for this visual row.
@@ -682,12 +752,16 @@ snapshots ten times a second (profile, 2027-01-01)."
 (defun tt-mirror--rows (w)
   "Return W's screen rows as a list of strings, and where point is.
 The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH
-WRAPPED-ROWS).
+WRAPPED-ROWS POSITIONS ROW-ENDS).
 POINT-COL is in buffer-text display columns.  Each LINE-NUMBERS entry
 is (NUMBER . CURRENT), or nil for a continuation row.
 Soft wraps follow `vertical-motion' and end in a tty-style backslash.
 WRAPPED-ROWS lists the zero-based indices where a mark was appended.
-Overlay string newlines add rows without a wrap marker."
+Overlay string newlines add rows without a wrap marker.
+For the selected ordinary window, POSITIONS and ROW-ENDS align with ROWS.
+Each position vector starts with the absolute source start and count,
+then exceptions [shown-offset shown-length source-length kind].  Row ends
+are newline, soft, affix, clipped or end.  A synthetic mark is not counted."
   (with-current-buffer (window-buffer w)
     (save-excursion
       (let* ((body (window-body-height w))
@@ -714,7 +788,10 @@ Overlay string newlines add rows without a wrap marker."
              (current-number (and numbers-on (funcall line-at pt)))
              (affixes (tt-mirror--overlay-affixes w (window-start w) end))
              (row-count 0)
-             rows row-positions point-row point-col wrapped-rows)
+             (map-source (and (eq w (frame-selected-window (window-frame w)))
+                              (not (and (equal (buffer-name) " *LV*")
+                                        (window-dedicated-p w)))))
+             rows row-positions point-row point-col wrapped-rows positions row-ends)
         (goto-char (window-start w))
         (while (and (< row-count body) (<= (point) end)
                     (not (and rows (eobp) (null affixes))))
@@ -737,16 +814,17 @@ Overlay string newlines add rows without a wrap marker."
             (while (and affixes (let ((anchor (caar affixes)))
                                   (if wrap (< anchor text-end) (<= anchor text-end))))
               (push (pop affixes) row-affixes))
-            (pcase-let* ((`(,shown ,mapped)
+            (pcase-let* ((`(,shown ,mapped . ,extra)
                           (if row-affixes
                               (tt-mirror--displayed-with-affixes
                                b text-end target w (nreverse row-affixes) pt
-                               (string-width prefix))
+                               (string-width prefix) map-source)
                             (tt-mirror--displayed-region b text-end target w pt
-                                                         (string-width prefix))))
+                                                         (string-width prefix) map-source)))
                          (segments (split-string shown "\n" nil))
                          (offset 0)
-                         (row-pos b))
+                         (row-pos b)
+                         (source b))
               (while (and segments (< row-count body))
                 (let* ((segment (pop segments))
                        (stop (+ offset (length segment)))
@@ -758,6 +836,20 @@ Overlay string newlines add rows without a wrap marker."
                                         (tt-mirror--expand-tabs
                                          (substring segment 0 (- mapped offset)) start-col)))))
                   (push row-pos row-positions)
+                  (when map-source
+                    (let ((entry (tt-mirror--position-row
+                                  source segment start-col prefix
+                                  (tt-mirror--segment-spans (car extra) offset stop))))
+                      (push entry positions)
+                      (cl-incf source (aref entry 1))
+                      (push (cond ((and (= (1+ row-count) body)
+                                        (or segments (not (eobp)))) 'clipped)
+                                  (segments 'affix)
+                                  (eol 'newline)
+                                  (wrap 'soft)
+                                  ((eobp) 'end)
+                                  (t 'clipped))
+                            row-ends)))
                   (when (and wrap (null segments))
                     (push row-count wrapped-rows)
                     (setq row (concat row "\\")))
@@ -790,7 +882,7 @@ Overlay string newlines add rows without a wrap marker."
               (setq i (1+ i))))
           (list rows point-row point-col
                 (and numbers-on (nreverse numbers)) number-width
-                (nreverse wrapped-rows)))))))
+                (nreverse wrapped-rows) (nreverse positions) (nreverse row-ends)))))))
 
 (defun tt-mirror--hint-cells (line)
   "Return LINE's cells, using its alignment spaces as column boundaries."
@@ -938,7 +1030,8 @@ the current picture, leaving mode lines and other live state to the caller."
 
 (defun tt-mirror--window (w)
   "Snapshot of window W."
-  (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width ,wrapped-rows)
+  (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width ,wrapped-rows
+                     ,positions ,row-ends)
                (tt-mirror--capture-rows w)))
     (with-current-buffer (window-buffer w)
       (let ((tab (and (> (window-tab-line-height w) 0)
@@ -949,6 +1042,12 @@ the current picture, leaving mode lines and other live state to the caller."
         (append
          (when (and (equal (buffer-name) " *LV*") (window-dedicated-p w))
            (list :hint (tt-mirror--lv-hint)))
+         (when positions
+           (list :start (window-start w) :point (window-point w)
+                 :mark (mark t) :mark-active (and mark-active t)
+                 :bounds (list (point-min) (point-max))
+                 :tick (buffer-chars-modified-tick)
+                 :positions positions :row-ends row-ends))
          (list :id (tt-mirror--protocol-id w 'tt-mirror--window-ids "w")
               :buffer-id (tt-mirror--protocol-id (current-buffer)
                                                  'tt-mirror--buffer-ids "b")
@@ -1425,6 +1524,11 @@ the desk terminal is selected, so read the mirrored terminal's binding."
   "Return changed properties from plist OLD to NEW.
 When ROWS is non-nil, encode a same-length :rows value as indexed changes."
   (let (changes tail)
+    ;; A selection change removes the map from the previously selected leaf.
+    ;; The delta otherwise visits only keys still present in NEW.
+    (when (and rows (plist-get old :positions) (not (plist-get new :positions)))
+      (setq changes (list :start nil :point nil :mark nil :mark-active nil
+                          :bounds nil :tick nil :positions nil :row-ends nil)))
     (setq tail new)
     (while tail
       (let* ((key (pop tail)) (value (pop tail)) (before (plist-get old key)))
