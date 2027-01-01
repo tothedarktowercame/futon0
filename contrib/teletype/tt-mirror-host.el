@@ -859,8 +859,14 @@ The returned :point is relative to :start.  See `tt-mirror--input-start'."
   (when tt-mirror--line-grant
     (let ((grant tt-mirror--line-grant))
       (setq tt-mirror--line-ended
-            (list :client (plist-get grant :client)
-                  :id (plist-get grant :id) :reason reason)
+            (append (list :client (plist-get grant :client)
+                          :id (plist-get grant :id) :reason reason)
+                    ;; Bind the last applied OP, even if a host edit races
+                    ;; the first snapshot on the replacement connection.
+                    (when (eq reason 'owner-disconnected)
+                      (list :revision
+                            (secure-hash 'sha1 (futon4a-together-text
+                                                (plist-get grant :doc))))))
             tt-mirror--line-grant nil)
       (set-marker (plist-get grant :start) nil)
       (set-marker (plist-get grant :end) nil)
@@ -1193,8 +1199,9 @@ not reach it."
          (grant (tt-mirror--line-wire-grant client))
          (ended (and tt-mirror--line-ended
                      (equal client (plist-get tt-mirror--line-ended :client))
-                     (list :id (plist-get tt-mirror--line-ended :id)
-                           :reason (plist-get tt-mirror--line-ended :reason)))))
+                     (let ((notice (copy-sequence tt-mirror--line-ended)))
+                       (cl-remf notice :client)
+                       notice))))
     (append snapshot
             (list :acked (or (process-get proc 'tt-mirror-key-acked) 0)
                   :line-grant grant :line-grant-ended ended))))

@@ -457,7 +457,9 @@ set this to nil to retain key-at-a-time input."
 (defvar tt-mirror--line-edit-timer nil
   "Timer which flushes `tt-mirror--line-edit' to the host.")
 (defvar tt-mirror--rga-line nil
-  "Native granted line state, retained as a visible conflict after grant loss.")
+  "Native granted line state, including the selected window and buffer.
+On reconnect :recovering is t while awaiting the old grant's end, then
+the verified request key while awaiting its replacement.")
 (defvar tt-mirror--rga-line-request nil
   "The (WINDOW-ID BUFFER-ID REVISION) grant request awaiting a snapshot.")
 (defvar tt-mirror--rga-begin-n nil
@@ -1018,23 +1020,31 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 (defvar tt-mirror-input-open-function #'tt-mirror--open-input-default
   "Function called with PORT to open a terminal input process.")
 
+(defun tt-mirror--rga-suspend ()
+  "Keep a scoped draft until the host accounts for its grant.
+An old OP names the old document and must never be replayed as a new edit."
+  (when (and tt-mirror--rga-line
+             (not (plist-get tt-mirror--rga-line :conflict)))
+    (if (and tt-mirror--want (plist-get tt-mirror--rga-line :scope)
+             (not (plist-get tt-mirror--rga-line :ending)))
+        (setq tt-mirror--rga-line (plist-put tt-mirror--rga-line :recovering t))
+      (tt-mirror--rga-mark-conflict 'connection-lost))
+    (setq tt-mirror--rga-line-request nil
+          tt-mirror--rga-begin-n nil
+          tt-mirror--inflight-items
+          (seq-remove (lambda (item) (plist-get item :line-kind))
+                      tt-mirror--inflight-items)
+          tt-mirror--queued-events
+          (seq-remove (lambda (item)
+                        (and (listp item) (plist-get item :line-kind)))
+                      tt-mirror--queued-events))))
+
 (defun tt-mirror--input-lost (&optional proc)
   "Mark input PROC unavailable and reconnect both mirror channels."
   (when (or (null proc) (eq proc tt-mirror--input-connection))
     (setq tt-mirror--rga-line-request nil)
     (tt-mirror--rga-release-held)
-    (when (and tt-mirror--rga-line
-               (not (plist-get tt-mirror--rga-line :conflict)))
-      (tt-mirror--rga-mark-conflict 'connection-lost)
-      ;; A lost grant is not replayable authority.  Keep the local document,
-      ;; but never resend an operation merely because its ack was lost.
-      (setq tt-mirror--inflight-items
-            (seq-remove (lambda (item) (plist-get item :line-kind))
-                        tt-mirror--inflight-items))
-      (setq tt-mirror--queued-events
-            (seq-remove (lambda (item)
-                          (and (listp item) (plist-get item :line-kind)))
-                        tt-mirror--queued-events)))
+    (tt-mirror--rga-suspend)
     (setq tt-mirror--input-connection nil)
     (setq tt-mirror--connected nil)
     (when tt-mirror--want (message "tt-mirror: connecting…"))
@@ -1051,6 +1061,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
 
 (defun tt-mirror--close-input ()
   "Close the direct input process without reporting a failure."
+  (tt-mirror--rga-suspend)
   (when (processp tt-mirror--input-connection)
     (set-process-sentinel tt-mirror--input-connection #'ignore)
     (when (process-live-p tt-mirror--input-connection)
@@ -1267,7 +1278,10 @@ the active local edit.  Return the number, `queued', or nil."
   "Replay retained numbered items, then number and send newly queued events."
   (tt-mirror--replay-inflight-items)
   (when (process-live-p tt-mirror--input-connection)
-    (tt-mirror--flush-queued-events)))
+    (tt-mirror--flush-queued-events)
+    ;; The first snapshot is reconciled before the connection becomes live.
+    (when (consp (plist-get tt-mirror--rga-line :recovering))
+      (tt-mirror--rga-maybe-request tt-mirror-last-snapshot))))
 
 (defun tt-mirror--flush-queued-events ()
   "Send queued events in order once both authenticated channels are ready."
@@ -1431,7 +1445,8 @@ EVENT is the key just sent, number `tt-mirror--sent'."
      ((and tt-mirror-line-mode-enabled tt-mirror-native-frame-enabled
            (frame-live-p tt-mirror--native-frame)
            (eq tt-mirror--keyboard-role 'keyboard) key
-           (not tt-mirror--rga-line)
+           (or (not tt-mirror--rga-line)
+               (equal key (plist-get tt-mirror--rga-line :recovering)))
            (not (equal key tt-mirror--rga-line-request))
            tt-mirror--connected
            (process-live-p tt-mirror--input-connection))
@@ -1731,38 +1746,87 @@ other, and when neither text is in the buffer nothing is painted."
             (setq tt-mirror--rga-line
                   (plist-put tt-mirror--rga-line :painted text))))))))
 
+(defun tt-mirror--rga-recover (snapshot ended)
+  "Request a fresh grant only for the region released by the old grant."
+  (tt-mirror--rga-suspend)
+  (when tt-mirror--rga-line
+    (let* ((key (tt-mirror--rga-request-key snapshot))
+           (text (plist-get (tt-mirror--snapshot-input-region snapshot) :text))
+           (revision (plist-get ended :revision)))
+      (if (and key (stringp text) (stringp revision)
+               (equal (butlast key) (plist-get tt-mirror--rga-line :scope))
+               (equal revision (nth 2 key))
+               (equal revision (secure-hash 'sha1 text))
+               (not (eq tt-mirror--keyboard-role 'viewer))
+               (not (tt-mirror--ordinary-keys-pending-p)))
+          (setq tt-mirror--rga-line
+                (plist-put tt-mirror--rga-line :recovering key))
+        (tt-mirror--rga-mark-conflict 'owner-disconnected)
+        (setq tt-mirror--rga-line-request key)))))
+
+(defun tt-mirror--rga-adopt (snapshot wire)
+  "Adopt WIRE, rebasing a verified reconnect draft on its fresh ids."
+  (let* ((draft tt-mirror--rga-line)
+         (recovery (plist-get draft :recovering))
+         (window (plist-get wire :window))
+         (key (tt-mirror--rga-request-key snapshot))
+         (region (tt-mirror--rga-region snapshot window))
+         (doc (futon4a-together-from-runs (plist-get wire :runs)))
+         (text (futon4a-together-text doc)))
+    (cond
+     ((and recovery
+           (not (and tt-mirror--rga-begin-n
+                     (equal recovery tt-mirror--rga-line-request)
+                     (equal recovery key) (equal window (car key))
+                     (equal text (plist-get region :text))
+                     (equal (secure-hash 'sha1 text) (nth 2 key)))))
+      (tt-mirror--rga-mark-conflict 'owner-disconnected)
+      (setq tt-mirror--rga-line-request key
+            tt-mirror--rga-begin-n nil))
+     (region
+      (setq tt-mirror--rga-line
+            (list :id (plist-get wire :id) :window window :doc doc :text text
+                  :scope (and (equal window (car key)) (butlast key))
+                  :point (plist-get region :point) :undo nil :last-n 0)
+            tt-mirror--rga-line-request nil)
+      (when recovery
+        (let ((target (plist-get draft :text)))
+          (unless (equal text target)
+            (tt-mirror--rga-apply-change
+             (list target (plist-get draft :point) (plist-get draft :undo))))))
+      (tt-mirror--rga-release-held)))))
+
 (defun tt-mirror--rga-reconcile (snapshot)
   "Reconcile local granted line state with authoritative SNAPSHOT."
   (let* ((wire (plist-get snapshot :line-grant))
          (ended (plist-get snapshot :line-grant-ended))
-         (acked (or (plist-get snapshot :acked) 0)))
+         (acked (or (plist-get snapshot :acked) 0))
+         (adopted nil))
     (cond
      ((and tt-mirror--rga-line ended
            (equal (plist-get ended :id) (plist-get tt-mirror--rga-line :id)))
-      (if (eq (plist-get ended :reason) 'client-ended)
-          ;; Do not immediately reacquire the line that an ordinary key is
-          ;; about to leave.  A different buffer/revision has a different key
-          ;; and is granted normally after the command completes.
-          (setq tt-mirror--rga-line nil
-                tt-mirror--rga-line-request
-                (tt-mirror--rga-request-key snapshot))
-        (tt-mirror--rga-mark-conflict (plist-get ended :reason))))
+      (pcase (plist-get ended :reason)
+        ('client-ended
+         ;; Do not immediately reacquire the line that an ordinary key is
+         ;; about to leave.  A different buffer/revision has a different key
+         ;; and is granted normally after the command completes.
+         (setq tt-mirror--rga-line nil
+               tt-mirror--rga-line-request
+               (tt-mirror--rga-request-key snapshot)))
+        ('owner-disconnected
+         (unless (consp (plist-get tt-mirror--rga-line :recovering))
+           (tt-mirror--rga-recover snapshot ended)))
+        (reason (tt-mirror--rga-mark-conflict reason))))
      ((and wire
            (or (not tt-mirror--rga-line)
                (not (equal (plist-get wire :id)
                            (plist-get tt-mirror--rga-line :id)))))
       (when (require 'futon4a-together nil t)
-        (let* ((region (tt-mirror--rga-region snapshot
-                                              (plist-get wire :window)))
-               (doc (futon4a-together-from-runs (plist-get wire :runs))))
-          (when region
-            (setq tt-mirror--rga-line
-                  (list :id (plist-get wire :id)
-                        :window (plist-get wire :window) :doc doc
-                        :text (futon4a-together-text doc)
-                        :point (plist-get region :point) :undo nil :last-n 0)
-                  tt-mirror--rga-line-request nil)
-            (tt-mirror--rga-release-held)))))
+        (tt-mirror--rga-adopt snapshot wire)
+        (setq adopted t)))
+     ((and wire (plist-get tt-mirror--rga-line :recovering))
+      ;; An older snapshot can still show the grant before the disconnect.
+      nil)
      ((and tt-mirror--rga-line (not wire)
            (not (plist-get tt-mirror--rga-line :conflict)))
       (tt-mirror--rga-mark-conflict 'grant-disappeared))
@@ -1776,12 +1840,23 @@ other, and when neither text is in the buffer nothing is painted."
         (setq tt-mirror--rga-line
               (plist-put tt-mirror--rga-line :text
                          (futon4a-together-text doc))))))
+    (when (and (consp (plist-get tt-mirror--rga-line :recovering))
+               (or (not (equal (plist-get tt-mirror--rga-line :recovering)
+                               (tt-mirror--rga-request-key snapshot)))
+                   (eq tt-mirror--keyboard-role 'viewer)
+                   (and tt-mirror--rga-begin-n (>= acked tt-mirror--rga-begin-n))))
+      (tt-mirror--rga-mark-conflict 'owner-disconnected)
+      (setq tt-mirror--rga-line-request (tt-mirror--rga-request-key snapshot)
+            tt-mirror--rga-begin-n nil))
     (when (and tt-mirror--rga-begin-n (not tt-mirror--rga-line)
                (>= acked tt-mirror--rga-begin-n))
       ;; The host has read the BEGIN and granted nothing: the held keys are
       ;; ordinary keys after all.
       (tt-mirror--rga-release-held))
-    (tt-mirror--rga-restore t)
+    (unless (eq t (plist-get tt-mirror--rga-line :recovering))
+      ;; Adoption may already have painted the missing text.  In particular
+      ;; an empty host string always matches, even inside a painted line.
+      (tt-mirror--rga-restore (not adopted)))
     (tt-mirror--rga-maybe-request snapshot)))
 
 (defun tt-mirror--cancel-line-edit ()
@@ -2328,13 +2403,18 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 
 (defun tt-mirror--rga-apply-operation (operation)
   "Apply local line OPERATION and emit Together id operations in order."
+  (let ((state tt-mirror--rga-line))
+    (tt-mirror--rga-apply-change
+     (tt-mirror--rga-transform
+      (plist-get state :text) (plist-get state :point)
+      (plist-get state :undo) operation))))
+
+(defun tt-mirror--rga-apply-change (result)
+  "Apply (TEXT POINT UNDO) using the current grant's character identities."
   (let* ((tt-mirror--rga-defer-send t)
          (tt-mirror--rga-deferred-ops nil)
          (state tt-mirror--rga-line)
          (old (plist-get state :text))
-         (result (tt-mirror--rga-transform
-                  old (plist-get state :point) (plist-get state :undo)
-                  operation))
          (new (nth 0 result)) (point (nth 1 result))
          (bounds (tt-mirror--rga-common-change old new))
          (prefix (nth 0 bounds)) (old-end (nth 1 bounds))
@@ -2379,7 +2459,8 @@ authoritative snapshot; reset the replacement origin and painted text from it."
        (ignore-errors (tt-mirror--rga-restore))))
     ;; Local display is the line-mode latency boundary.  The already granted
     ;; operations enter the ordered transport immediately afterward.
-    (unless (plist-get tt-mirror--rga-line :conflict)
+    (unless (or (plist-get tt-mirror--rga-line :conflict)
+                (plist-get tt-mirror--rga-line :recovering))
       (dolist (entry (nreverse tt-mirror--rga-deferred-ops))
         (when-let* ((number
                      (and tt-mirror--connected
@@ -2416,6 +2497,9 @@ authoritative snapshot; reset the replacement origin and painted text from it."
         ;; Return t, not the painter's value: a nil here sent the key to Zone
         ;; as well (M-DEL deleted two words, emulator 2026-12-20).
         (tt-mirror--rga-apply-operation operation)
+        t)
+       ((plist-get tt-mirror--rga-line :recovering)
+        ;; Never let RET overtake the new grant and the missing edits.
         t)
        ((plist-get tt-mirror--rga-line :conflict)
         ;; A conflict keeps editing keys local but never submits them.
