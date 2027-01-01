@@ -9,6 +9,7 @@
 
 (require 'cl-lib)
 (require 'seq)
+(require 'subr-x)
 (require 'tt-mirror-model)
 
 (defcustom tt-mirror-native-frame-enabled t
@@ -106,17 +107,78 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
       (when clean
         (apply #'set-face-attribute 'default frame clean)))))
 
-(defun tt-mirror-native--draw-leaf (frame window snapshot node)
+(defun tt-mirror-native--hint-wrap (text width)
+  "Wrap TEXT at WIDTH columns, keeping its faces and preferring word breaks."
+  (let (lines)
+    (while (> (string-width text) width)
+      (let* ((limit (length (truncate-string-to-width text width)))
+             (space (cl-position ?\s text :end (1+ limit) :from-end t))
+             (cut (if (and space (> space 0)) space (max 1 limit))))
+        (push (substring text 0 cut) lines)
+        (setq text (substring text (if (eq cut space) (1+ cut) cut)))))
+    (nreverse (cons text lines))))
+
+(defun tt-mirror-native--hint-table (rows width)
+  "Fit rectangular ROWS into WIDTH, keeping headers with their columns."
+  (let* ((count (length (car rows)))
+         (widths (cl-loop for i below count
+                          collect (cl-loop for row in rows
+                                           maximize (string-width (nth i row)))))
+         (start 0) lines)
+    (while (< start count)
+      (let ((end (1+ start)) (used (nth start widths)))
+        (while (and (< end count) (<= (+ used 2 (nth end widths)) width))
+          (setq used (+ used 2 (nth end widths))
+                end (1+ end)))
+        (dolist (row rows)
+          (let ((line ""))
+            (cl-loop for i from start below end
+                     for cell = (nth i row)
+                     do (setq line (concat line cell))
+                     when (< (1+ i) end)
+                     do (setq line (concat line
+                                           (make-string (+ 2 (- (nth i widths)
+                                                                (string-width cell)))
+                                                        ?\s))))
+            (unless (string-blank-p line)
+              (dolist (part (tt-mirror-native--hint-wrap
+                             (string-trim-right line) width))
+                (push part lines)))))
+        (setq start end)))
+    (nreverse lines)))
+
+(defun tt-mirror-native--hint-rows (payload window)
+  "Reflow PAYLOAD's structured hint for WINDOW, or nil for ordinary leaves."
+  (when-let* ((rows (plist-get (plist-get payload :hint) :rows))
+              ;; Leave the tty's last column free for its continuation indicator.
+              (width (max 1 (1- (window-body-width window)))))
+    (let (lines)
+      (while rows
+        (let ((count (length (car rows))) table)
+          (if (<= count 1)
+              (let ((text (car (pop rows))))
+                ;; Use the height for the menu rather than LV's blank separators.
+                (unless (string-blank-p text)
+                  (dolist (line (tt-mirror-native--hint-wrap text width))
+                    (push line lines))))
+            (while (and rows (= (length (car rows)) count))
+              (push (pop rows) table))
+            (dolist (line (tt-mirror-native--hint-table (nreverse table) width))
+              (push line lines)))))
+      (nreverse lines))))
+
+(defun tt-mirror-native--draw-leaf (frame window snapshot node &optional hint-rows)
   "Draw leaf NODE from SNAPSHOT in local WINDOW on FRAME."
   (let* ((id (plist-get node :window-id))
          (payload (or (tt-mirror-native--payload snapshot id)
                       (error "tt-mirror: missing payload for %s" id)))
-         (buffer (tt-mirror-native--projection-buffer frame snapshot payload)))
+         (buffer (tt-mirror-native--projection-buffer frame snapshot payload))
+         (hint-rows (or hint-rows (tt-mirror-native--hint-rows payload window))))
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
-        (let ((rows (tt-mirror-native--rows-with-line-numbers payload))
-              (wrapped-rows (plist-get payload :wrapped-rows)))
+        (let ((rows (or hint-rows (tt-mirror-native--rows-with-line-numbers payload)))
+              (wrapped-rows (and (not hint-rows) (plist-get payload :wrapped-rows))))
           (insert (mapconcat #'identity
                              (if wrapped-rows
                                  (tt-mirror-native--hide-wrap-marks rows wrapped-rows)
@@ -129,7 +191,7 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
         ;; down.  Scroll by one line instead, as the host itself does.
         (setq-local scroll-conservatively 101
                     scroll-margin 0)
-        (setq-local truncate-lines (plist-get payload :truncate)
+        (setq-local truncate-lines (and (not hint-rows) (plist-get payload :truncate))
                     cursor-type (and (plist-get payload :selected)
                                      (not (plist-get snapshot :minibuffer-selected))
                                      'box)
@@ -176,6 +238,13 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
            (side (if (eq axis 'horizontal) 'right 'below))
            (children (plist-get tree :children))
            (remaining-window window)
+           (last-child (car (last children)))
+           (above-hint (car (last children 2)))
+           (hint-rows (and (eq axis 'vertical)
+                           (eq (plist-get last-child :type) 'leaf)
+                           (tt-mirror-native--hint-rows
+                            (tt-mirror-native--payload snapshot (plist-get last-child :window-id))
+                            window)))
            (remaining-span (apply #'+ (mapcar (lambda (child)
                                                 (tt-mirror-native--remote-span child axis))
                                               children))))
@@ -187,12 +256,19 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
                (size (max (if (eq axis 'horizontal) window-min-width
                             window-min-height)
                           (floor (* local-span child-span) remaining-span)))
+               ;; The bottom hint needs its local row count, not the host's
+               ;; height ratio. Leave a usable window above it.
+               (size (if (and hint-rows (eq child above-hint))
+                         (max window-min-height
+                              (- local-span (max window-min-height (length hint-rows))))
+                       size))
                (next (split-window remaining-window size side)))
           (tt-mirror-native--draw-node frame remaining-window snapshot child)
           (setq remaining-window next
                 remaining-span (- remaining-span child-span))))
-      (tt-mirror-native--draw-node frame remaining-window snapshot
-                                   (car (last children))))))
+      (if hint-rows
+          (tt-mirror-native--draw-leaf frame remaining-window snapshot last-child hint-rows)
+        (tt-mirror-native--draw-node frame remaining-window snapshot last-child)))))
 
 (defun tt-mirror-native--buffer-checkpoint (buffer)
   "Return the projection state needed to restore BUFFER after an error."
@@ -215,13 +291,17 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
                 tab-line-format tab
                 mode-line-format mode))))))
 
-(defun tt-mirror-native--discard-stale-leaves (frame previous-leaves)
-  "Remove FRAME projection buffers absent from its new leaf registry.
-PREVIOUS-LEAVES is the registry from before the successful update."
+(defun tt-mirror-native--discard-stale-leaves (frame previous-leaves snapshot)
+  "Release dismissed hints in FRAME after successfully drawing SNAPSHOT.
+Ordinary leaves can be reused when the host switches frames."
   (let ((current (frame-parameter frame 'tt-mirror-projection-leaves)))
     (dolist (entry previous-leaves)
-      (unless (assoc (car entry) current)
-        (when (buffer-live-p (cdr entry)) (kill-buffer (cdr entry)))))))
+      (when (and (buffer-live-p (cdr entry))
+                 (plist-get (buffer-local-value 'tt-mirror-native--payload (cdr entry)) :hint)
+                 (not (tt-mirror-native--payload snapshot (car entry))))
+        (setq current (assoc-delete-all (car entry) current))
+        (kill-buffer (cdr entry))))
+    (set-frame-parameter frame 'tt-mirror-projection-leaves current)))
 
 (defun tt-mirror-native--minibuffer-text (snapshot)
   "Return the visible host bottom-area text from SNAPSHOT."
@@ -490,6 +570,8 @@ projection-buffer changes are rolled back together if embodiment fails."
           (frame-parameter frame 'tt-mirror-saved-minibuffer-buffer))
          (previous-leaves
           (copy-sequence (frame-parameter frame 'tt-mirror-projection-leaves)))
+         (hint (seq-some (lambda (payload) (plist-get payload :hint))
+                         (plist-get snapshot :windows)))
          (buffer-checkpoints
           (mapcar (lambda (entry)
                     (tt-mirror-native--buffer-checkpoint (cdr entry)))
@@ -502,6 +584,9 @@ projection-buffer changes are rolled back together if embodiment fails."
           (when (fboundp 'tt-mirror-native-drafts-reconcile)
             (tt-mirror-native-drafts-reconcile snapshot))
           (delete-other-windows anchor)
+          ;; Reserve the minibuffer first. Resizing it after the split would
+          ;; take a row from the hint and hide its last entry.
+          (when hint (tt-mirror-native--draw-minibuffer frame snapshot))
           (setq root (frame-root-window frame))
           (tt-mirror-native--draw-node frame root snapshot
                                        (plist-get snapshot :tree))
@@ -531,7 +616,7 @@ projection-buffer changes are rolled back together if embodiment fails."
                      (window-list frame 'no-minibuf))))))
           (when selected-window
             (set-frame-selected-window frame selected-window 'norecord))
-          (tt-mirror-native--draw-minibuffer frame snapshot)
+          (unless hint (tt-mirror-native--draw-minibuffer frame snapshot))
           (unless previous-saved
             (set-frame-parameter frame 'tt-mirror-saved-window-state
                                  window-checkpoint))
@@ -546,7 +631,7 @@ projection-buffer changes are rolled back together if embodiment fails."
                                    (window-parameter
                                     selected-window 'tt-mirror-remote-window-id)
                                  (plist-get snapshot :selected-window-id)))
-          (tt-mirror-native--discard-stale-leaves frame previous-leaves)
+          (tt-mirror-native--discard-stale-leaves frame previous-leaves snapshot)
           snapshot)
       (error
        (let ((current-leaves

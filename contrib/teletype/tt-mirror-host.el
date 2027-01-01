@@ -786,6 +786,28 @@ Overlay string newlines add rows without a wrap marker."
                 (and numbers-on (nreverse numbers)) number-width
                 (nreverse wrapped-rows)))))))
 
+(defun tt-mirror--hint-cells (line)
+  "Return LINE's cells, using its alignment spaces as column boundaries."
+  (let ((start 0) (pos 0) (end (length line)) cells)
+    (while (< pos end)
+      (let ((display (get-text-property pos 'display line))
+            (next (next-single-property-change pos 'display line end)))
+        (when (and (eq (car-safe display) 'space)
+                   (integerp (plist-get (cdr display) :align-to)))
+          (push (substring line start pos) cells)
+          (setq start next))
+        (setq pos next)))
+    (push (substring line start) cells)
+    (mapcar (lambda (cell) (car (tt-mirror--displayed-faces cell)))
+            (nreverse cells))))
+
+(defun tt-mirror--lv-hint ()
+  "Describe the complete LV buffer independently of its visible screen rows."
+  (let ((lines (split-string (buffer-string) "\n")))
+    (when (equal (car (last lines)) "")
+      (setq lines (butlast lines)))
+    (list :kind 'lv :rows (mapcar #'tt-mirror--hint-cells lines))))
+
 (defun tt-mirror--window (w)
   "Snapshot of window W."
   (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width ,wrapped-rows)
@@ -796,7 +818,10 @@ Overlay string newlines add rows without a wrap marker."
             (header (and (> (window-header-line-height w) 0)
                          header-line-format))
             (mode (> (window-mode-line-height w) 0)))
-        (list :id (tt-mirror--protocol-id w 'tt-mirror--window-ids "w")
+        (append
+         (when (and (equal (buffer-name) " *LV*") (window-dedicated-p w))
+           (list :hint (tt-mirror--lv-hint)))
+         (list :id (tt-mirror--protocol-id w 'tt-mirror--window-ids "w")
               :buffer-id (tt-mirror--protocol-id (current-buffer)
                                                  'tt-mirror--buffer-ids "b")
               :buffer (buffer-name)
@@ -823,7 +848,7 @@ Overlay string newlines add rows without a wrap marker."
               :point-col pcol
               :mode-line-present mode
               :mode-line (and mode (tt-mirror--faces-only
-                                    (format-mode-line mode-line-format nil w))))))))
+                                    (format-mode-line mode-line-format nil w)))))))))
 
 (defun tt-mirror--display-masked-p (start end)
   "Return non-nil when every character from START to END is display-masked."
