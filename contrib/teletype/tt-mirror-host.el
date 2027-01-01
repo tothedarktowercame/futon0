@@ -1150,6 +1150,59 @@ the current picture, leaving mode lines and other live state to the caller."
         (push (cons w entry) tt-mirror--new-rows)
         (tt-mirror--row-entry-rows entry)))))
 
+(defvar-local tt-mirror--position-records nil
+  "Recent published pins: (TICK TIME MARKER START TEXT), newest first.
+TEXT is the window's text from START when the picture was taken.  A
+POSITION names the TICK of the picture it was computed on; it still holds
+while MARKER is at START and the text from START through the moved span is
+unchanged.  Agent buffers change 15-30 times a second, so a pin on the whole
+buffer's tick refused nearly every move (phone2, 2027-01-01).")
+
+(defconst tt-mirror--position-record-limit 64)
+(defconst tt-mirror--position-record-age 10.0)
+(defconst tt-mirror--position-record-chars 16384)
+
+(defun tt-mirror--position-record (w)
+  "Remember the text W shows now, for POSITIONs computed on this picture."
+  (let ((tick (buffer-chars-modified-tick)))
+    (unless (eql tick (car (car tt-mirror--position-records)))
+      (let* ((now (float-time))
+             (start (window-start w))
+             (end (min (point-max) (max start (or (window-end w t) (point-max)))
+                       (+ start tt-mirror--position-record-chars)))
+             (kept nil) (count 0))
+        (dolist (record tt-mirror--position-records)
+          (if (and (< count (1- tt-mirror--position-record-limit))
+                   (< (- now (nth 1 record)) tt-mirror--position-record-age))
+              (progn (push record kept) (cl-incf count))
+            (set-marker (nth 2 record) nil)))
+        (setq tt-mirror--position-records
+              (cons (list tick now (copy-marker start) start
+                          (buffer-substring-no-properties start end))
+                    (nreverse kept)))))))
+
+(defun tt-mirror--position-pin-holds-p (payload)
+  "Whether PAYLOAD's positions still name the same text in this buffer."
+  (when-let* ((tick (plist-get payload :tick))
+              (record (assoc tick tt-mirror--position-records))
+              (start (nth 3 record))
+              ((eql (marker-position (nth 2 record)) start))
+              ((equal (car (plist-get payload :bounds)) (point-min)))
+              (spots (seq-filter #'integerp
+                                 (list (plist-get payload :from)
+                                       (plist-get payload :point)
+                                       (plist-get payload :mark)
+                                       (plist-get payload :from-mark))))
+              (lo (apply #'min spots))
+              ((<= start lo))
+              (text (nth 4 record))
+              ;; Through the character after the span, where there was one.
+              ((<= (apply #'max spots) (+ start (length text))))
+              (hi (min (point-max) (1+ (apply #'max spots))
+                       (+ start (length text)))))
+    (string= (buffer-substring-no-properties start hi)
+             (substring text 0 (- hi start)))))
+
 (defun tt-mirror--window (w)
   "Snapshot of window W."
   (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width ,wrapped-rows
@@ -1165,6 +1218,7 @@ the current picture, leaving mode lines and other live state to the caller."
          (when (and (equal (buffer-name) " *LV*") (window-dedicated-p w))
            (list :hint (tt-mirror--lv-hint)))
          (when positions
+           (tt-mirror--position-record w)
            (list :start (window-start w) :point (window-point w)
                  :mark (mark t) :mark-active (and mark-active t)
                  :mark-keys (cl-loop for key in '(?\C-@ ?\C-\s)
@@ -1691,8 +1745,7 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                  (equal (plist-get payload :host-id) tt-mirror--host-id)
                  (equal (plist-get payload :frame-id) (cdr (assq frame tt-mirror--frame-ids)))
                  (equal (plist-get payload :buffer-id) (cdr (assq (current-buffer) tt-mirror--buffer-ids)))
-                 (equal (plist-get payload :tick) (buffer-chars-modified-tick))
-                 (equal (plist-get payload :bounds) (list (point-min) (point-max)))
+                 (tt-mirror--position-pin-holds-p payload)
                  (equal (plist-get payload :from) (window-point window))
                  (integerp point) (<= (point-min) point (point-max))
                  (or (not region) (tt-mirror--position-mark-valid-p payload)))

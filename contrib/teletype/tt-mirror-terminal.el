@@ -1050,6 +1050,13 @@ it as `browse-url' to follow the phone's normal browser configuration.")
           :window (plist-get leaf :id) :buffer-id (plist-get leaf :buffer-id)
           :tick (plist-get leaf :tick) :bounds (plist-get leaf :bounds))))
 
+(defun tt-mirror--position-same-source-p (a b)
+  "Whether pins A and B name the same window and buffer.
+The tick and bounds change whenever the buffer does; Zone checks the text."
+  (and a b
+       (cl-every (lambda (key) (equal (plist-get a key) (plist-get b key)))
+                 '(:host-id :frame-id :window :buffer-id))))
+
 (defun tt-mirror--position-mark-state (leaf)
   "Return the source mark and activation, independent of the phone's mark."
   (cons (plist-get leaf :mark) (plist-get leaf :mark-active)))
@@ -1226,7 +1233,8 @@ Only spans with source characters can be selected.  BASE skips the gutter."
                         (plist-get result :status))))
       (cond
        ((or (eq status 'refused)
-            (not (equal (tt-mirror--position-source snapshot leaf) pin))
+            (not (tt-mirror--position-same-source-p
+                  (tt-mirror--position-source snapshot leaf) pin))
             (and (not number)
                  (or (not (equal (plist-get leaf :point) (tt-mirror--position-origin run)))
                      (not (equal mark (tt-mirror--position-origin-mark run))))))
@@ -1236,6 +1244,9 @@ Only spans with source characters can be selected.  BASE skips the gutter."
                 (not (equal mark (tt-mirror--position-submitted-mark run))))
             (tt-mirror--position-fail)
           (setf (tt-mirror--position-number run) nil
+                ;; Later steps are checked against this picture's text.
+                (tt-mirror--position-pin run)
+                (tt-mirror--position-source snapshot leaf)
                 (tt-mirror--position-origin run) (plist-get leaf :point)
                 (tt-mirror--position-origin-mark run) mark)
           ;; More local steps may have arrived while Zone applied the first.

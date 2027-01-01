@@ -247,6 +247,41 @@
       (should-not (plist-get (tt-mirror--client-snapshot client tt-mirror--last)
                              :position-result)))))
 
+;; phone2, 2027-01-01: every move in a live agent buffer ended "cursor move
+;; unconfirmed".  The buffer changed 15-30 times a second, and both sides
+;; refused a POSITION whenever the buffer's tick had moved at all.
+(ert-deftest tt-position-output-after-the-span-still-applies ()
+  (tt-position-with-host
+    (key ?\C-b)
+    (cl-flet ((output () (with-current-buffer host
+                           (save-excursion (goto-char (point-max))
+                                           (insert "\nagent output")))))
+      (output)
+      ;; A newer picture with a new tick does not end the local run.
+      (receive (capture))
+      (should tt-mirror--position-run)
+      (key ?\C-e)
+      (should (equal (plist-get (car tt-mirror--inflight-items) :line-kind) "POSITION"))
+      (output)
+      (deliver)
+      (should (string-suffix-p "1 APPLIED\n" reply))
+      (ack 1)
+      (let ((fresh (capture)))
+        (should (equal (plist-get fresh :position-result) '(:number 1 :status applied)))
+        (receive fresh)
+        (should (= tt-mirror--sent 2))))))
+
+(ert-deftest tt-position-edit-inside-the-span-still-refuses ()
+  (tt-position-with-host
+    (key ?\C-b)
+    (key ?\C-e)
+    ;; The moved span's text changed without moving any position: the
+    ;; phone's motion was computed on text that is no longer there.
+    (with-current-buffer host
+      (save-excursion (goto-char 129) (insert "E") (delete-char 1)))
+    (deliver)
+    (should (string-suffix-p "1 REFUSED\n" reply))))
+
 (ert-deftest tt-position-ack-with-stale-tick-drops-key-even-after-apply ()
   (tt-position-with-host
     (key ?\C-b)
