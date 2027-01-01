@@ -74,6 +74,10 @@
 (defvar tt-mirror--owned-frames nil "Owned tty frames in creation order.")
 (defvar tt-mirror--timer nil)
 (defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
+(defvar tt-mirror--row-cache nil "Window rows from the last successful capture.")
+(defvar tt-mirror--collect-rows nil "Non-nil while collecting rows for a capture.")
+(defvar tt-mirror--new-rows nil "Rows collected so far during this capture.")
+(defvar tt-mirror--row-end nil "Computed window end for the current row pass.")
 (defvar tt-mirror--seq 0)
 (defvar tt-mirror-client-timeout 5
   "Seconds to wait for a terminal to acknowledge an outstanding message.")
@@ -685,7 +689,7 @@ Overlay string newlines add rows without a wrap marker."
   (with-current-buffer (window-buffer w)
     (save-excursion
       (let* ((body (window-body-height w))
-             (end (or (window-end w t) (point-max)))
+             (end (or tt-mirror--row-end (window-end w t) (point-max)))
              (pt (window-point w))
              (numbers-on display-line-numbers)
              (number-width
@@ -808,10 +812,132 @@ Overlay string newlines add rows without a wrap marker."
       (setq lines (butlast lines)))
     (list :kind 'lv :rows (mapcar #'tt-mirror--hint-cells lines))))
 
+(defun tt-mirror--row-settings (w)
+  "Return the cheap inputs to row layout in W's current buffer."
+  (let ((frame (window-frame w)))
+    (list (current-buffer) (buffer-modified-tick) (point-min) (point-max)
+          (window-start w) tt-mirror--row-end (window-point w)
+          (eq w (frame-selected-window frame)) (selected-frame)
+          (and transient-mark-mode mark-active (mark t))
+          (window-hscroll w) (window-vscroll w t)
+          (window-edges w) (window-body-width w) (window-body-height w)
+          (window-margins w) (window-fringes w) (window-scroll-bars w)
+          (frame-char-width frame) (frame-char-height frame)
+          (frame-parameter frame 'font)
+          display-line-numbers display-line-numbers-current-absolute
+          display-line-numbers-width display-line-numbers-widen
+          display-line-numbers-offset
+          truncate-lines truncate-partial-width-windows word-wrap
+          (bound-and-true-p word-wrap-by-category) (bound-and-true-p auto-hscroll-mode)
+          tab-width ctl-arrow bidi-display-reordering bidi-paragraph-direction
+          (copy-tree buffer-invisibility-spec) (copy-tree face-remapping-alist)
+          (tt-mirror--row-property line-prefix) (tt-mirror--row-property wrap-prefix)
+          (copy-sequence (window-display-table w))
+          (copy-sequence buffer-display-table)
+          (copy-sequence standard-display-table))))
+
+(defun tt-mirror--row-property (value &optional depth)
+  "Freeze a display VALUE that can change without a buffer tick.
+Conditional display may depend on arbitrary Lisp state.  A fresh symbol
+forces a render for that window.  Bound recursion for self-referential specs."
+  (setq depth (or depth 0))
+  (cond ((or (> depth 32) (eq (car-safe value) 'when))
+         (make-symbol "dynamic-display"))
+        ((stringp value)
+         (let ((pos 0) (copy (copy-sequence value)))
+           (while (< pos (length value))
+             (let ((next (next-property-change pos value (length value))))
+               (dolist (prop '(display face))
+                 (when-let* ((item (get-text-property pos prop value)))
+                   (put-text-property pos next prop
+                                      (tt-mirror--row-property item (1+ depth)) copy)))
+               (setq pos next)))
+           copy))
+        ((consp value) (cons (tt-mirror--row-property (car value) (1+ depth))
+                             (tt-mirror--row-property (cdr value) (1+ depth))))
+        (t value)))
+
+(defun tt-mirror--row-properties (w)
+  "Collect visible display inputs in W, including zero-width overlays.
+Ordinary buffer edits have a tick.  Overlays and edits to property strings
+do not.  Walk property boundaries rather than characters or visual lines."
+  (let ((begin (window-start w)) (end tt-mirror--row-end) properties)
+    (dolist (ov (overlays-in (max (point-min) (1- begin))
+                             (min (point-max) (1+ end))))
+      (push (list ov (overlay-start ov) (overlay-end ov)
+                  (overlay-get ov 'window) (overlay-get ov 'priority)
+                  (tt-mirror--row-property (overlay-get ov 'before-string))
+                  (tt-mirror--row-property (overlay-get ov 'after-string))
+                  (tt-mirror--row-property (overlay-get ov 'face))
+                  (tt-mirror--row-property (overlay-get ov 'invisible))
+                  (tt-mirror--row-property (overlay-get ov 'display))
+                  (tt-mirror--row-property (overlay-get ov 'line-prefix))
+                  (tt-mirror--row-property (overlay-get ov 'wrap-prefix)))
+            properties))
+    (let ((pos begin))
+      (while (< pos end)
+        (let ((next (next-property-change pos nil end)))
+          (push (list pos (tt-mirror--row-property (get-text-property pos 'face))
+                      (tt-mirror--row-property (get-text-property pos 'invisible))
+                      (tt-mirror--row-property (get-text-property pos 'display))
+                      (tt-mirror--row-property (get-text-property pos 'line-prefix))
+                      (tt-mirror--row-property (get-text-property pos 'wrap-prefix)))
+                properties)
+          (setq pos next))))
+    properties))
+
+(cl-defstruct tt-mirror--row-entry
+  settings properties faces rows width-table saved-widths)
+
+(defun tt-mirror--capture-rows (w)
+  "Reuse W's rows only if their inputs and resolved faces still agree.
+Direct snapshots remain full renders.  Capture caches only the windows in
+the current picture, leaving mode lines and other live state to the caller."
+  (if (not tt-mirror--collect-rows)
+      (tt-mirror--rows w)
+    (with-current-buffer (window-buffer w)
+      (let* ((tt-mirror--row-end (or (window-end w t) (point-max)))
+             (old (cdr (assq w tt-mirror--row-cache)))
+             (settings (tt-mirror--row-settings w))
+             (properties (tt-mirror--row-properties w))
+             (same (and old
+                        (equal-including-properties settings
+                                                    (tt-mirror--row-entry-settings old))
+                        (equal-including-properties properties
+                                                    (tt-mirror--row-entry-properties old))))
+             ;; Comparing the full character width table is expensive.  Only
+             ;; do it on a possible hit.  A miss always renders with the live
+             ;; table, and the next possible hit checks the saved copy again.
+             (widths (and old (eq char-width-table (tt-mirror--row-entry-width-table old))
+                          (tt-mirror--row-entry-saved-widths old)))
+             (reuse (and same widths (equal widths char-width-table)
+                         (or (not display-line-numbers)
+                             (equal (nth 4 (tt-mirror--row-entry-rows old))
+                                    (+ 2 (with-selected-window w
+                                           (line-number-display-width)))))
+                         (cl-loop for (face frame value) in (tt-mirror--row-entry-faces old)
+                                  always (equal value
+                                                (tt-mirror--resolved-face face frame)))))
+             (entry
+              (if reuse old
+                (let* ((tt-mirror--resolved-face-cache (make-hash-table :test #'equal))
+                       (rows (tt-mirror--rows w))
+                       used)
+                  (maphash (lambda (key value)
+                             (push (list (car key) (cdr key) (cdr value)) used))
+                           tt-mirror--resolved-face-cache)
+                  (make-tt-mirror--row-entry
+                   :settings settings :properties properties :faces used :rows rows
+                   :width-table char-width-table
+                   :saved-widths (if (and widths (not same)) widths
+                                   (copy-sequence char-width-table)))))))
+        (push (cons w entry) tt-mirror--new-rows)
+        (tt-mirror--row-entry-rows entry)))))
+
 (defun tt-mirror--window (w)
   "Snapshot of window W."
   (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width ,wrapped-rows)
-               (tt-mirror--rows w)))
+               (tt-mirror--capture-rows w)))
     (with-current-buffer (window-buffer w)
       (let ((tab (and (> (window-tab-line-height w) 0)
                       tab-line-format))
@@ -1424,7 +1550,10 @@ for the heartbeat's answer before its snapshot could go."
   "Capture and remember the current picture, or nil without a live frame."
   (tt-mirror--line-check-live)
   (when-let* ((frame (tt-mirror--shown-frame)))
-    (let ((snap (tt-mirror-snapshot frame)))
+    (let* ((tt-mirror--collect-rows t)
+           (tt-mirror--new-rows nil)
+           (snap (tt-mirror-snapshot frame)))
+      (setq tt-mirror--row-cache tt-mirror--new-rows)
       (unless (equal-including-properties snap tt-mirror--last)
         (setq tt-mirror--last snap
               tt-mirror--seq (1+ tt-mirror--seq))
@@ -1766,6 +1895,7 @@ On an unowned terminal only deletion of the pinned frame matters."
   (when tt-mirror--token-file
     (ignore-errors (delete-file tt-mirror--token-file)))
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
+        tt-mirror--row-cache nil
         tt-mirror--token nil tt-mirror--token-file nil
         tt-mirror--ack-refresh-pending nil
         tt-mirror--keyboard-owner nil tt-mirror--keyboard-requests nil
