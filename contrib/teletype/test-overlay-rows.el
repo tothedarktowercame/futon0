@@ -96,3 +96,13 @@
         (should (member '(105 . t) numbers))
         (should (equal (mapcar #'car numbers)
                        (number-sequence 100 (+ 99 (length numbers)))))))))
+
+(ert-deftest tt-mirror-line-number-cache-follows-edits ()
+  (with-temp-buffer
+    (insert "a\nb\nc\n")
+    (should (= (tt-mirror--line-number-cached 5) 3))
+    (should (= (tt-mirror--line-number-cached 5) 3))
+    ;; A line inserted above moves the same position's text down one line.
+    (goto-char (point-min)) (insert "x\n")
+    (should (= (tt-mirror--line-number-cached 7) 4))
+    (should (= (tt-mirror--line-number-cached 3) 2))))

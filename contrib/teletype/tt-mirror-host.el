@@ -633,6 +633,21 @@ CONTINUATION chooses `wrap-prefix'; otherwise use `line-prefix'."
         (setq advanced (> (point) anchor))))
     moved))
 
+(defvar-local tt-mirror--line-number-cache nil
+  "(TICK POS . LINE) from the last absolute line count in this buffer.")
+
+(defun tt-mirror--line-number-cached (pos)
+  "Absolute line number of POS, counted again only after the text changed.
+One count from the top of a 4.9 MB buffer takes about 10 ms, and the host
+snapshots ten times a second (profile, 2027-01-01)."
+  (let ((tick (buffer-chars-modified-tick))
+        (cache tt-mirror--line-number-cache))
+    (if (and cache (eql (car cache) tick) (eql (cadr cache) pos))
+        (cddr cache)
+      (let ((line (line-number-at-pos pos t)))
+        (setq tt-mirror--line-number-cache (cons tick (cons pos line)))
+        line))))
+
 (defun tt-mirror--rows (w)
   "Return W's screen rows as a list of strings, and where point is.
 The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH
@@ -658,7 +673,7 @@ Overlay string newlines add rows without a wrap marker."
              (base-pos (and numbers-on
                             (save-excursion (goto-char (window-start w))
                                             (line-beginning-position))))
-             (base-line (and numbers-on (line-number-at-pos base-pos t)))
+             (base-line (and numbers-on (tt-mirror--line-number-cached base-pos)))
              (line-at (lambda (pos)
                         (let ((bol (save-excursion (goto-char pos)
                                                    (line-beginning-position))))
