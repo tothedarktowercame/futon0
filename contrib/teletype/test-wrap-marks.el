@@ -64,6 +64,70 @@
                 (should (eq (display-table-slot buffer-display-table 'wrap) ?\s))))
           (tt-mirror-native-detach-frame frame))))))
 
+(ert-deftest tt-mirror-granted-draft-wraps-under-the-line-number-gutter ()
+  ;; With line numbers on, Zone's continuation rows start after the gutter.
+  ;; The grant paints the line locally; its rows must break where Zone's do.
+  ;; Batch Emacs does not lay out the line-number gutter, so this runs in a
+  ;; real terminal: emacs -nw -Q -L . -l ert -l test-wrap-marks.el.
+  (skip-unless (not noninteractive))
+  (save-window-excursion
+    (delete-other-windows)
+    (with-temp-buffer
+      (let* ((frame (selected-frame))
+             (window (selected-window))
+             (tt-mirror--native-frame frame)
+             (tt-mirror--host-id "wrap-host")
+             (tt-mirror--window-ids nil)
+             (tt-mirror--buffer-ids nil)
+             (tt-mirror--frame-ids nil)
+             (tt-mirror-native-drafts-enabled nil)
+             (tt-mirror--rga-line nil)
+             (tt-mirror-last-snapshot nil)
+             (prompt "agent> ")
+             (draft (mapconcat #'identity
+                               (make-list (window-body-width window)
+                                          "ab")
+                               " "))
+             base full)
+        (setq-local word-wrap t truncate-lines nil)
+        (display-line-numbers-mode 1)
+        (set-window-buffer window (current-buffer))
+        (insert prompt)
+        (setq-local agent-chat--input-start (copy-marker (point)))
+        (set-window-point window (point))
+        (setq base (tt-mirror-snapshot frame))
+        (insert draft)
+        (set-window-point window (point))
+        (setq full (tt-mirror-snapshot frame))
+        (unwind-protect
+            (let* ((payload (car (plist-get full :windows)))
+                   (width (plist-get payload :line-number-width))
+                   (rows (mapcar (lambda (row) (string-remove-suffix "\\" row))
+                                 (plist-get payload :rows))))
+              (should (> width 0))
+              (should (> (length rows) 2))
+              (tt-mirror-native-apply-frame frame base)
+              (setq tt-mirror-last-snapshot base
+                    tt-mirror--rga-line
+                    (list :window (plist-get payload :id) :text "" :point 0))
+              (tt-mirror--rga-restore t)
+              (tt-mirror--rga-paint-change "" draft (length draft) (list 0 0 (length draft)))
+              (with-current-buffer (window-buffer window)
+                (should (equal wrap-prefix (make-string width ?\s)))
+                (goto-char (point-min))
+                (let (actual)
+                  (while (not (eobp))
+                    (let ((start (point)))
+                      (vertical-motion 1 window)
+                      (should (> (point) start))
+                      (push (buffer-substring-no-properties start (point)) actual)))
+                  (setq actual (nreverse actual))
+                  ;; The first row carries the painted gutter; the rest are
+                  ;; Zone's continuation rows, text only.
+                  (should (equal (substring (car actual) width) (car rows)))
+                  (should (equal (cdr actual) (cdr rows))))))
+          (tt-mirror-native-detach-frame frame))))))
+
 (ert-deftest tt-mirror-window-reports-only-host-appended-wrap-marks ()
   (save-window-excursion
     (delete-other-windows)

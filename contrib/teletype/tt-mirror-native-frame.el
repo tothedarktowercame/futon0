@@ -176,7 +176,16 @@ emacs -Q host, 2026-12-24).  Those attributes are left alone."
   ;; Host rows already have explicit breaks. A grant replaces them with
   ;; editable text, so Emacs must wrap that text without adding arrows.
   (setq-local word-wrap (plist-get payload :word-wrap)
-              truncate-partial-width-windows nil)
+              truncate-partial-width-windows nil
+              ;; Zone draws continuation rows under its line-number gutter.
+              ;; Host rows carry that gutter as text, but a granted line is
+              ;; one logical line, so its continuations need the same indent
+              ;; or every handover to Zone moves the text sideways (phone2,
+              ;; 2027-01-01: M-DEL shifted the wrapped prompt line by 11
+              ;; columns and back).
+              wrap-prefix
+              (let ((width (or (plist-get payload :line-number-width) 0)))
+                (and (> width 0) (make-string width ?\s))))
   (unless (equal (cdr (assq 'continuation fringe-indicator-alist)) '(nil nil))
     (setq-local fringe-indicator-alist
                 (cons '(continuation nil nil) fringe-indicator-alist)))
