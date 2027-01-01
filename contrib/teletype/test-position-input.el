@@ -149,7 +149,8 @@
   (tt-position-with-host
     (key ?\C-b)
     (key ?\C-e)
-    (with-current-buffer host (save-excursion (goto-char 1) (insert "x")))
+    ;; The moved-over character changed: the motion no longer names it.
+    (with-current-buffer host (save-excursion (goto-char 129) (insert "E") (delete-char 1)))
     (deliver)
     (should (string-suffix-p "1 REFUSED\n" reply))
     (ack 1)
@@ -282,7 +283,9 @@
     (deliver)
     (should (string-suffix-p "1 REFUSED\n" reply))))
 
-(ert-deftest tt-position-ack-with-stale-tick-drops-key-even-after-apply ()
+;; phone2, 2027-01-01: output arriving above the cursor moved Zone's point
+;; in every picture, and the phone dropped the move and its keys.
+(ert-deftest tt-position-output-above-after-apply-still-releases-key ()
   (tt-position-with-host
     (key ?\C-b)
     (key ?\C-e)
@@ -293,7 +296,27 @@
       (should (equal (plist-get fresh :position-result) '(:number 1 :status applied)))
       (receive fresh)
       (should-not tt-mirror--position-run)
-      (should (= tt-mirror--sent 1)))))
+      (should (= tt-mirror--sent 2)))))
+
+(ert-deftest tt-position-output-above-before-flush-is-translated ()
+  (tt-position-with-host
+    (key ?\C-b)
+    (key ?\C-b)
+    ;; Agent output lands above the cursor while the run waits to be sent.
+    (with-current-buffer host (save-excursion (goto-char 1) (insert "out\n")))
+    (receive (capture))
+    (should tt-mirror--position-run)
+    ;; The phone keeps stepping in the new picture, reading it shifted.
+    (key ?\M-b)
+    (key ?\C-e)
+    (let ((payload (plist-get (car tt-mirror--inflight-items) :line-payload)))
+      (should (= (plist-get payload :from) 130))
+      (should (= (plist-get payload :point) 123)))
+    (deliver)
+    (should (string-suffix-p "1 APPLIED\n" reply))
+    (on-host (lambda ()
+               (should (= (window-point window) 127))
+               (should (equal (buffer-substring 127 134) "charlie"))))))
 
 (ert-deftest tt-position-return-to-origin-still-validates-before-command ()
   (tt-position-with-host
@@ -507,7 +530,7 @@
       (key ?\M-b)
       (key ?\M-w)
       (should (equal (highlight) "charlie"))
-      (with-current-buffer host (save-excursion (goto-char 1) (insert "x")))
+      (with-current-buffer host (save-excursion (goto-char 125) (insert "E") (delete-char 1)))
       (deliver)
       (should (string-suffix-p "1 REFUSED\n" reply))
       (ack 1)

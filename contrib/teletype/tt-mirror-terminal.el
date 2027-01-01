@@ -1202,12 +1202,22 @@ Only spans with source characters can be selected.  BASE skips the gutter."
                 ((or step (and mark (if cancel (and run (cdr mark))
                                       (and (not (cdr mark))
                                            (memq event (plist-get leaf :mark-keys)))))))
-                (target (if step (tt-mirror--position-target-for-key event snapshot leaf point)
+                ;; A newer picture may show the source shifted by output
+                ;; above Zone's point; read it in its own positions.
+                (shift (or (and run (tt-mirror--position-shift run leaf)) 0))
+                (target (if step
+                            (when-let* ((seen (tt-mirror--position-target-for-key
+                                               event snapshot leaf (+ point shift))))
+                              (- seen shift))
                           point))
                 (next-mark (cond (set-mark (cons point t))
                                  (cancel (cons (car mark) nil))
                                  (t mark)))
-                ((tt-mirror--position-paint leaf target next-mark)))
+                ((tt-mirror--position-paint
+                  leaf (+ target shift)
+                  (if (integerp (car next-mark))
+                      (cons (+ (car next-mark) shift) (cdr next-mark))
+                    next-mark))))
       (unless run
         (setq run (make-tt-mirror--position :pin pin :origin from :origin-mark mark)
               tt-mirror--position-run run))
@@ -1231,32 +1241,51 @@ Only spans with source characters can be selected.  BASE skips the gutter."
            (result (plist-get snapshot :position-result))
            (status (and number (equal number (plist-get result :number))
                         (plist-get result :status))))
+      ;; Zone's point moving in a newer picture is usually output arriving
+      ;; above it (phone2, 2027-01-01).  Zone translates the run's positions
+      ;; through its own change log and refuses when the moved span changed,
+      ;; so only a refusal or a different source ends the run here.
       (cond
        ((or (eq status 'refused)
             (not (tt-mirror--position-same-source-p
-                  (tt-mirror--position-source snapshot leaf) pin))
-            (and (not number)
-                 (or (not (equal (plist-get leaf :point) (tt-mirror--position-origin run)))
-                     (not (equal mark (tt-mirror--position-origin-mark run))))))
+                  (tt-mirror--position-source snapshot leaf) pin)))
         (tt-mirror--position-fail))
        ((and number (>= acked number) (eq status 'applied))
-        (if (or (not (equal (plist-get leaf :point) (tt-mirror--position-submitted run)))
-                (not (equal mark (tt-mirror--position-submitted-mark run))))
-            (tt-mirror--position-fail)
-          (setf (tt-mirror--position-number run) nil
-                ;; Later steps are checked against this picture's text.
-                (tt-mirror--position-pin run)
-                (tt-mirror--position-source snapshot leaf)
-                (tt-mirror--position-origin run) (plist-get leaf :point)
-                (tt-mirror--position-origin-mark run) mark)
-          ;; More local steps may have arrived while Zone applied the first.
-          (if (tt-mirror--position-paint leaf (tt-mirror--position-target run)
-                                        (tt-mirror--position-mark run))
-              (tt-mirror--position-flush run t)
-            (tt-mirror--position-fail))))
-       ((not (tt-mirror--position-paint leaf (tt-mirror--position-target run)
-                                      (tt-mirror--position-mark run)))
-        (tt-mirror--position-fail))))))
+        (setf (tt-mirror--position-number run) nil)
+        (if (and (equal (plist-get leaf :point) (tt-mirror--position-submitted run))
+                 (equal mark (tt-mirror--position-submitted-mark run)))
+            ;; Nothing moved: later steps are checked against this picture.
+            (setf (tt-mirror--position-pin run)
+                  (tt-mirror--position-source snapshot leaf)
+                  (tt-mirror--position-origin run) (plist-get leaf :point)
+                  (tt-mirror--position-origin-mark run) mark)
+          ;; Output moved Zone's point: stay in the first picture's
+          ;; positions, which Zone translates.
+          (setf (tt-mirror--position-origin run) (tt-mirror--position-submitted run)
+                (tt-mirror--position-origin-mark run)
+                (tt-mirror--position-submitted-mark run)))
+        ;; More local steps may have arrived while Zone applied the first.
+        (tt-mirror--position-paint-run run leaf)
+        (tt-mirror--position-flush run t))
+       (t (tt-mirror--position-paint-run run leaf))))))
+
+(defun tt-mirror--position-shift (run leaf)
+  "How far Zone's point in LEAF has moved from RUN's origin, or nil.
+Before Zone applies a move its point is the origin, so a difference is text
+inserted or deleted above it."
+  (let ((point (plist-get leaf :point)) (origin (tt-mirror--position-origin run)))
+    (and (integerp point) (integerp origin)
+         (not (tt-mirror--position-number run))
+         (- point origin))))
+
+(defun tt-mirror--position-paint-run (run leaf)
+  "Draw RUN's cursor on LEAF's picture, shifted as Zone's point was.
+A run whose target is off this picture keeps going; Zone decides."
+  (let* ((shift (or (tt-mirror--position-shift run leaf) 0))
+         (mark (tt-mirror--position-mark run)))
+    (tt-mirror--position-paint
+     leaf (+ (tt-mirror--position-target run) shift)
+     (if (integerp (car mark)) (cons (+ (car mark) shift) (cdr mark)) mark))))
 
 (defun tt-mirror--render-snapshot (snapshot)
   "Render full SNAPSHOT through the selected frame embodiment."
