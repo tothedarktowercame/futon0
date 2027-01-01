@@ -1277,6 +1277,26 @@ Otherwise the grant's markers move to the input region as it now stands."
                           (plist-get region :text))))
         id))))
 
+(defun tt-mirror--line-run-minibuffer-hooks (buffer)
+  "Run BUFFER's own `post-command-hook' functions after a granted edit.
+A grant edits the minibuffer from a process filter, where no command runs,
+so Vertico and the like never saw the new input and did not filter until
+TAB (Joe, 2027-01-01).  Only buffer-local functions run, each guarded, in
+the minibuffer's window as an ordinary command would see it."
+  (when (and (buffer-live-p buffer) (minibufferp buffer))
+    (let ((window (seq-find (lambda (w) (eq (window-buffer w) buffer))
+                            (list (active-minibuffer-window)
+                                  (minibuffer-window)))))
+      (with-current-buffer buffer
+        (dolist (fn (buffer-local-value 'post-command-hook buffer))
+          (unless (eq fn t)
+            (condition-case err
+                (if (window-live-p window)
+                    (with-selected-window window (funcall fn))
+                  (funcall fn))
+              (error (message "tt-mirror: minibuffer hook %S failed: %s"
+                              fn (error-message-string err))))))))))
+
 (defun tt-mirror--line-apply (client payload)
   "Apply CLIENT's Together operation in PAYLOAD to its grant."
   (tt-mirror--line-check-live)
@@ -1307,6 +1327,8 @@ Otherwise the grant's markers move to the input region as it now stands."
                   (replace-region-contents start end (lambda () text))
                   (set-marker end (+ (marker-position start) (length text)))))))
           (set-window-point window (+ (marker-position start) point))
+          (when (plist-get payload :op)
+            (tt-mirror--line-run-minibuffer-hooks buffer))
           ;; Together returns an immutable document.  Point-only operations
           ;; keep its identity and can reuse the same public grant.
           (unless (eq old-doc new-doc)

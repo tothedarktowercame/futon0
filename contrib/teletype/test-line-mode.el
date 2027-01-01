@@ -964,3 +964,50 @@
         (should-not tt-mirror--rga-held)
         (should-not (tt-mirror--line-edit-operation ?n))
         (should (equal (reverse sent) '("KEY 2 6e\n" "KEY 3 6d\n")))))))
+
+;; Joe 2027-01-01: Vertico did not filter until TAB.  A grant edits the
+;; minibuffer from a process filter, where no command runs, so the
+;; minibuffer's own post-command-hook must be run by the host.
+(ert-deftest tt-line-host-minibuffer-edit-runs-local-post-command-hook ()
+  (let* ((tt-mirror-line-mode-enabled t)
+         (tt-mirror--keyboard-owner tt-line-test-client)
+         (tt-mirror--frame (selected-frame))
+         (tt-mirror--line-grant nil)
+         (tt-mirror--line-ended nil)
+         (tt-mirror--window-ids nil)
+         (tt-mirror--identity-counter 0)
+         seen global-ran)
+    (unwind-protect
+        (minibuffer-with-setup-hook
+            (lambda ()
+              (add-hook 'post-command-hook
+                        (lambda () (push (minibuffer-contents-no-properties) seen))
+                        nil t)
+              (let* ((global (lambda () (setq global-ran t)))
+                     (window (minibuffer-window))
+                     (window-id (tt-mirror--protocol-id window 'tt-mirror--window-ids "w"))
+                     (region (tt-mirror--window-input-region window))
+                     (id (tt-mirror--line-begin
+                          tt-line-test-client
+                          (list :window window-id :revision (plist-get region :revision)))))
+                (add-hook 'post-command-hook global)
+                (unwind-protect
+                    (progn
+                      (should id)
+                      (setq seen nil)
+                      (should (tt-mirror--line-apply
+                               tt-line-test-client
+                               `(:grant ,id :point 1
+                                 :op ((op . "insert") (id "phone" 1) (after)
+                                      (text . "e") (attrs (author . "phone"))))))
+                      (should (equal (minibuffer-contents-no-properties) "e"))
+                      (should (equal seen '("e")))
+                      ;; A point-only update is not an edit.
+                      (should (tt-mirror--line-apply tt-line-test-client
+                                                     `(:grant ,id :point 0)))
+                      (should (equal seen '("e")))
+                      (should-not global-ran))
+                  (remove-hook 'post-command-hook global)))
+              (throw 'done t))
+          (catch 'done (execute-kbd-macro (kbd "M-x"))))
+      (tt-mirror--line-end 'test-cleanup))))
