@@ -210,5 +210,34 @@
             (should truncate-lines)))
       (tt-mirror-native--release-mini-window-size))))
 
+;; Joe 2027-01-01: no large teal messages on the external screen.  The
+;; frame's shape stands for the screen; the echo area follows it on every
+;; draw, so a frame that moves between screens changes size with it.
+(ert-deftest tt-mirror-native-minibuffer-plain-on-external-screen ()
+  (require 'tt-mirror-native-frame)
+  (let* ((tt-mirror-native-minibuffer-scale 2.0)
+         (external nil)
+         (tt-mirror-native-minibuffer-large-p (lambda (_frame) (not external)))
+         (frame (selected-frame))
+         (window (minibuffer-window frame))
+         (echo (get-buffer-create " *Echo Area 0*"))
+         (snap (list :host-id "h" :frame-id "f3" :minibuffer ""
+                     :echo "sent 76 words" :minibuffer-active nil)))
+    (unwind-protect
+        (progn
+          (tt-mirror-native--draw-minibuffer frame snap)
+          (should (buffer-local-value 'face-remapping-alist (window-buffer window)))
+          (should (buffer-local-value 'face-remapping-alist echo))
+          (setq external t)
+          (tt-mirror-native--draw-minibuffer frame snap)
+          (should-not (buffer-local-value 'face-remapping-alist (window-buffer window)))
+          (should-not (buffer-local-value 'face-remapping-alist echo))
+          (should (= (window-total-height window) 1))
+          (setq external nil)
+          (tt-mirror-native--draw-minibuffer frame snap)
+          (should (buffer-local-value 'face-remapping-alist echo)))
+      (tt-mirror-native--release-mini-window-size))
+    (should-not (buffer-local-value 'face-remapping-alist echo))))
+
 (provide 'test-completion)
 ;;; test-completion.el ends here

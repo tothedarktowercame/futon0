@@ -405,6 +405,27 @@ from the buttons below\".  Text the host sent with a colour of its own
 keeps that colour."
   :type '(choice (const nil) color))
 
+(defcustom tt-mirror-native-minibuffer-large-p
+  #'tt-mirror-native-portrait-frame-p
+  "Predicate of one FRAME: whether its one-line messages are large and teal.
+Joe, 2027-01-01: not on the external screen.  Android Emacs reports one
+\"Android device monitor\" for either screen, with a meaningless size, so
+the default tells them apart by shape: the phone's own screen is used in
+portrait and the external screen is landscape."
+  :type 'function
+  :group 'tt-mirror)
+
+(defun tt-mirror-native-portrait-frame-p (frame)
+  "Non-nil when FRAME is a text frame, or a graphical one taller than wide."
+  (or (not (display-graphic-p frame))
+      (> (frame-pixel-height frame) (frame-pixel-width frame))))
+
+(defun tt-mirror-native--large-mini-p (frame)
+  "Whether one-line messages in FRAME use the large face."
+  (and (> tt-mirror-native-minibuffer-scale 1.0)
+       (frame-live-p frame)
+       (funcall tt-mirror-native-minibuffer-large-p frame)))
+
 (defun tt-mirror-native--mini-face ()
   "The face attributes of a large one-line message."
   (append (list :height tt-mirror-native-minibuffer-scale)
@@ -414,14 +435,17 @@ keeps that colour."
 (defvar tt-mirror-native--echo-remaps nil
   "Alist (BUFFER . COOKIE) of the face remaps put on the echo area buffers.")
 
-(defun tt-mirror-native--scale-echo-area (on)
-  "Show the phone's own echo messages at the minibuffer scale when ON."
+(defun tt-mirror-native--scale-echo-area (on &optional frame)
+  "Show the phone's own echo messages at the minibuffer scale when ON.
+With FRAME, only when FRAME's messages are large
+\(`tt-mirror-native-minibuffer-large-p')."
   (dolist (entry tt-mirror-native--echo-remaps)
     (when (buffer-live-p (car entry))
       (with-current-buffer (car entry)
         (face-remap-remove-relative (cdr entry)))))
   (setq tt-mirror-native--echo-remaps nil)
-  (when (and on (> tt-mirror-native-minibuffer-scale 1.0))
+  (when (and on (> tt-mirror-native-minibuffer-scale 1.0)
+             (or (null frame) (tt-mirror-native--large-mini-p frame)))
     (dolist (name '(" *Echo Area 0*" " *Echo Area 1*"))
       (with-current-buffer (get-buffer-create name)
         (push (cons (current-buffer)
@@ -434,7 +458,8 @@ keeps that colour."
 WINDOW already displays the buffer, including the remote cursor."
   (let ((scale tt-mirror-native-minibuffer-scale)
         wrapped)
-    (when (and (not truncate-lines) (> scale 1.0))
+    (when (and (not truncate-lines)
+               (tt-mirror-native--large-mini-p (window-frame window)))
       (setq face-remapping-alist
             `((default ,@(tt-mirror-native--mini-face))))
       ;; Graphical frames can measure the remapped font.  A text frame
@@ -451,11 +476,15 @@ WINDOW already displays the buffer, including the remote cursor."
           (t (max 1 (ceiling (cdr (window-text-pixel-size window))
                              (frame-char-height (window-frame window))))))))
 
-(defun tt-mirror-native--hold-mini-window-size ()
-  "Turn off automatic minibuffer resizing, remembering the old value."
+(defun tt-mirror-native--hold-mini-window-size (&optional frame)
+  "Turn off automatic minibuffer resizing, remembering the old value.
+Also keep the echo area's size in step with FRAME's screen: the frame can
+move between the phone and an external screen while attached."
   (when (eq tt-mirror-native--saved-resize-mini-windows 'unset)
-    (setq tt-mirror-native--saved-resize-mini-windows resize-mini-windows)
-    (tt-mirror-native--scale-echo-area t))
+    (setq tt-mirror-native--saved-resize-mini-windows resize-mini-windows))
+  (let ((large (and (or (null frame) (tt-mirror-native--large-mini-p frame)) t)))
+    (unless (eq large (and tt-mirror-native--echo-remaps t))
+      (tt-mirror-native--scale-echo-area large frame)))
   (setq resize-mini-windows nil))
 
 (defun tt-mirror-native--release-mini-window-size ()
@@ -482,7 +511,7 @@ WINDOW already displays the buffer, including the remote cursor."
                              'vertico)
                          (string-search "\n" text)))
          (point (if (and point input-end) (min point input-end) point)))
-    (tt-mirror-native--hold-mini-window-size)
+    (tt-mirror-native--hold-mini-window-size frame)
     (with-current-buffer buffer
       (let ((inhibit-read-only t))
         (erase-buffer)
