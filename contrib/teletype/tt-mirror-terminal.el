@@ -2988,7 +2988,12 @@ An RGA grant already has ordered OPs and needs only the normal END."
          (native (and (windowp window)
                       (window-parameter window
                                         'tt-mirror-remote-window-id))))
-    (when (and (windowp window) (or (eq window mirror) native)
+    ;; A mouse click arrives as down-mouse-N and then mouse-N, and each sent
+    ;; a whole press-and-release, so Zone saw a double click: point moved and
+    ;; the word was selected (phone2 on an external screen, 2027-01-01).  A
+    ;; finger tap arrives as one touchscreen-end.  Only the click is sent.
+    (when (and (not (memq 'down (event-modifiers event)))
+               (windowp window) (or (eq window mirror) native)
                (consp col-row) (integerp (car col-row)) (integerp (cdr col-row)))
       (let* ((edges (window-edges window))
              (column (+ (nth 0 edges) (car col-row)))
