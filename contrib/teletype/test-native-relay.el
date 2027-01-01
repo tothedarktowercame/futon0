@@ -1712,3 +1712,25 @@
     (should (memq (lookup-key tt-native-relay-mode-map (kbd key))
                   '(tt-mirror-type tt-native-relay-kill-line tt-native-relay-yank
                     tt-native-relay-delete-backward-word)))))
+
+;; Joe 2027-01-01: C-y and C-M-v run on Zone; the Android clipboard must be
+;; typed in from the phone.  Each character takes a typed key's path.
+(ert-deftest tt-mirror-native-paste-clipboard-types-each-character ()
+  (let (sent)
+    (cl-letf (((symbol-function 'gui-get-selection)
+               (lambda (&rest _) (propertize "https://zone/é" 'face 'bold)))
+              ((symbol-function 'tt-mirror-native--ensure-remote-selection) #'ignore)
+              ((symbol-function 'tt-mirror--rga-hold-event) #'ignore)
+              ((symbol-function 'tt-mirror--rga-line-event) #'ignore)
+              ((symbol-function 'tt-mirror-native-draft-event) #'ignore)
+              ((symbol-function 'tt-mirror--position-event) #'ignore)
+              ((symbol-function 'tt-mirror--line-edit-event) #'ignore)
+              ((symbol-function 'tt-mirror-send-event)
+               (lambda (ev) (push ev sent))))
+      (let ((tt-mirror--rga-held nil))
+        (tt-mirror-native-paste-clipboard))
+      (should (equal (concat (nreverse sent)) "https://zone/é"))
+      (should (eq (lookup-key tt-mirror-native-input-mode-map (kbd "S-<insert>"))
+                  #'tt-mirror-native-paste-clipboard))
+      (should (eq (lookup-key tt-mirror-native-local-prefix-map (kbd "y"))
+                  #'tt-mirror-native-paste-clipboard)))))

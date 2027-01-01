@@ -2993,6 +2993,24 @@ host frame, so send `C-x 1' there instead."
     map)
   "Explicit Android-local commands available from an attached frame.")
 
+(defun tt-mirror-native-paste-clipboard ()
+  "Type the Android clipboard into the selected Zone window.
+C-y and C-M-v run on Zone, which has only its own kill ring; the phone's
+clipboard is visible only to this Emacs (Joe, 2027-01-01).  Each character
+takes the path a typed key takes, so a line grant edits it locally."
+  (interactive)
+  (let ((text (or (ignore-errors (gui-get-selection 'CLIPBOARD 'STRING))
+                  (ignore-errors (current-kill 0 t)))))
+    (unless (and (stringp text) (> (length text) 0))
+      (user-error "tt-mirror: the clipboard is empty"))
+    (dolist (char (string-to-list (substring-no-properties text)))
+      (let ((last-command-event char))
+        (tt-mirror-type)))))
+
+;; Install on reload too: `defvar' keeps an existing map.
+(define-key tt-mirror-native-local-prefix-map (kbd "y")
+            #'tt-mirror-native-paste-clipboard)
+
 (defun tt-mirror-native-type-sequence ()
   "Send the complete local prefix sequence to the attached Zone frame."
   (interactive)
@@ -3156,6 +3174,10 @@ host frame, so send `C-x 1' there instead."
                   #'tt-mirror-type))))
 
 (tt-mirror-native--bind-gui-only-keys tt-mirror-native-input-mode-map)
+
+;; Install on reload too: S-<insert> pastes the Android clipboard.
+(define-key tt-mirror-native-input-mode-map (kbd "S-<insert>")
+            #'tt-mirror-native-paste-clipboard)
 
 ;; Install on reload too: move the Android-local prefix from C-c l to C-c L.
 (let ((c-c (lookup-key tt-mirror-native-input-mode-map (kbd "C-c"))))
