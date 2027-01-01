@@ -1035,9 +1035,26 @@ it as `browse-url' to follow the phone's normal browser configuration.")
     (tt-mirror--position-flush run)
     t))
 
+(defun tt-mirror--position-target-for-key (event snapshot leaf point)
+  "Return a captured source target, or nil for an ordinary Zone key."
+  (pcase event
+    ((or ?\C-f 'right) (1+ point))
+    ((or ?\C-b 'left) (1- point))
+    ((or ?\M-b ?\M-f)
+     ;; Zone checks the actual binding on each snapshot, even on a row hit.
+     (let ((binding (cdr (assq event (plist-get snapshot :predict-keys))))
+           (words (plist-get leaf :words)))
+       (cond
+        ((and (eq event ?\M-b) (eq binding :backward-word))
+         (cl-loop for start across (plist-get words :backward)
+                  while (< start point) maximize start))
+        ((and (eq event ?\M-f) (eq binding :forward-word))
+         (cl-loop for end across (plist-get words :forward)
+                  when (> end point) return end)))))))
+
 (defun tt-mirror--position-event (event)
-  "Step by one source character, delegating uncovered positions to Zone."
-  (let* ((step (pcase event ((or ?\C-f 'right) 1) ((or ?\C-b 'left) -1)))
+  "Step by one source character or word, delegating uncovered positions to Zone."
+  (let* ((step (memq event '(?\C-f ?\C-b right left ?\M-b ?\M-f)))
          (run tt-mirror--position-run)
          (snapshot tt-mirror-last-snapshot))
     (when-let* ((step step)
@@ -1052,7 +1069,8 @@ it as `browse-url' to follow the phone's normal browser configuration.")
                 ((equal (plist-get pin :window)
                         (window-parameter (selected-window) 'tt-mirror-remote-window-id)))
                 (from (plist-get leaf :point))
-                (target (+ step (if run (tt-mirror--position-target run) from)))
+                (target (tt-mirror--position-target-for-key
+                         event snapshot leaf (if run (tt-mirror--position-target run) from)))
                 ((tt-mirror--position-paint leaf target)))
       (unless run
         (setq run (make-tt-mirror--position :pin pin :origin from)
@@ -2907,11 +2925,12 @@ host frame, so send `C-x 1' there instead."
     (unless (and meta (or (tt-mirror--rga-hold-event meta)
                           (progn (when tt-mirror--rga-held
                                    (tt-mirror--rga-release-held))
-                                 (tt-mirror--rga-line-event meta))))
+                                 (tt-mirror--rga-line-event meta))
+                          (tt-mirror--position-event meta)))
       (when tt-mirror--rga-held (tt-mirror--rga-release-held))
       ;; Never interpret a prefix in isolation: C-h f is help, not DEL.
       (when (> (length keys) 0) (tt-mirror--rga-finish))
-      (if (and meta (tt-mirror--kill-command-p meta))
+      (if (and meta (or (tt-mirror--kill-command-p meta) (memq meta '(?\M-b ?\M-f))))
           (tt-mirror-send-event meta)
         (mapc #'tt-mirror-send-event (append keys nil))))))
 

@@ -754,10 +754,44 @@ snapshots ten times a second (profile, 2027-01-01)."
         (setq tt-mirror--line-number-cache (cons tick (cons pos line)))
         line))))
 
+(defun tt-mirror--word-boundaries (positions width)
+  "Return Zone's word stops within the visible source POSITIONS.
+Scan in the original buffer, including short hidden delimiters.  A fold
+larger than a row makes the map unavailable rather than scanning its body.
+An edge reached inside the buffer is uncertain when a word touches it."
+  ;; A single hidden run can be split across many soft-wrapped rows.
+  ;; Budget the compressed source across the whole picture.
+  (when (and positions
+             (<= (cl-loop for entry in positions
+                          sum (cl-loop for i from 2 below (length entry)
+                                       for span = (aref entry i)
+                                       sum (max 0 (- (aref span 2) (aref span 1)))))
+                 width))
+    (let* ((lo (aref (car positions) 0))
+           (last (car (last positions)))
+           (hi (+ (aref last 0) (aref last 1)))
+           (before (> lo (point-min)))
+           (after (< hi (point-max)))
+           starts ends)
+      (save-excursion
+        (save-restriction
+          (narrow-to-region lo hi)
+          (goto-char lo)
+          (while (and (< (point) hi) (forward-word 1))
+            (push (point) ends))
+          (goto-char hi)
+          (while (and (> (point) lo) (backward-word 1))
+            (push (point) starts))))
+      (let ((open-start (and before (equal (car starts) lo)))
+            (open-end (and after (equal (car ends) hi))))
+        (list :backward (vconcat (if open-start (cdr starts) starts))
+              :forward (vconcat (nreverse (if open-end (cdr ends) ends)))
+              :open-start open-start :open-end open-end)))))
+
 (defun tt-mirror--rows (w)
   "Return W's screen rows as a list of strings, and where point is.
 The value is (ROWS POINT-ROW POINT-COL LINE-NUMBERS LINE-NUMBER-WIDTH
-WRAPPED-ROWS POSITIONS ROW-ENDS).
+WRAPPED-ROWS POSITIONS ROW-ENDS WORDS).
 POINT-COL is in buffer-text display columns.  Each LINE-NUMBERS entry
 is (NUMBER . CURRENT), or nil for a continuation row.
 Soft wraps follow `vertical-motion' and end in a tty-style backslash.
@@ -885,9 +919,11 @@ are newline, soft, affix, clipped or end.  A synthetic mark is not counted."
                            (_ line)))))
               (push (and number (cons number current)) numbers)
               (setq i (1+ i))))
+          (setq positions (nreverse positions))
           (list rows point-row point-col
                 (and numbers-on (nreverse numbers)) number-width
-                (nreverse wrapped-rows) (nreverse positions) (nreverse row-ends)))))))
+                (nreverse wrapped-rows) positions (nreverse row-ends)
+                (tt-mirror--word-boundaries positions (window-body-width w))))))))
 
 (defun tt-mirror--hint-cells (line)
   "Return LINE's cells, using its alignment spaces as column boundaries."
@@ -916,6 +952,7 @@ are newline, soft, affix, clipped or end.  A synthetic mark is not counted."
   (let ((frame (window-frame w)))
     (list (current-buffer) (buffer-modified-tick) (point-min) (point-max)
           (window-start w) tt-mirror--row-end (window-point w)
+          (copy-sequence (syntax-table))
           (eq w (frame-selected-window frame)) (selected-frame)
           (and transient-mark-mode mark-active (mark t))
           (window-hscroll w) (window-vscroll w t)
@@ -1036,7 +1073,7 @@ the current picture, leaving mode lines and other live state to the caller."
 (defun tt-mirror--window (w)
   "Snapshot of window W."
   (pcase-let ((`(,rows ,prow ,pcol ,line-numbers ,line-number-width ,wrapped-rows
-                     ,positions ,row-ends)
+                     ,positions ,row-ends ,words)
                (tt-mirror--capture-rows w)))
     (with-current-buffer (window-buffer w)
       (let ((tab (and (> (window-tab-line-height w) 0)
@@ -1052,7 +1089,7 @@ the current picture, leaving mode lines and other live state to the caller."
                  :mark (mark t) :mark-active (and mark-active t)
                  :bounds (list (point-min) (point-max))
                  :tick (buffer-chars-modified-tick)
-                 :positions positions :row-ends row-ends))
+                 :positions positions :row-ends row-ends :words words))
          (list :id (tt-mirror--protocol-id w 'tt-mirror--window-ids "w")
               :buffer-id (tt-mirror--protocol-id (current-buffer)
                                                  'tt-mirror--buffer-ids "b")
@@ -1562,7 +1599,7 @@ When ROWS is non-nil, encode a same-length :rows value as indexed changes."
     ;; The delta otherwise visits only keys still present in NEW.
     (when (and rows (plist-get old :positions) (not (plist-get new :positions)))
       (setq changes (list :start nil :point nil :mark nil :mark-active nil
-                          :bounds nil :tick nil :positions nil :row-ends nil)))
+                          :bounds nil :tick nil :positions nil :row-ends nil :words nil)))
     (setq tail new)
     (while tail
       (let* ((key (pop tail)) (value (pop tail)) (before (plist-get old key)))
