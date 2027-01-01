@@ -425,6 +425,7 @@
 
 (ert-deftest tt-mirror-retains-numbered-input-until-host-ack ()
   (let ((tt-mirror--sent 0)
+        (tt-mirror--rga-command-n nil)
         (tt-mirror--hold 0)
         (tt-mirror--inflight-items nil)
         sent-lines)
@@ -484,6 +485,7 @@
 (ert-deftest tt-native-relay-return-is-one-atomic-numbered-item ()
   (let ((tt-mirror--line-edit
          '(:base "old" :text "new" :point 3 :commit-n nil))
+        (tt-mirror--rga-command-n nil)
         (tt-mirror--line-edit-timer nil)
         (tt-mirror--connected t)
         (tt-mirror--input-connection 'test-process)
@@ -610,6 +612,7 @@
         (tt-mirror--queued-events nil)
         (tt-mirror--inflight-items nil)
         (tt-mirror--sent 0)
+        (tt-mirror--rga-command-n nil)
         (tt-mirror--hold 0)
         sent-lines)
     (tt-mirror--line-edit-flush t)
@@ -661,6 +664,7 @@
           (list (list :bytes "queued-draft-bytes" :line-edit key)))
          (tt-mirror--inflight-items nil)
          (tt-mirror--sent 0)
+         (tt-mirror--rga-command-n nil)
          (tt-mirror--hold 0)
          (tt-mirror--connected t)
          (tt-mirror--connection 'snapshot-process)
@@ -1117,18 +1121,16 @@
       (should (equal line-events (list (aref (kbd "M-DEL") 0))))
       (should-not sent))))
 
-;; C-x b is an ordinary command: the grant is ended (through the first key)
-;; before both keys are sent.
+;; C-x b is an ordinary command: end the grant before either key is sent.
 (ert-deftest tt-mirror-native-prefix-sequence-ends-grant-then-sends ()
-  (let (line-events sent)
+  (let (sent)
     (cl-letf (((symbol-function 'tt-mirror-native--ensure-remote-selection) #'ignore)
               ((symbol-function 'this-command-keys-vector) (lambda () [24 98]))
-              ((symbol-function 'tt-mirror--rga-line-event)
-               (lambda (ev) (push ev line-events) nil))
+              ((symbol-function 'tt-mirror--rga-finish)
+               (lambda () (push 'end sent)))
               ((symbol-function 'tt-mirror-send-event) (lambda (ev) (push ev sent))))
       (let ((tt-mirror--rga-held nil)) (tt-mirror-native-type-sequence))
-      (should (equal line-events '(24)))
-      (should (equal (reverse sent) '(24 98))))))
+      (should (equal (reverse sent) '(end 24 98))))))
 
 ;; Keys typed while a BEGIN is unanswered are held, then applied under the
 ;; grant in order; a key the grant does not take is sent normally.
@@ -1183,14 +1185,13 @@
       (should-not held)
       (should (equal sent '(98))))))
 
-;; Phone1, 200 ms round trip: at 110 WPM a key is always in flight, so the
-;; BEGIN waits for acks and the keys typed meanwhile are held, not sent.
-(ert-deftest tt-mirror-rga-begin-waits-for-acks-and-holds-keys ()
+;; Never hold keys for the region shown before an ordinary command.
+(ert-deftest tt-mirror-rga-holds-only-after-post-command-begin ()
   (let ((tt-mirror-line-mode-enabled t) (tt-mirror-native-frame-enabled t)
         (tt-mirror--native-frame (selected-frame))
         (tt-mirror--keyboard-role 'keyboard)
         (tt-mirror--rga-line nil) (tt-mirror--rga-line-request nil)
-        (tt-mirror--rga-begin-n nil) (tt-mirror--rga-begin-wanted nil)
+        (tt-mirror--rga-begin-n nil) (tt-mirror--rga-command-n 4)
         (tt-mirror--rga-held nil) (tt-mirror--rga-held-since nil)
         (tt-mirror--connected t) (tt-mirror--input-connection 'fake)
         (tt-mirror--queued-events nil)
@@ -1206,27 +1207,28 @@
                (lambda (&rest _) (cl-incf requests) 9)))
       (tt-mirror--rga-maybe-request nil)
       (should (= requests 0))
-      (should (equal tt-mirror--rga-begin-wanted '("w33" "b" "rev")))
-      (should (tt-mirror--rga-hold-event ?l))
-      (should (tt-mirror--rga-hold-event ?a))
+      (should-not (tt-mirror--rga-hold-event ?l))
       (setq tt-mirror--inflight-items nil)
-      (tt-mirror--rga-maybe-request nil)
+      (tt-mirror--rga-reconcile '(:acked 3))
+      (should (= requests 0))
+      (tt-mirror--rga-reconcile '(:acked 4))
       (should (= requests 1))
       (should (= tt-mirror--rga-begin-n 9))
-      (should-not tt-mirror--rga-begin-wanted)
+      (should (tt-mirror--rga-hold-event ?l))
+      (should (tt-mirror--rga-hold-event ?a))
       (should (equal tt-mirror--rga-held '(?l ?a))))))
 
-;; With no input region any more, keys held for a wanted BEGIN go as keys.
+;; With no input region any more, keys held for a cancelled BEGIN go as keys.
 (ert-deftest tt-mirror-rga-held-keys-go-out-when-nothing-is-wanted ()
   (let ((tt-mirror-line-mode-enabled t)
         (tt-mirror--rga-line nil) (tt-mirror--rga-line-request nil)
-        (tt-mirror--rga-begin-n nil) (tt-mirror--rga-begin-wanted '("w" "b" "r"))
+        (tt-mirror--rga-begin-n nil)
         (tt-mirror--rga-held (list ?x)) (tt-mirror--rga-held-since 1.0) sent)
     (cl-letf (((symbol-function 'tt-mirror--rga-request-key) (lambda (_) nil))
               ((symbol-function 'tt-mirror-send-event) (lambda (ev) (push ev sent))))
       (tt-mirror--rga-maybe-request nil)
       (should (equal sent '(?x)))
-      (should-not tt-mirror--rga-begin-wanted))))
+      (should-not tt-mirror--rga-held))))
 
 ;; Held keys are never stuck: after the limit they are sent as keys.
 (ert-deftest tt-mirror-rga-held-keys-wait-while-a-begin-is-out ()

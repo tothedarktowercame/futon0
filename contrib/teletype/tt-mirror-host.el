@@ -851,8 +851,10 @@ The returned :point is relative to :start.  See `tt-mirror--input-start'."
       window)))
 
 (defun tt-mirror--line-window (id)
-  "Resolve an input region's window ID against the frame now shown."
-  (tt-mirror--projection-window id (tt-mirror--shown-frame)))
+  "Resolve ID only when it names the shown frame's keyboard target."
+  (when-let* ((frame (tt-mirror--shown-frame))
+              (window (tt-mirror--projection-window id frame)))
+    (and (eq window (frame-selected-window frame)) window)))
 
 (defun tt-mirror--line-end (reason)
   "End the current line grant for REASON and return non-nil when one existed."
@@ -1378,10 +1380,15 @@ for the heartbeat's answer before its snapshot could go."
       snap)))
 
 (defun tt-mirror--offer-cached-frame (proc)
-  "Offer PROC the last snapshot only if it is still for the shown frame."
+  "Offer PROC the cached picture only if it cannot advance its input ack.
+The next tick captures a fresh picture after reading the ack file."
   (when-let* ((frame (tt-mirror--shown-frame))
               (id (cdr (assq frame tt-mirror--frame-ids))))
-    (when (equal id (plist-get tt-mirror--last :frame-id))
+    (when (and (equal id (plist-get tt-mirror--last :frame-id))
+               (or (not (processp proc))
+                   (<= (or (process-get proc 'tt-mirror-key-acked) 0)
+                       (or (plist-get (process-get proc 'tt-mirror-acked-snapshot)
+                                      :acked) 0))))
       (tt-mirror--line-check-live)
       (tt-mirror--offer proc tt-mirror--last))))
 

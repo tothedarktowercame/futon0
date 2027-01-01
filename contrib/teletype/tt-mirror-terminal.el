@@ -464,8 +464,8 @@ the verified request key while awaiting its replacement.")
   "The (WINDOW-ID BUFFER-ID REVISION) grant request awaiting a snapshot.")
 (defvar tt-mirror--rga-begin-n nil
   "Number of the BEGIN sent for `tt-mirror--rga-line-request', until answered.")
-(defvar tt-mirror--rga-begin-wanted nil
-  "Request key for a BEGIN that waits only for ordinary keys in flight.")
+(defvar tt-mirror--rga-command-n nil
+  "Last ordinary input number awaiting a fresh picture of its destination.")
 (defvar tt-mirror--rga-held-since nil
   "When the oldest of `tt-mirror--rga-held' was held.")
 (defcustom tt-mirror-rga-hold-limit 1.5
@@ -1209,10 +1209,16 @@ Phoneclient makes this idempotent for the stable logical client id."
   "Retain encoded BYTES as the next numbered item and return it.
 EVENT is metadata for prediction and diagnostics.  SELECT-WINDOW identifies
 an ordered selection item; replay uses the retained item kind and payload."
+  ;; A key, raw bytes or a selection can change where the next key goes.
+  ;; Cancel any pending BEGIN as a destination for subsequent typing.
+  (when tt-mirror--rga-held (tt-mirror--rga-release-held))
+  (tt-mirror--rga-finish)
   (let ((item (list :n (cl-incf tt-mirror--sent)
                     :bytes bytes :event event :select-window select-window
                     :time (float-time))))
-    (setq tt-mirror--inflight-items
+    (setq tt-mirror--rga-begin-n nil
+          tt-mirror--rga-command-n (plist-get item :n)
+          tt-mirror--inflight-items
           (nconc tt-mirror--inflight-items (list item)))
     item))
 
@@ -1445,26 +1451,20 @@ EVENT is the key just sent, number `tt-mirror--sent'."
      ((and tt-mirror-line-mode-enabled tt-mirror-native-frame-enabled
            (frame-live-p tt-mirror--native-frame)
            (eq tt-mirror--keyboard-role 'keyboard) key
+           (not tt-mirror--rga-command-n)
+           (not (tt-mirror--ordinary-keys-pending-p))
+           (not tt-mirror--rga-begin-n)
            (or (not tt-mirror--rga-line)
                (equal key (plist-get tt-mirror--rga-line :recovering)))
            (not (equal key tt-mirror--rga-line-request))
            tt-mirror--connected
            (process-live-p tt-mirror--input-connection))
-      (if (tt-mirror--ordinary-keys-pending-p)
-          ;; A key acknowledged by phoneclient may still be unread by Zone's
-          ;; command loop, so a BEGIN now could overtake it and the key would
-          ;; end the grant (emulator, 2026-12-20).  Wait for the acks, and
-          ;; hold new line-edit keys meanwhile; on phone1's 200 ms round trip
-          ;; continuous typing otherwise never left a gap for the BEGIN.
-          (setq tt-mirror--rga-begin-wanted key)
-        (let ((number (tt-mirror--send-line-now
-                       "BEGIN" (list :window (car key) :revision (nth 2 key)))))
-          (setq tt-mirror--rga-begin-wanted nil)
-          (when number
-            (setq tt-mirror--rga-line-request key
-                  tt-mirror--rga-begin-n number)))))
+      (let ((number (tt-mirror--send-line-now
+                     "BEGIN" (list :window (car key) :revision (nth 2 key)))))
+        (when number
+          (setq tt-mirror--rga-line-request key
+                tt-mirror--rga-begin-n number))))
      (t
-      (setq tt-mirror--rga-begin-wanted nil)
       ;; Nothing is being asked for: held keys are ordinary keys.
       (when (and tt-mirror--rga-held (not tt-mirror--rga-begin-n)
                  (not tt-mirror--rga-line))
@@ -1484,13 +1484,13 @@ whether it is selected."
 
 (defun tt-mirror--rga-hold-event (event)
   "Hold line-edit EVENT while a BEGIN is unanswered; return non-nil if held."
-  (when (and (or tt-mirror--rga-begin-n tt-mirror--rga-begin-wanted)
+  (when (and tt-mirror--rga-begin-n
+             (not tt-mirror--rga-command-n)
              (not tt-mirror--rga-line)
              (let ((operation (tt-mirror--line-edit-operation event)))
                (and operation (not (eq operation :return))))
              (tt-mirror--rga-window-selected-p
-              (car (if tt-mirror--rga-begin-n tt-mirror--rga-line-request
-                     tt-mirror--rga-begin-wanted))))
+              (car tt-mirror--rga-line-request)))
     (unless tt-mirror--rga-held
       (let ((now (float-time)))
         (setq tt-mirror--rga-held-since now)
@@ -1517,7 +1517,7 @@ waiting then, up to three times the limit."
   "Apply held events under the current grant, or send them as keys."
   (let ((held tt-mirror--rga-held))
     (setq tt-mirror--rga-held nil tt-mirror--rga-begin-n nil
-          tt-mirror--rga-begin-wanted nil tt-mirror--rga-held-since nil)
+          tt-mirror--rga-held-since nil)
     (dolist (event held)
       (unless (tt-mirror--rga-line-event event)
         (tt-mirror-send-event event)))))
@@ -1817,6 +1817,9 @@ other, and when neither text is in the buffer nothing is painted."
          (unless (consp (plist-get tt-mirror--rga-line :recovering))
            (tt-mirror--rga-recover snapshot ended)))
         (reason (tt-mirror--rga-mark-conflict reason))))
+     ((and wire tt-mirror--rga-command-n)
+      ;; A late grant cannot take keys sent after a command.
+      nil)
      ((and wire
            (or (not tt-mirror--rga-line)
                (not (equal (plist-get wire :id)
@@ -1853,7 +1856,11 @@ other, and when neither text is in the buffer nothing is painted."
       ;; The host has read the BEGIN and granted nothing: the held keys are
       ;; ordinary keys after all.
       (tt-mirror--rga-release-held))
-    (unless (eq t (plist-get tt-mirror--rga-line :recovering))
+    (when (and tt-mirror--rga-command-n (>= acked tt-mirror--rga-command-n))
+      ;; The command can leave the same window and revision selected.
+      (setq tt-mirror--rga-command-n nil tt-mirror--rga-line-request nil))
+    (unless (or tt-mirror--rga-command-n
+                (eq t (plist-get tt-mirror--rga-line :recovering)))
       ;; Adoption may already have painted the missing text.  In particular
       ;; an empty host string always matches, even inside a painted line.
       (tt-mirror--rga-restore (not adopted)))
@@ -2474,6 +2481,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror--rga-finish ()
   "End the current live grant before an ordinary key is numbered."
   (when (and tt-mirror--rga-line
+             (not (plist-get tt-mirror--rga-line :recovering))
              (not (plist-get tt-mirror--rga-line :conflict))
              (not (plist-get tt-mirror--rga-line :ending)))
     (let ((number (tt-mirror--send-line-now
@@ -2485,6 +2493,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror--rga-line-event (event)
   "Handle EVENT under a native RGA line grant; return non-nil if consumed."
   (when (and tt-mirror-line-mode-enabled tt-mirror--rga-line
+             (not tt-mirror--rga-command-n)
              ;; Once an ordinary key has ended the grant, the keys after it
              ;; belong to that key's command on Zone (C-x b: the b), not to
              ;; the line (emulator and phone1, 2026-12-20).
@@ -2691,10 +2700,8 @@ host frame, so send `C-x 1' there instead."
                                    (tt-mirror--rga-release-held))
                                  (tt-mirror--rga-line-event meta))))
       (when tt-mirror--rga-held (tt-mirror--rga-release-held))
-      ;; Any other sequence (C-x b, M-x) is an ordinary command: end a live
-      ;; grant in this window first, as `tt-mirror-type' does.
-      (when (and (> (length keys) 0) (not meta))
-        (tt-mirror--rga-line-event (aref keys 0)))
+      ;; Never interpret a prefix in isolation: C-h f is help, not DEL.
+      (when (> (length keys) 0) (tt-mirror--rga-finish))
       (mapc #'tt-mirror-send-event (append keys nil)))))
 
 ;; Termux grows and shrinks its font with Ctrl+Alt+plus and Ctrl+Alt+minus.
@@ -3168,7 +3175,7 @@ on, and reconnects whenever the transport or connection drops."
         tt-mirror--tunnel-failure-reported nil
         tt-mirror--connected nil
         tt-mirror--queued-events nil
-        tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-begin-wanted nil tt-mirror--rga-held nil
+        tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-command-n nil tt-mirror--rga-held nil
         tt-mirror--client-id (tt-mirror--new-client-id)
         tt-mirror--sent 0
         tt-mirror--last-host-activity (float-time))
@@ -3224,7 +3231,7 @@ screen read as still being attached (2026-12-14)."
         tt-mirror--keyboard-role nil
         tt-mirror--queued-events nil tt-mirror-last-snapshot nil
         tt-mirror--remote-model nil
-        tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-begin-wanted nil tt-mirror--rga-held nil tt-mirror--client-id nil
+        tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-command-n nil tt-mirror--rga-held nil tt-mirror--client-id nil
         tt-mirror--sent 0 tt-mirror--last-snapshot-seq nil
         tt-mirror--last-host-activity nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
