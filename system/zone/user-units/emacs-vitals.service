@@ -1,0 +1,7 @@
+[Unit]
+Description=Sample the desk Emacs's vital signs into ~/storage/emacs-vitals (futon0/system/zone/emacs-vitals)
+
+[Service]
+Type=oneshot
+ExecStart=%h/code/futon0/system/zone/emacs-vitals/emacs-vitals
+TimeoutStartSec=60

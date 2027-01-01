@@ -1,0 +1,220 @@
+#!/usr/bin/env python3
+"""Sample the desk Emacs's vital signs and log them, so slow decline shows.
+
+The graph daemon (emacs-graph.service) can degrade without crashing: on
+2027-01-01, after 18 days up, each garbage collection took 1.5-1.7 s, the
+process held 3 GB, and the phone mirror crawled.  Nothing recorded the trend;
+loop-lag keeps its stall list only in memory, and the crash handler only
+fires when Emacs dies.  This probe runs from a systemd timer outside Emacs,
+so it also records an Emacs that has stopped answering.
+
+Each run appends one row to ~/storage/emacs-vitals/YYYY-MM.tsv:
+  answer time of a trivial emacsclient eval (or "none" if no answer in
+  TIMEOUT s), RSS, CPU share since the last row, collections and mean pause
+  since the last row, allocation rate, buffers and their total size,
+  processes, timers, frames, and loop-lag stalls since the last row.
+
+When a sign crosses its threshold it says so once in Emacs's *Warnings* (and
+in the journal, which is all there is if Emacs is not answering); recovery is
+noted in the journal.  `emacs-vitals --report [N]' prints the last N rows.
+
+The eval is a handful of counters (about 1 ms); it never collects garbage
+and never walks buffer text.
+"""
+import json
+import os
+import subprocess
+import sys
+import time
+
+SERVER = os.environ.get("EMACS_VITALS_SERVER", "server")
+UNIT = os.environ.get("EMACS_VITALS_UNIT", "emacs-graph.service")
+DIR = os.path.expanduser(os.environ.get("EMACS_VITALS_DIR", "~/storage/emacs-vitals"))
+TIMEOUT = float(os.environ.get("EMACS_VITALS_TIMEOUT", "15"))
+
+# Thresholds: a sign is "bad" at or above its value.
+LIMITS = {
+    "answer_s": 2.0,       # emacsclient answer time
+    "gc_pause_s": 0.5,     # mean pause per collection since the last row
+    "rss_mb": 2048,        # resident memory
+}
+# CPU share is logged but not warned on: busy agent buffers keep it high for
+# minutes at a time, and a warning each time would be noise.
+
+FIELDS = ["time", "pid", "answer_s", "rss_mb", "cpu_pct", "gcs", "gc_pause_s",
+          "alloc_mb_s", "buffers", "buffer_mb", "processes", "timers", "frames",
+          "stalls", "max_stall_ms"]
+
+FORM = r"""
+(list (emacs-pid) gcs-done gc-elapsed
+      (apply #'+ (memory-use-counts))
+      (length (buffer-list))
+      (let ((n 0)) (dolist (b (buffer-list) n) (setq n (+ n (buffer-size b)))))
+      (length (process-list))
+      (+ (length timer-list) (length timer-idle-list))
+      (length (frame-list))
+      (if (boundp 'loop-lag--stalls)
+          (let ((since (- (float-time) %(window)s)) (n 0) (worst 0))
+            (dolist (s loop-lag--stalls (list n worst))
+              (when (> (float-time (plist-get s :at)) since)
+                (setq n (1+ n) worst (max worst (plist-get s :lag-ms))))))
+        (list nil nil)))
+"""
+
+
+def main_pid():
+    out = subprocess.run(["systemctl", "--user", "show", UNIT, "-p", "MainPID", "--value"],
+                         capture_output=True, text=True).stdout.strip()
+    return int(out) if out.isdigit() and out != "0" else None
+
+
+def proc_stats(pid):
+    """RSS in MB and CPU seconds used, from /proc."""
+    try:
+        with open(f"/proc/{pid}/status") as f:
+            rss = next(int(l.split()[1]) for l in f if l.startswith("VmRSS:")) / 1024
+        with open(f"/proc/{pid}/stat") as f:
+            parts = f.read().rsplit(")", 1)[1].split()
+        cpu = (int(parts[11]) + int(parts[12])) / os.sysconf("SC_CLK_TCK")
+        return rss, cpu
+    except (OSError, StopIteration, IndexError, ValueError):
+        return None, None
+
+
+def ask_emacs(window):
+    """Return (answer seconds, parsed list) or (None, error text)."""
+    form = FORM % {"window": max(1, int(window))}
+    start = time.monotonic()
+    try:
+        r = subprocess.run(["emacsclient", "-s", SERVER, "--eval", form],
+                           capture_output=True, text=True, timeout=TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return None, f"no answer in {TIMEOUT:g} s"
+    took = time.monotonic() - start
+    if r.returncode != 0:
+        return None, (r.stderr or r.stdout).strip()[:200]
+    text = r.stdout.strip().replace("(", " ( ").replace(")", " ) ")
+    tokens = [t for t in text.split() if t not in ("(", ")")]
+    try:
+        values = [None if t == "nil" else float(t) for t in tokens]
+    except ValueError:
+        return None, f"unreadable answer: {r.stdout.strip()[:200]}"
+    if len(values) != 11:
+        return None, f"unexpected answer: {r.stdout.strip()[:200]}"
+    return took, values
+
+
+def warn(message, level):
+    """Say it in Emacs's *Warnings*; fall back to the journal."""
+    print(message)
+    lisp = "(display-warning 'emacs-vitals %s %s)" % (json.dumps(message), level)
+    try:
+        subprocess.run(["emacsclient", "-s", SERVER, "--eval", lisp],
+                       capture_output=True, timeout=5)
+    except subprocess.TimeoutExpired:
+        pass
+
+
+def fmt(v, digits=1):
+    if v is None:
+        return "none"
+    if isinstance(v, float):
+        return f"{v:.{digits}f}"
+    return str(v)
+
+
+def report(n):
+    files = sorted(f for f in os.listdir(DIR) if f.endswith(".tsv")) if os.path.isdir(DIR) else []
+    rows = []
+    for name in reversed(files):
+        with open(os.path.join(DIR, name)) as f:
+            lines = [l for l in f.read().splitlines() if l and not l.startswith("time")]
+        rows = lines + rows
+        if len(rows) >= n:
+            break
+    print("\t".join(FIELDS))
+    for line in rows[-n:]:
+        print(line)
+
+
+def main():
+    if len(sys.argv) > 1 and sys.argv[1] == "--report":
+        report(int(sys.argv[2]) if len(sys.argv) > 2 else 30)
+        return 0
+    os.makedirs(DIR, exist_ok=True)
+    state_path = os.path.join(DIR, "state.json")
+    try:
+        with open(state_path) as f:
+            state = json.load(f)
+    except (OSError, ValueError):
+        state = {}
+
+    now = time.time()
+    window = now - state.get("time", now - 120)
+    pid = main_pid()
+    rss, cpu_s = proc_stats(pid) if pid else (None, None)
+    answer, values = ask_emacs(window)
+
+    row = {k: None for k in FIELDS}
+    row["time"] = time.strftime("%Y-%m-%dT%H:%M:%S%z", time.localtime(now))
+    row["pid"] = pid
+    row["rss_mb"] = rss
+    row["answer_s"] = answer
+    same_process = pid is not None and state.get("pid") == pid
+    if cpu_s is not None and same_process and "cpu_s" in state and window > 0:
+        row["cpu_pct"] = 100 * (cpu_s - state["cpu_s"]) / window
+    new_state = {"time": now, "pid": pid, "cpu_s": cpu_s, "bad": state.get("bad", {})}
+
+    if answer is not None:
+        (_, gcs, gc_elapsed, conses, buffers, chars, procs, timers, frames,
+         stalls, worst) = values
+        row.update(buffers=int(buffers), buffer_mb=chars / 1e6, processes=int(procs),
+                   timers=int(timers), frames=int(frames),
+                   stalls=None if stalls is None else int(stalls), max_stall_ms=worst)
+        if same_process and "gcs" in state:
+            d_gcs = gcs - state["gcs"]
+            row["gcs"] = int(d_gcs)
+            if d_gcs > 0:
+                row["gc_pause_s"] = (gc_elapsed - state["gc_elapsed"]) / d_gcs
+            if window > 0:
+                # memory-use-counts are object counts; a cons is 16 bytes, and
+                # this is a rate indicator rather than an exact byte figure.
+                row["alloc_mb_s"] = 16 * (conses - state["conses"]) / window / 1e6
+        new_state.update(gcs=gcs, gc_elapsed=gc_elapsed, conses=conses)
+    else:
+        row["answer_s"] = None
+        print(f"emacs-vitals: Emacs server '{SERVER}' did not answer: {values}")
+
+    path = os.path.join(DIR, time.strftime("%Y-%m.tsv", time.localtime(now)))
+    fresh = not os.path.exists(path)
+    with open(path, "a") as f:
+        if fresh:
+            f.write("\t".join(FIELDS) + "\n")
+        f.write("\t".join(fmt(row[k], 3 if k in ("answer_s", "gc_pause_s") else 1)
+                          for k in FIELDS) + "\n")
+
+    # Report each crossing once: on going bad and on recovering.
+    bad = new_state["bad"]
+    signs = dict((k, row[k]) for k in LIMITS)
+    if answer is None:
+        signs["answer_s"] = float("inf")
+    for key, value in signs.items():
+        if value is None:
+            continue
+        is_bad = value >= LIMITS[key]
+        if is_bad and not bad.get(key):
+            shown = "no answer" if value == float("inf") else fmt(value, 2)
+            warn(f"Emacs {key} is {shown} (limit {LIMITS[key]}); "
+                 f"trend: emacs-vitals --report", ":warning")
+        elif not is_bad and bad.get(key):
+            # Recovery goes to the journal and the log, not to *Warnings*.
+            print(f"emacs-vitals: {key} back to {fmt(value, 2)} (limit {LIMITS[key]})")
+        bad[key] = is_bad
+    with open(state_path + ".tmp", "w") as f:
+        json.dump(new_state, f)
+    os.replace(state_path + ".tmp", state_path)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
