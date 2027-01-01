@@ -918,7 +918,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
                          (or (not (equal number (plist-get tt-mirror-last-snapshot :frame-number)))
                              (not (equal (plist-get latest :frame-id)
                                          (plist-get tt-mirror-last-snapshot :frame-id)))))
-                (message "tt-mirror: frame %d" number)))
+                (tt-mirror--frame-notice number)))
             (setq tt-mirror-last-snapshot latest)
             (setq tt-mirror--last-snapshot-seq (plist-get latest :seq))
             (tt-mirror--rga-reconcile latest)
@@ -1319,6 +1319,24 @@ the active local edit.  Return the number, `queued', or nil."
               (tt-mirror-native--number-queued-draft
                (plist-get entry :line-edit) tt-mirror--sent)))
         (setq tt-mirror--connected nil)))))
+
+(defun tt-mirror--frame-notice-text (number)
+  "The frame-change notice for NUMBER, at the frame's ordinary size and colour.
+The projection remaps the phone's echo area to the large teal face
+\(`tt-mirror-native--scale-echo-area'); this notice is not something to read
+at a glance, so it carries the default face's absolute height and
+foreground, which win over the relative remap (Joe, 2027-01-01: \"tt-mirror:
+frame 2 in teal and the letters are too big\")."
+  (let ((height (face-attribute 'default :height nil t))
+        (fg (face-attribute 'default :foreground nil t)))
+    (propertize (format "tt-mirror: frame %d" number)
+                'face (append (and (integerp height) (list :height height))
+                              (and (stringp fg) (not (equal fg "unspecified"))
+                                   (list :foreground fg))))))
+
+(defun tt-mirror--frame-notice (number)
+  "Echo that the host now shows its frame NUMBER."
+  (message "%s" (tt-mirror--frame-notice-text number)))
 
 (defun tt-mirror-select-host-frame (number)
   "Ask the mirror tty to show its frame NUMBER in creation order."

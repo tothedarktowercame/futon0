@@ -36,3 +36,20 @@
       (delete-process proc))))
 
 ;;; test-frame-keys.el ends here
+
+(ert-deftest tt-mirror-frame-notice-is-ordinary-size ()
+  "The frame notice keeps the frame's size and colour under the echo remap.
+Joe, 2027-01-01: \"tt-mirror: frame 2 in teal and the letters are too big\"."
+  (cl-letf (((symbol-function 'face-attribute)
+             (lambda (face attr &rest _)
+               (pcase (list face attr)
+                 ('(default :height) 120)
+                 ('(default :foreground) "white")))))
+    (let* ((text (tt-mirror--frame-notice-text 2))
+           (face (get-text-property 0 'face text)))
+      (should (equal (substring-no-properties text) "tt-mirror: frame 2"))
+      ;; An absolute height wins over the relative :height 2.0 remap.
+      (should (eql (plist-get face :height) 120))
+      (should (equal (plist-get face :foreground) "white"))
+      (should-not (equal (plist-get face :foreground)
+                         tt-mirror-native-minibuffer-foreground)))))
