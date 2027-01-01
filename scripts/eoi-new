@@ -370,7 +370,7 @@ claude_repl_eval="$(cat <<EOF
     (load "${escaped_chat}" nil t)
     (load "${escaped_repl}" nil t)
     (let* ((aid "${aid}")
-           (bufname (format "*claude-repl:%s*" aid))
+           (bufname (agent-chat-repl-buffer-name "claude" aid))
            (sf "${sf}")
            (api-url (string-remove-suffix "/" agent-chat-agency-base-url))
            (buf (get-buffer-create bufname))

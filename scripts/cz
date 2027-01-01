@@ -3,7 +3,7 @@ set -euo pipefail
 #
 # cz — ZAI lane in the terminal, the zai sibling of cr/cx.
 #
-# Opens *zai-repl:zai-N* Emacs lanes with the same numbering rule as cx
+# Opens *zai-N* Emacs lanes with the same numbering rule as cx
 # (2026-08-12, Joe): lane numbers depend on WHAT NUMBERS EXIST in the
 # local site display column (plain zai-N and <site>-zai-N), never on
 # attached/busy status.
@@ -143,7 +143,7 @@ echo "cz: lane ${lane_id} (session file ${session_file})"
 "${emacsclient_bin}" "${socket_args[@]}" --timeout 8 --no-wait -e "(progn
   (load \"${agent_chat_el}\" nil t)
   (load \"${zai_repl_el}\" nil t)
-  (zai-repl--open-instance (format \"*zai-repl:%s*\" \"${esc_lane}\")
+  (zai-repl--open-instance (agent-chat-repl-buffer-name \"zai\" \"${esc_lane}\")
                            \"${esc_lane}\"
                            \"${esc_sf}\"))" >/dev/null
-echo "cz: opened *zai-repl:${lane_id}*"
+echo "cz: opened the REPL buffer for ${lane_id}"

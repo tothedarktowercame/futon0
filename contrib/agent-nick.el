@@ -2,7 +2,7 @@
 
 ;;; Commentary:
 ;; Agent REPL buffers have canonical names the system depends on for routing and
-;; identity (`*claude-repl:claude-12*').  That name can't change.  This module
+;; identity (`*claude-12*').  That name can't change.  This module
 ;; adds a *display alias* — a nickname — on top of it:
 ;;
 ;;   - stored buffer-local in `agent-nick' (and mirrored in a session registry
@@ -51,6 +51,9 @@
         (and (local-variable-p 'claude-repl-agent-id)
              (boundp 'claude-repl-agent-id) claude-repl-agent-id)
         (and (string-match "\\`\\*[^:]+:\\(.+\\)\\*\\'" (buffer-name))
+             (match-string 1 (buffer-name)))
+        ;; *claude-12* since 2027-01-01
+        (and (string-match "\\`\\*\\([a-z]+-[0-9]+\\)\\*\\'" (buffer-name))
              (match-string 1 (buffer-name))))))
 
 (defun agent-nick--repl-buffer-p (&optional buf)

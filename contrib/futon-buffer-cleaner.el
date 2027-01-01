@@ -115,7 +115,9 @@ Set to nil to disable automatic cleanup messages."
                                (string= name (format "*invoke: %s-repl:%s*"
                                                      p agent-id))))
                          prefixes)
-                (string= name (format "*invoke: %s*" agent-id)))))
+                (string= name (format "*invoke: %s*" agent-id))
+                ;; *claude-2*, *codex-8* since 2027-01-01
+                (string= name (format "*%s*" agent-id)))))
         futon-buffer-cleaner-active-agent-ids)))
 
 (defun futon-buffer-cleaner--kill-buffer (buffer)

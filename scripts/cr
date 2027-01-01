@@ -500,7 +500,7 @@ claude_repl_eval="$(cat <<EOF
            (cr-sid "${sid}")
            (cr-start-new ${cr_start_new_elisp})
            (clock-target "${escaped_clock_target}")
-           (bufname (format "*claude-repl:%s*" aid))
+           (bufname (agent-chat-repl-buffer-name "claude" aid))
            (sf "${sf}")
            (api-url (string-remove-suffix "/" agent-chat-agency-base-url))
            (buf (get-buffer-create bufname)))

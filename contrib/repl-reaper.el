@@ -121,11 +121,20 @@ this list."
 ;;; --- Reaping ---------------------------------------------------------------
 
 (defun repl-reaper--kill-buffer (id type)
-  "Kill the `*TYPE-repl:ID*' buffer in this Emacs. Return a status keyword."
-  (let ((name (format "*%s-repl:%s*" type id)))
-    (if-let ((buf (get-buffer name)))
+  "Kill ID's REPL buffer in this Emacs. Return a status keyword.
+The buffer is `*ID*' when ID is TYPE-N (since 2027-01-01), else, and
+for buffers opened before then, `*TYPE-repl:ID*'."
+  (let ((bufs (delq nil
+                    (mapcar #'get-buffer
+                            (append
+                             (when (string-match-p
+                                    (format "\\`%s-[0-9]+\\'" (regexp-quote type))
+                                    id)
+                               (list (format "*%s*" id)))
+                             (list (format "*%s-repl:%s*" type id)))))))
+    (if bufs
         (let ((kill-buffer-query-functions nil))
-          (kill-buffer buf)
+          (mapc #'kill-buffer bufs)
           :buffer-killed)
       :buffer-absent)))
 
@@ -139,7 +148,8 @@ this list."
 
 (defun repl-reaper--invoke-buffer-names (repl-buffer-name)
   "Return candidate `*invoke: ...*' buffer names paired with REPL-BUFFER-NAME.
-REPL-BUFFER-NAME is like `*claude-repl:claude-3*' or `*codex-repl:fable-1*'.
+REPL-BUFFER-NAME is like `*claude-repl:claude-3*' or `*codex-repl:fable-1*'
+\(the pre-2027 form, which `repl-reaper--reap-one' passes for both).
 Both the id-keyed form (`*invoke: claude-3*') and the runtime-lane form
 \(`*invoke: codex-repl:fable-1*') are returned so either convention is covered."
   (when (and (stringp repl-buffer-name)

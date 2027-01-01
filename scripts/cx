@@ -268,7 +268,7 @@ fi
 
 # Always switch to the REPL buffer after init — needed both for
 # inside-Emacs and external shell launches.
-switch_form="(switch-to-buffer (format \"*codex-repl:%s*\" \"${aid}\"))"
+switch_form="(switch-to-buffer (agent-chat-repl-buffer-name \"codex\" \"${aid}\"))"
 
 codex_repl_eval="$(cat <<EOF
 (progn
@@ -276,8 +276,8 @@ codex_repl_eval="$(cat <<EOF
     (load "${escaped_chat}" nil t)
     (load "${escaped_repl}" nil t)
     (codex-repl--open-instance
-     (format "*codex-repl:%s*" "${aid}")
-     (format "*invoke: codex-repl:%s*" "${aid}")
+     (agent-chat-repl-buffer-name "codex" "${aid}")
+     (agent-chat-repl-invoke-buffer-name "codex" "${aid}")
      "${escaped_api}"
      "${aid}"
      "$(elisp_escape "${sf}")"
