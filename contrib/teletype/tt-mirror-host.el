@@ -1032,7 +1032,9 @@ The returned :point is relative to :start.  See `tt-mirror--input-start'."
   "Resolve ID only when it names the shown frame's keyboard target."
   (when-let* ((frame (tt-mirror--shown-frame))
               (window (tt-mirror--projection-window id frame)))
-    (and (eq window (frame-selected-window frame)) window)))
+    (and (eq window (frame-selected-window frame))
+         (not (tt-mirror--command-input-p frame))
+         window)))
 
 (defun tt-mirror--line-end (reason)
   "End the current line grant for REASON and return non-nil when one existed."
@@ -1229,6 +1231,26 @@ not reach it."
                 ,@body)
        (set-default-toplevel-value 'minibuffer-follows-selected-frame old))))
 
+(defun tt-mirror--command-input-p (frame)
+  "Return t when FRAME's next key belongs to a command, not a local edit.
+The transient map is terminal-local.  A control filter can run while
+the desk terminal is selected, so read the mirrored terminal's binding."
+  (let* ((window (frame-selected-window frame))
+         (keys (and (eq frame (selected-frame)) (this-command-keys-vector)))
+         (terminal-map
+          (if (eq (frame-terminal frame) (frame-terminal))
+              overriding-terminal-local-map
+            (tt-mirror--minibuffer-stays
+              (with-selected-frame frame overriding-terminal-local-map)))))
+    (with-current-buffer (window-buffer window)
+      (or (and terminal-map t)
+          (and overriding-local-map t)
+          (and prefix-arg t)
+          (and (bound-and-true-p isearch-mode) t)
+          ;; A timer may see the last *completed* command's keys.  Only
+          ;; a prefix binding, e.g. C-x 8, means more keys are needed.
+          (and (> (length keys) 0) (keymapp (key-binding keys)))))))
+
 (defun tt-mirror-snapshot (frame)
   "Return a snapshot of FRAME as a plist."
   (tt-mirror--prune-protocol-ids frame)
@@ -1304,8 +1326,10 @@ not reach it."
          (selected (frame-selected-window frame))
          (mini-display
           (tt-mirror--minibuffer-displayed mini (window-point mini)))
-         (in-key-sequence (and (eq (selected-frame) frame)
-                               (> (length (this-command-keys-vector)) 0)))
+         (command-input (tt-mirror--command-input-p frame))
+         (in-key-sequence (or command-input
+                              (and (eq (selected-frame) frame)
+                                   (> (length (this-command-keys-vector)) 0))))
          (windows (sort (window-list frame 'no-minibuf)
                         (lambda (a b)
                           (let ((ea (window-edges a)) (eb (window-edges b)))
@@ -1317,6 +1341,7 @@ not reach it."
      (list :host-id tt-mirror--host-id
           :frame-id (tt-mirror--protocol-id frame 'tt-mirror--frame-ids "f")
           :frame-number (tt-mirror--owned-frame-number frame)
+          :command-input command-input
           :default-face (tt-mirror--resolved-face 'default frame)
           :size (cons (frame-width frame) (frame-height frame))
           :tree (tt-mirror--window-tree-node (car (window-tree frame)))
@@ -2403,7 +2428,7 @@ phoneclient closes it when its bounded key queue overflows."
   "Select WINDOW-ID inside the mirrored frame without selecting that frame."
   (let* ((frame (tt-mirror--shown-frame))
          (window (tt-mirror--projection-window window-id frame)))
-    (when window
+    (when (and window (not (tt-mirror--command-input-p frame)))
       (set-frame-selected-window frame window 'norecord)
       (unless tt-mirror--tick-soon
         (setq tt-mirror--tick-soon

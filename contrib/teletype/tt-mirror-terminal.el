@@ -1436,7 +1436,8 @@ EVENT is the key just sent, number `tt-mirror--sent'."
          (buffer-id (if mini-region
                         (plist-get snapshot :minibuffer-buffer-id)
                       (plist-get payload :buffer-id))))
-    (and region window-id buffer-id
+    (and (not (plist-get snapshot :command-input))
+         region window-id buffer-id
          (list window-id buffer-id
                (plist-get region :revision)))))
 
@@ -1806,7 +1807,8 @@ other, and when neither text is in the buffer nothing is painted."
 
 (defun tt-mirror--rga-reconcile (snapshot)
   "Reconcile local granted line state with authoritative SNAPSHOT."
-  (let* ((wire (plist-get snapshot :line-grant))
+  (let* ((command-input (plist-get snapshot :command-input))
+         (wire (and (not command-input) (plist-get snapshot :line-grant)))
          (ended (plist-get snapshot :line-grant-ended))
          (acked (or (plist-get snapshot :acked) 0))
          (adopted nil))
@@ -1851,6 +1853,11 @@ other, and when neither text is in the buffer nothing is painted."
         (setq tt-mirror--rga-line
               (plist-put tt-mirror--rga-line :text
                          (futon4a-together-text doc))))))
+    (when command-input
+      ;; A late grant cannot take a head key.  Forget the old request
+      ;; even when the command later leaves the same revision selected.
+      (setq tt-mirror--rga-line-request nil)
+      (when tt-mirror--rga-held (tt-mirror--rga-release-held)))
     (when (and (consp (plist-get tt-mirror--rga-line :recovering))
                (or (not (equal (plist-get tt-mirror--rga-line :recovering)
                                (tt-mirror--rga-request-key snapshot)))
@@ -1975,6 +1982,7 @@ authoritative snapshot; reset the replacement origin and painted text from it."
 (defun tt-mirror--line-edit-operation (event)
   "Return a local line-edit operation for EVENT, or nil."
   (cond
+   ((plist-get tt-mirror-last-snapshot :command-input) nil)
    ((and (characterp event) (>= event 32) (/= event 127)) (cons :insert event))
    ;; Android keyboards send the `backspace' function key, not DEL; without
    ;; it, backspace ended the grant and went to Zone as a key, and the phone
@@ -2877,6 +2885,7 @@ other local selection change would take keys away from the minibuffer."
                   (window-parameter window 'tt-mirror-remote-window-id))))
     (when (and id (frame-parameter frame 'tt-mirror-projection-key)
                (eq tt-mirror--keyboard-role 'keyboard)
+               (not (plist-get tt-mirror-last-snapshot :command-input))
                (or tap (not (plist-get tt-mirror-last-snapshot
                                        :minibuffer-selected)))
                (not (equal id tt-mirror--requested-window-id)))
