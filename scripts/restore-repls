@@ -1,0 +1,52 @@
+#!/usr/bin/env bash
+set -euo pipefail
+#
+# restore-repls — reopen named Claude REPL buffers after an Emacs restart.
+#
+# Usage:
+#   restore-repls                      # claude-3 claude-67 claude-1 claude-4 claude-71
+#   restore-repls claude-3 claude-9    # just these
+#
+# Each agent is reattached with `claude-repl-attach-agent', which reads the
+# agent's session file (/tmp/futon-session-id-<agent>) so the buffer resumes
+# the same Claude session.  Buffers that are already open are left alone.
+# The Agency JVM keeps the registry across an Emacs restart; this only brings
+# back the Emacs side.  `M-x emacs-agency-restore' reopens every registered
+# agent instead.
+
+agents=("$@")
+if (( ${#agents[@]} == 0 )); then
+  agents=(claude-3 claude-67 claude-1 claude-4 claude-71)
+fi
+
+emacsclient_bin="${EMACSCLIENT_BIN:-emacsclient}"
+emacs_dir="${FUTON3C_EMACS_DIR:-${HOME}/code/futon3c/emacs}"
+
+for a in "${agents[@]}"; do
+  if [[ ! "${a}" =~ ^[A-Za-z0-9_-]+$ ]]; then
+    echo "restore-repls: refusing odd agent id: ${a}" >&2
+    exit 2
+  fi
+  if [[ ! -f "/tmp/futon-session-id-${a}" ]]; then
+    echo "restore-repls: ${a}: no session file; it will attach without resuming" >&2
+  fi
+done
+
+list="$(printf '"%s" ' "${agents[@]}")"
+
+"${emacsclient_bin}" --eval "$(cat <<EOF
+(progn
+  (add-to-list 'load-path "${emacs_dir}")
+  (require 'agent-chat)
+  (require 'claude-repl)
+  (let (opened kept failed)
+    (dolist (aid (list ${list}))
+      (if (claude-repl-find-buffer-by-agent-id aid)
+          (push aid kept)
+        (condition-case err
+            (progn (claude-repl-attach-agent aid) (push aid opened))
+          (error (push (format "%s (%s)" aid (error-message-string err)) failed)))))
+    (format "opened: %s | already open: %s | failed: %s"
+            (reverse opened) (reverse kept) (reverse failed))))
+EOF
+)"
