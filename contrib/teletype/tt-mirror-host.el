@@ -74,6 +74,8 @@
 (defvar tt-mirror--owned-frames nil "Owned tty frames in creation order.")
 (defvar tt-mirror--timer nil)
 (defvar tt-mirror--last nil "The last snapshot sent (without :seq).")
+(defvar tt-mirror--last-line-state nil
+  "Identity of the wire grant or end notice captured with `tt-mirror--last'.")
 (defvar tt-mirror--row-cache nil "Window rows from the last successful capture.")
 (defvar tt-mirror--collect-rows nil "Non-nil while collecting rows for a capture.")
 (defvar tt-mirror--new-rows nil "Rows collected so far during this capture.")
@@ -1122,7 +1124,7 @@ Otherwise the grant's markers move to the input region as it now stands."
         (setq tt-mirror--line-ended nil
               tt-mirror--line-grant
               (list :id id :client client :window-id window-id :buffer buffer
-                    :start start :end end
+                    :start start :end end :wire nil
                     :doc (tt-mirror--line-seed-document
                           (plist-get region :text))))
         id))))
@@ -1157,16 +1159,23 @@ Otherwise the grant's markers move to the input region as it now stands."
                   (replace-region-contents start end (lambda () text))
                   (set-marker end (+ (marker-position start) (length text)))))))
           (set-window-point window (+ (marker-position start) point))
-          (plist-put grant :doc new-doc)
+          ;; Together returns an immutable document.  Point-only operations
+          ;; keep its identity and can reuse the same public grant.
+          (unless (eq old-doc new-doc)
+            (plist-put grant :doc new-doc)
+            (plist-put grant :wire nil))
           t)))))
 
 (defun tt-mirror--line-wire-grant (client)
   "Return CLIENT's public line grant, with no buffers or markers."
   (let ((grant tt-mirror--line-grant))
     (when (and grant (equal client (plist-get grant :client)))
-      (list :id (plist-get grant :id)
-            :window (plist-get grant :window-id)
-            :runs (futon4a-together-runs (plist-get grant :doc))))))
+      (or (plist-get grant :wire)
+          (let ((wire (list :id (plist-get grant :id)
+                            :window (plist-get grant :window-id)
+                            :runs (futon4a-together-runs (plist-get grant :doc)))))
+            (plist-put grant :wire wire)
+            wire)))))
 
 (defun tt-mirror--line-check-scope ()
   "End a grant whose owner, shown window, buffer or markers changed."
@@ -1579,7 +1588,13 @@ for the heartbeat's answer before its snapshot could go."
     (let* ((tt-mirror--collect-rows t)
            (tt-mirror--new-rows nil)
            (snap (tt-mirror-snapshot frame)))
-      (setq tt-mirror--row-cache tt-mirror--new-rows)
+      ;; The picture can compare equal across grant changes, including edits
+      ;; that leave the same visible text.  Pin the wire object on every
+      ;; capture, outside the recorded picture and the wire protocol.
+      (setq tt-mirror--row-cache tt-mirror--new-rows
+            tt-mirror--last-line-state
+            (or (tt-mirror--line-wire-grant (plist-get tt-mirror--line-grant :client))
+                tt-mirror--line-ended))
       (unless (equal-including-properties snap tt-mirror--last)
         (setq tt-mirror--last snap
               tt-mirror--seq (1+ tt-mirror--seq))
@@ -1587,7 +1602,7 @@ for the heartbeat's answer before its snapshot could go."
       snap)))
 
 (defun tt-mirror--offer-cached-frame (proc)
-  "Offer PROC the cached picture only if it cannot advance its input ack.
+  "Offer PROC the cached picture only with its original grant and no new ack.
 The next tick captures a fresh picture after reading the ack file."
   (when-let* ((frame (tt-mirror--shown-frame))
               (id (cdr (assq frame tt-mirror--frame-ids))))
@@ -1597,7 +1612,15 @@ The next tick captures a fresh picture after reading the ack file."
                        (or (plist-get (process-get proc 'tt-mirror-acked-snapshot)
                                       :acked) 0))))
       (tt-mirror--line-check-live)
-      (tt-mirror--offer proc tt-mirror--last))))
+      ;; A LINE can arrive after capture but before :got, even before
+      ;; phoneclient publishes its acknowledgement.  Wait for the next
+      ;; capture rather than combining the old picture with live runs.
+      (when (eq tt-mirror--last-line-state
+                (if tt-mirror--line-grant
+                    (or (plist-get tt-mirror--line-grant :wire)
+                        tt-mirror--line-grant)
+                  tt-mirror--line-ended))
+        (tt-mirror--offer proc tt-mirror--last)))))
 
 (defun tt-mirror--tick-1 ()
   "Offer the latest snapshot to clients and enforce client liveness."
@@ -1778,6 +1801,7 @@ ARGS are the ordinary optional arguments to `browse-url'."
   (set-frame-parameter frame 'menu-bar-lines 0)
   (setq tt-mirror--frame frame
         tt-mirror--last nil
+        tt-mirror--last-line-state nil
         tt-mirror--ack-refresh-pending nil
         tt-mirror--tick-errors 0
         tt-mirror--tick-error-reported nil
@@ -1922,6 +1946,7 @@ On an unowned terminal only deletion of the pinned frame matters."
     (ignore-errors (delete-file tt-mirror--token-file)))
   (setq tt-mirror--timer nil tt-mirror--clients nil tt-mirror--server nil
         tt-mirror--row-cache nil
+        tt-mirror--last-line-state nil
         tt-mirror--token nil tt-mirror--token-file nil
         tt-mirror--ack-refresh-pending nil
         tt-mirror--keyboard-owner nil tt-mirror--keyboard-requests nil
