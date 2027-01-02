@@ -2528,8 +2528,13 @@ M-DEL did nothing)."
              (span (and region
                         (tt-mirror--rga-locate-text
                          window painted (or (plist-get region :point) 0) faces)))
-             (start (if region (car span) (plist-get draft :buffer-start)))
-             (end (if region (cdr span) (and start (+ start (length painted))))))
+             ;; When the host text cannot be aligned, fall back to point
+             ;; arithmetic as before: the draft is restored, only unstyled.
+             (start (cond (span (car span))
+                          (region (- (window-point window)
+                                     (or (plist-get region :point) 0)))
+                          (t (plist-get draft :buffer-start))))
+             (end (if span (cdr span) (and start (+ start (length painted))))))
         (when (and start end (<= (point-min) start end (point-max)))
           (let ((inhibit-read-only t))
             (delete-region start end)
