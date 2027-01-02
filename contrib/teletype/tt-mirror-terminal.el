@@ -1642,16 +1642,20 @@ an ordered selection item; replay uses the retained item kind and payload."
           t))))
 
 (defun tt-mirror--send-line-now (kind payload)
-  "Send ordered line-mode KIND and PAYLOAD, returning its number or nil."
-  (when (process-live-p tt-mirror--input-connection)
-    (let ((item (list :n (cl-incf tt-mirror--sent)
-                      :line-kind kind :line-payload payload
-                      :time (float-time))))
-      (setq tt-mirror--inflight-items
-            (nconc tt-mirror--inflight-items (list item)))
-      (when (tt-mirror--send-input-line (tt-mirror--input-item-line item))
-        (setq tt-mirror--hold tt-mirror--sent)
-        tt-mirror--sent))))
+  "Send ordered line-mode KIND and PAYLOAD, returning its number or nil.
+Retain OPs from the rest of a compound edit if its live send disconnects."
+  (let ((resume-op (and tt-mirror--resume-line-grant (equal kind "OP"))))
+    (when (or resume-op (process-live-p tt-mirror--input-connection))
+      (let ((item (list :n (cl-incf tt-mirror--sent)
+                        :line-kind kind :line-payload payload
+                        :time (float-time))))
+        (setq tt-mirror--inflight-items
+              (nconc tt-mirror--inflight-items (list item)))
+        (when (or (and (process-live-p tt-mirror--input-connection)
+                       (tt-mirror--send-input-line (tt-mirror--input-item-line item)))
+                  resume-op)
+          (setq tt-mirror--hold tt-mirror--sent)
+          tt-mirror--sent)))))
 
 (defun tt-mirror--submit-bytes (bytes &optional line-edit)
   "Submit encoded BYTES without blocking local editing.
@@ -2880,7 +2884,7 @@ An RGA grant already has ordered OPs and needs only the normal END."
     (if tt-mirror--rga-defer-send
         (push (list op point) tt-mirror--rga-deferred-ops)
       (when-let* ((number (and (not (plist-get state :conflict))
-                               tt-mirror--connected
+                               (or tt-mirror--connected tt-mirror--resume-line-grant)
                                (tt-mirror--send-line-now
                                 "OP" (list :grant (plist-get state :id)
                                            :point point :op op)))))
@@ -2950,7 +2954,7 @@ An RGA grant already has ordered OPs and needs only the normal END."
                 (plist-get tt-mirror--rga-line :recovering))
       (dolist (entry (nreverse tt-mirror--rga-deferred-ops))
         (when-let* ((number
-                     (and tt-mirror--connected
+                     (and (or tt-mirror--connected tt-mirror--resume-line-grant)
                           (tt-mirror--send-line-now
                            "OP" (list :grant (plist-get tt-mirror--rga-line :id)
                                       :point (cadr entry) :op (car entry))))))
