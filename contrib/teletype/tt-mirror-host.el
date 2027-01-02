@@ -1863,31 +1863,59 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                        (equal-including-properties (aref old source) row))
            collect (list i row)))
 
+(define-hash-table-test 'tt-mirror--row-equal
+  #'equal-including-properties #'sxhash-equal-including-properties)
+
+(defun tt-mirror--row-shift-candidate (old rows)
+  "Return the nonzero shift that maps the most ROWS onto OLD, or nil.
+One pass over each side: old rows are indexed by content (with faces), and
+every new row votes for the shifts that would reuse an identical old row."
+  (let ((index (make-hash-table :test 'tt-mirror--row-equal))
+        (votes (make-hash-table :test 'eql))
+        best (best-votes 0))
+    (cl-loop for row across old for j from 0
+             do (push j (gethash row index)))
+    (cl-loop for row across rows for i from 0
+             do (dolist (j (gethash row index))
+                  (let ((shift (- j i)))
+                    (unless (zerop shift)
+                      (puthash shift (1+ (gethash shift votes 0)) votes)))))
+    (maphash (lambda (shift count)
+               (when (or (> count best-votes)
+                         (and (= count best-votes) best
+                              (< (abs shift) (abs best))))
+                 (setq best shift best-votes count)))
+             votes)
+    best))
+
 (defun tt-mirror--row-delta (old new shift-capable)
-  "Encode OLD and NEW rows, considering scroll shifts when SHIFT-CAPABLE."
+  "Encode OLD and NEW rows, considering scroll shifts when SHIFT-CAPABLE.
+An index patch of at most one row (typing) is used as is.  Otherwise the
+shift most rows agree on is tried, and used when it carries fewer rows
+than the index patch.  Cost is linear in the rows: on a 65-row window the
+earlier all-shifts search took about 9 ms per changed window, compiled."
   (let* ((old (vconcat old))
          (rows (vconcat new))
-         (patch (cons :patch (tt-mirror--row-edits old rows 0))))
-    (if (not shift-capable) patch
-      (let* ((n (length rows))
-             ;; Each printed edit costs the same at every candidate shift.
-             (costs (vconcat (cl-loop for row across rows for i from 0
-                                       collect (1+ (tt-mirror--wire-size (list i row))))))
-             (all (cl-loop for cost across costs sum cost))
-             (best-cost (tt-mirror--wire-size patch))
-             (best 0))
-        (cl-loop for shift from (- 1 n) below n unless (zerop shift) do
-                 (let ((cost (+ all (tt-mirror--wire-size (list :shift shift)))))
-                   (cl-loop for i from (max 0 (- shift)) below (min n (- n shift))
-                            when (equal-including-properties (aref old (+ i shift))
-                                                             (aref rows i))
-                            do (cl-decf cost (aref costs i)))
-                   (when (< cost best-cost)
-                     (setq best shift best-cost cost))))
-        (cond
-         ((zerop best) patch)
-         ((< (tt-mirror--wire-size new) best-cost) new)
-         (t (cons :shift (cons best (tt-mirror--row-edits old rows best)))))))))
+         (edits (tt-mirror--row-edits old rows 0))
+         (patch (cons :patch edits)))
+    (if (or (not shift-capable) (<= (length edits) 1))
+        patch
+      (let ((shift (tt-mirror--row-shift-candidate old rows)))
+        (if (not shift)
+            patch
+          ;; Compare by rows carried, not printed bytes: printing a whole
+          ;; window's rows to measure them cost more than the search.  The
+          ;; caller still sends the full picture when it is smaller.
+          (let* ((moved (tt-mirror--row-edits old rows shift))
+                 (best (if (< (length moved) (length edits))
+                           (cons :shift (cons shift moved))
+                         patch)))
+            ;; When most rows travel anyway, plain rows may be smaller than
+            ;; the indices; only then is printing them worth its cost.
+            (if (and (>= (* 2 (min (length moved) (length edits))) (length rows))
+                     (< (tt-mirror--wire-size new) (tt-mirror--wire-size best)))
+                new
+              best)))))))
 
 (defun tt-mirror--wire-size (message)
   "Return the byte size of MESSAGE as printed for a picture."
