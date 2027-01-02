@@ -1591,8 +1591,8 @@
 ;; host's offset, short by one character per wrapped row ("MyMy one
 ;; sentence"), and a repaint before any redraw doubled the first letter ("MMy
 ;; o").  The line is now found by its text.
-(defun tt-mirror-test--restore-in (contents wp region state &optional payload)
-  "Run a fresh restore over CONTENTS with window point WP; return the text."
+(defun tt-mirror-test--restore-in (contents wp region state &optional payload after)
+  "Restore CONTENTS at window point WP, then run AFTER if supplied."
   (let ((buffer (generate-new-buffer " *tt-restore-test*"))
         (window (selected-window))
         (old (window-buffer (selected-window))))
@@ -1610,6 +1610,7 @@
                       ((symbol-function 'tt-mirror--rga-region)
                        (lambda (&rest _) region)))
               (tt-mirror--rga-restore t)
+              (when after (funcall after))
               (list (with-current-buffer buffer (buffer-string))
                     (plist-get tt-mirror--rga-line :buffer-start)))))
       (set-window-buffer window old)
@@ -1787,3 +1788,95 @@
                   #'tt-mirror-native-paste-clipboard))
       (should (eq (lookup-key tt-mirror-native-local-prefix-map (kbd "y"))
                   #'tt-mirror-native-paste-clipboard)))))
+
+(ert-deftest tt-mirror-rga-restore-preserves-identical-host-faces ()
+  (let* ((cue (propertize "take a look" 'face
+                          '(:underline (:color "purple" :style wave))))
+         (mark (propertize "㊫" 'face '(:foreground "green")))
+         (host (concat cue " " mark " now"))
+         (plain (substring-no-properties host))
+         (result (tt-mirror-test--restore-in
+                  (concat "> " host) (+ 3 (length host))
+                  (list :text plain :point (length plain))
+                  (list :window "w" :text plain :point (length plain)))))
+    (should (equal-including-properties (car result) (concat "> " host)))))
+
+(ert-deftest tt-mirror-rga-restore-preserves-prefix-and-suffix-faces ()
+  (let* ((cue (propertize "take a look" 'face
+                          '(:underline (:color "purple" :style wave))))
+         (mark (propertize "㊫" 'face '(:foreground "green")))
+         (host (concat cue " " mark " now"))
+         (plain (substring-no-properties host)))
+    (dolist (expected (list (concat cue " right " mark " now")
+                            (concat "please " host)))
+      (let* ((draft (substring-no-properties expected))
+             (result (tt-mirror-test--restore-in
+                      (concat "> " host) (+ 3 (length host))
+                      (list :text plain :point (length plain))
+                      (list :window "w" :text draft :point (length draft)))))
+        (should (equal-including-properties (car result) (concat "> " expected)))))))
+
+(ert-deftest tt-mirror-rga-restore-preserves-faces-across-wrap-and-gutter ()
+  (let* ((wave '(:underline (:color "purple" :style wave)))
+         (cue (propertize "look here" 'face wave))
+         (mark (propertize "㊫" 'face '(:foreground "green")))
+         (picture (concat "  1 > " (substring cue 0 7)
+                          (propertize "\\\n    " 'face 'shadow)
+                          (substring cue 7) " " mark))
+         (plain "look here ㊫")
+         (result (tt-mirror-test--restore-in
+                  picture (1+ (length picture)) (list :text plain :point (length plain))
+                  (list :window "w" :text "look here ㊫!" :point 12)
+                  '(:line-number-width 4))))
+    (should (equal-including-properties (car result)
+                                        (concat "  1 > " cue " " mark "!")))))
+
+(ert-deftest tt-mirror-rga-restore-keeps-host-face-with-hidden-markdown ()
+  (let* ((bold (propertize "bold" 'face
+                           '(bold (:underline (:color "purple" :style wave)))))
+         (mark (propertize "㊫" 'face '(:foreground "green")))
+         (picture (concat "> see " bold " " mark))
+         (base "see **bold** ㊫")
+         (result (car (tt-mirror-test--restore-in
+                       picture (1+ (length picture))
+                       (list :text base :point (length base))
+                       (list :window "w" :text (concat base "!") :point (1+ (length base)))))))
+    (should (equal result "> see **bold** ㊫!"))
+    (dolist (i '(6 7 12 13))
+      (should (equal (get-text-property i 'display result) "")))
+    (should (equal (get-text-property 8 'face result) (get-text-property 0 'face bold)))
+    (should (equal (get-text-property 15 'face result) (get-text-property 0 'face mark)))
+    (should-not (get-text-property 16 'face result))))
+
+(ert-deftest tt-mirror-native-restore-draft-preserves-host-faces ()
+  (save-window-excursion
+    (with-temp-buffer
+      (let* ((window (selected-window))
+             (face '(:underline (:color "purple" :style wave)))
+             (host (propertize "hello" 'face face))
+             (payload '(:id "w" :input-region (:text "hello" :point 5)))
+             (tt-mirror-native--drafts (make-hash-table :test #'equal)))
+        (set-window-buffer window (current-buffer))
+        (insert "> " host)
+        (set-window-point window (point-max))
+        (puthash '("w" . "rev") '(:base "hello" :text "say hello" :point 9)
+                 tt-mirror-native--drafts)
+        (tt-mirror-native--restore-draft (current-buffer) payload window)
+        (should (equal-including-properties (buffer-string) (concat "> say " host)))))))
+
+(ert-deftest tt-mirror-rga-paint-change-keeps-restored-host-faces ()
+  (let* ((cue (propertize "bold" 'face
+                          '(bold (:underline (:color "purple" :style wave)))))
+         (base "**bold**")
+         (draft (concat base "!"))
+         (result (car (tt-mirror-test--restore-in
+                       (concat "> " cue) 7 (list :text base :point (length base))
+                       (list :window "w" :text base :point (length base)) nil
+                       (lambda ()
+                         (tt-mirror--rga-paint-change
+                          base draft (length draft)
+                          (tt-mirror--rga-common-change base draft)))))))
+    (should (equal result "> **bold**!"))
+    (should (equal (get-text-property 4 'face result) (get-text-property 0 'face cue)))
+    (should (equal (get-text-property 2 'display result) ""))
+    (should-not (get-text-property 10 'face result))))

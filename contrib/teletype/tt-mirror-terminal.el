@@ -2033,8 +2033,10 @@ and `code`."
           (put-text-property (match-beginning 2) (match-end 2)
                              'face '(:background "#3a3a3a" :foreground "#a9dc76")))))))
 
-(defun tt-mirror--rga-locate-text (window text point)
+(defun tt-mirror--rga-locate-text (window text point &optional faces)
   "Return (START . END) of TEXT in WINDOW's projection, or nil.
+When FACES is supplied, set its matched source slots to their projected face.
+Initialize its slots to \='unshown so skipped characters keep that value.
 WINDOW's point stands POINT characters into TEXT, as the host drew it.  The
 projection joins the host's screen rows with newlines, each row after its
 line-number gutter; a wrapped row ends with the terminal's `\\' continuation
@@ -2083,6 +2085,7 @@ one character per row break: phone2 showed \"MyMy one sentence\"."
             (let ((c (aref text j)))
               (cond
                ((and (< p (point-max)) (eq (char-after p) c))
+                (when faces (aset faces j (get-text-property p 'face)))
                 (setq p (1+ p) j (1+ j)))
                ((and (< p (point-max))
                      (or (eq (char-after p) ?\n)
@@ -2101,6 +2104,33 @@ one character per row break: phone2 showed \"MyMy one sentence\"."
                 (setq tt-mirror--rga-markup-seen t j (1+ j)))
                (t (throw 'fail nil)))))
           (cons start p))))))
+
+(defun tt-mirror--rga-apply-host-faces (start text paint)
+  "Restore the unchanged faces from PAINT onto TEXT at START.
+PAINT pairs the host's source text with its per-character faces."
+  (when paint
+    (let ((faces (cdr paint)))
+      (pcase-let ((`(,prefix ,old-end ,new-end)
+                   (tt-mirror--rga-common-change (car paint) text)))
+        (dotimes (index (length text))
+          (let ((source (cond ((< index prefix) index)
+                              ((>= index new-end) (+ old-end (- index new-end))))))
+            (when source
+              (let ((face (aref faces source))
+                    (pos (+ start index)))
+                (unless (or (eq face 'unshown)
+                            (equal face (get-text-property pos 'face)))
+                  (put-text-property pos (1+ pos) 'face face))))))))))
+
+(defun tt-mirror--rga-style-line (start text state)
+  "Apply markdown, authoritative faces and any conflict face to TEXT at START."
+  (let ((end (+ start (length text)))
+        (paint (plist-get state :host-paint)))
+    (cond ((plist-get state :markup) (tt-mirror--rga-decorate start end))
+          (paint (remove-text-properties start end '(face nil))))
+    (tt-mirror--rga-apply-host-faces start text paint)
+    (when (plist-get state :conflict)
+      (add-text-properties start end '(face error)))))
 
 (defun tt-mirror--rga-painted-span (buffer state)
   "Return (START . END) of STATE's painted text in BUFFER, if it is still there."
@@ -2124,14 +2154,17 @@ other, and when neither text is in the buffer nothing is painted."
               (buffer (window-buffer window))
               (region (tt-mirror--rga-region
                        tt-mirror-last-snapshot (plist-get state :window))))
-    (let* ((host (lambda ()
+    (let* ((host-text (or (plist-get region :text) ""))
+           (host (lambda ()
                    (let* ((tt-mirror--rga-markup-seen nil)
+                          (faces (make-vector (length host-text) 'unshown))
                           (found (tt-mirror--rga-locate-text
-                                  window (or (plist-get region :text) "")
-                                  (or (plist-get region :point) 0))))
-                     (when (and found tt-mirror--rga-markup-seen)
-                       (setq tt-mirror--rga-line
-                             (plist-put tt-mirror--rga-line :markup t)))
+                                  window host-text
+                                  (or (plist-get region :point) 0) faces)))
+                     (when found
+                       (setq state (plist-put state :host-paint (cons host-text faces)))
+                       (when tt-mirror--rga-markup-seen
+                         (setq state (plist-put state :markup t))))
                      found)))
            (span (if fresh-snapshot
                      (or (funcall host)
@@ -2147,16 +2180,11 @@ other, and when neither text is in the buffer nothing is painted."
             (delete-region start (cdr span))
             (goto-char start)
             (insert text)
-            (when (plist-get tt-mirror--rga-line :markup)
-              (tt-mirror--rga-decorate start (point)))
-            (when (plist-get state :conflict)
-              (add-text-properties start (point) '(face error)))
+            (tt-mirror--rga-style-line start text state)
             (goto-char (+ start point))
             (set-window-point window (point))
-            (setq tt-mirror--rga-line
-                  (plist-put tt-mirror--rga-line :buffer-start start))
-            (setq tt-mirror--rga-line
-                  (plist-put tt-mirror--rga-line :painted text))))))))
+            (setq state (plist-put state :buffer-start start)
+                  tt-mirror--rga-line (plist-put state :painted text))))))))
 
 (defun tt-mirror--rga-recover (snapshot ended)
   "Request a fresh grant only for the region released by the old grant."
@@ -2493,20 +2521,25 @@ M-DEL did nothing)."
               (draft (cdr entry)))
     (with-current-buffer buffer
       (let* ((region (plist-get payload :input-region))
-             (start (or (and region
-                             (- (window-point window)
-                                (or (plist-get region :point) 0)))
-                        (plist-get draft :buffer-start)))
-             (painted (or (and region (plist-get region :text))
-                          (plist-get draft :base) ""))
-             (end (and start (+ start (length painted)))))
+             (painted (or (plist-get region :text) (plist-get draft :base) ""))
+             (text (plist-get draft :text))
+             (tt-mirror--rga-markup-seen nil)
+             (faces (and region (make-vector (length painted) 'unshown)))
+             (span (and region
+                        (tt-mirror--rga-locate-text
+                         window painted (or (plist-get region :point) 0) faces)))
+             (start (if region (car span) (plist-get draft :buffer-start)))
+             (end (if region (cdr span) (and start (+ start (length painted))))))
         (when (and start end (<= (point-min) start end (point-max)))
           (let ((inhibit-read-only t))
             (delete-region start end)
             (goto-char start)
-            (insert (plist-get draft :text))
-            (goto-char (+ start (min (plist-get draft :point)
-                                     (length (plist-get draft :text)))))
+            (insert text)
+            (when span
+              (tt-mirror--rga-style-line
+               start text (list :host-paint (cons painted faces)
+                                :markup tt-mirror--rga-markup-seen)))
+            (goto-char (+ start (min (plist-get draft :point) (length text))))
             (set-window-point window (point))
             (setq tt-mirror-native--draft-key key)
             (puthash key (plist-put draft :buffer-start start)
@@ -2810,11 +2843,8 @@ An RGA grant already has ordered OPs and needs only the normal END."
           (unless (and (= prefix old-end) (= prefix new-end))
             (delete-region (+ start prefix) (+ start old-end))
             (goto-char (+ start prefix))
-            (insert (substring new prefix new-end)))
-          (when (plist-get state :markup)
-            (tt-mirror--rga-decorate start (+ start (length new))))
-          (when (plist-get state :conflict)
-            (add-text-properties start (+ start (length new)) '(face error)))
+            (insert (substring new prefix new-end))
+            (tt-mirror--rga-style-line start new state))
           (set-window-point window (+ start point))
           (setq tt-mirror--rga-line
                 (plist-put tt-mirror--rga-line :painted new)))))))
