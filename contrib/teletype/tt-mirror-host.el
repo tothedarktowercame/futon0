@@ -215,6 +215,18 @@ Only kills made by `tt-mirror-clip-commands' are queued."
 This is enabled by default for eligible REPL and minibuffer input regions.
 Set it to nil on either end to retain key-at-a-time input."
   :type 'boolean :group 'tt-mirror)
+(defcustom tt-mirror-reconnect-lease 30
+  "Seconds to retain a negotiated line grant after its owner disconnects.
+Zero disables retaining grants."
+  :type 'number :group 'tt-mirror)
+(defvar tt-mirror--reconnect-timer nil
+  "Expiry timer for the disconnected keyboard owner's grant.")
+
+(defun tt-mirror--cancel-reconnect-lease ()
+  (when (timerp tt-mirror--reconnect-timer)
+    (cancel-timer tt-mirror--reconnect-timer))
+  (setq tt-mirror--reconnect-timer nil))
+
 (defvar tt-mirror--line-grant nil "The one active phone-owned input grant.")
 (defvar tt-mirror--line-ended nil
   "Last ended line grant as (:client CLIENT :id ID :reason REASON).")
@@ -291,6 +303,7 @@ only for objects on the pinned frame."
   (when (and tt-mirror--line-grant
              (not (equal client-id (plist-get tt-mirror--line-grant :client))))
     (tt-mirror--line-end 'keyboard-transferred))
+  (tt-mirror--cancel-reconnect-lease)
   (setq tt-mirror--keyboard-owner client-id
         tt-mirror--keyboard-requests
         (delete client-id tt-mirror--keyboard-requests))
@@ -1853,6 +1866,8 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                   :position-region-supported t
                   :position-result (and (eq snapshot tt-mirror--last)
                                         (cdr (assoc client tt-mirror--last-position-results)))
+                  :resume-line-grant (and (> tt-mirror-reconnect-lease 0)
+                                          (process-get proc 'tt-mirror-resume-line))
                   :line-grant grant :line-grant-ended ended))))
 
 (defun tt-mirror--row-edits (old new shift)
@@ -2260,6 +2275,13 @@ continues to describe the last completed command in a timer."
     (tt-mirror--refresh-client-acks)
     t))
 
+(defun tt-mirror--owner-disconnected ()
+  "Release the keyboard and any retained grant after a disconnect."
+  (tt-mirror--cancel-reconnect-lease)
+  (tt-mirror--line-end 'owner-disconnected)
+  (setq tt-mirror--keyboard-owner nil)
+  (message "tt-mirror: keyboard owner disconnected; grant a viewer explicitly"))
+
 (defun tt-mirror--accept (proc _msg)
   "Sentinel for the server: track new and closed connections."
   (if (process-live-p proc)
@@ -2281,11 +2303,21 @@ continues to describe the last completed command in a timer."
       (tt-mirror--clip-detach))
     (let ((timer (process-get proc 'tt-mirror-hello-timer)))
       (when (timerp timer) (cancel-timer timer)))
-    (when (equal (process-get proc 'tt-mirror-client-id)
-                 tt-mirror--keyboard-owner)
-      (tt-mirror--line-end 'owner-disconnected)
-      (setq tt-mirror--keyboard-owner nil)
-      (message "tt-mirror: keyboard owner disconnected; grant a viewer explicitly"))
+    (let ((id (process-get proc 'tt-mirror-client-id)))
+      (when (and id (equal id tt-mirror--keyboard-owner)
+                 (not (seq-some
+                       (lambda (client)
+                         (and (process-live-p client)
+                              (equal id (process-get client 'tt-mirror-client-id))))
+                       tt-mirror--clients)))
+        (if (and tt-mirror--line-grant (process-get proc 'tt-mirror-resume-line)
+                 (> tt-mirror-reconnect-lease 0))
+            (progn
+              (tt-mirror--cancel-reconnect-lease)
+              (setq tt-mirror--reconnect-timer
+                    (run-at-time tt-mirror-reconnect-lease nil
+                                 #'tt-mirror--owner-disconnected)))
+          (tt-mirror--owner-disconnected))))
     (setq tt-mirror--clients (delq proc tt-mirror--clients)
           tt-mirror--position-results
           (seq-remove (lambda (entry)
@@ -2474,6 +2506,7 @@ On an unowned terminal only deletion of the pinned frame matters."
   (remove-hook 'post-command-hook #'tt-mirror--after-command)
   (remove-hook 'after-change-functions #'tt-mirror--line-after-change)
   (tt-mirror--clip-detach)
+  (tt-mirror--cancel-reconnect-lease)
   (tt-mirror--line-end 'host-stopped)
   ;; Tell each terminal this is deliberate, so it detaches instead of
   ;; reconnecting to nothing (2026-12-14: run from the phone itself, the
@@ -2937,6 +2970,18 @@ phoneclient closes it when its bounded key queue overflows."
                 (process-put proc 'tt-mirror-hello-timer nil))
               (process-put proc 'tt-mirror-client-id
                            (and (= (length msg) 4) (downcase (nth 3 msg))))
+              ;; A stalled Emacs may accept the connection before dispatching
+              ;; a timer that is already due.
+              (when (and tt-mirror--reconnect-timer
+                         (not (time-less-p nil (timer--time tt-mirror--reconnect-timer))))
+                (tt-mirror--owner-disconnected))
+              (when (and tt-mirror--reconnect-timer
+                         (equal (process-get proc 'tt-mirror-client-id)
+                                tt-mirror--keyboard-owner))
+                (tt-mirror--cancel-reconnect-lease)
+                (process-put proc 'tt-mirror-resume-line t)
+                ;; Check the actual region before offering the retained grant.
+                (setq tt-mirror--line-dirty t))
               (process-put proc 'tt-mirror-next-seq 0)
               (process-put proc 'tt-mirror-outstanding nil)
               (process-put proc 'tt-mirror-last-snapshot nil)
@@ -2983,6 +3028,9 @@ phoneclient closes it when its bounded key queue overflows."
           (:ping
            (when (and (= (length msg) 2) (numberp (cadr msg)))
              (process-send-string proc (format "(:pong %S)\n" (cadr msg)))))
+          (:resume-line-grant
+           (when (= (length msg) 1)
+             (process-put proc 'tt-mirror-resume-line t)))
           (:row-shift
            (when (= (length msg) 1)
              (process-put proc 'tt-mirror-row-shift t)))

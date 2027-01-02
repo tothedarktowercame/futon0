@@ -887,6 +887,7 @@ it as `browse-url' to follow the phone's normal browser configuration.")
               ;; visited frame here would retain snapshots of deleted siblings.
               (setq tt-mirror--remote-model
                     (tt-mirror-model-apply-frame nil latest)))
+            (tt-mirror--reconnect-picture latest)
             (tt-mirror--render-snapshot latest)
             (let ((number (plist-get latest :frame-number)))
               (when (and (integerp number)
@@ -1353,15 +1354,54 @@ A run whose target is off this picture keeps going; Zone decides."
 (defvar tt-mirror-input-open-function #'tt-mirror--open-input-default
   "Function called with PORT to open a terminal input process.")
 
-(defun tt-mirror--rga-suspend ()
+(defvar tt-mirror--input-host-id nil
+  "Last host run whose input numbers this terminal can replay.")
+(defvar tt-mirror--resume-line-grant nil
+  "Non-nil if the last picture confirmed reconnectable line grants.")
+
+(defun tt-mirror--reconnect-picture (snapshot)
+  "Check SNAPSHOT's host and grant before retiring or replaying input."
+  (let ((host (plist-get snapshot :host-id)))
+    (when (and host tt-mirror--input-host-id
+               (not (equal host tt-mirror--input-host-id)))
+      (tt-mirror--rga-mark-conflict 'host-restarted)
+      (tt-mirror--cancel-line-edit)
+      (clrhash tt-mirror-native--drafts)
+      (setq tt-mirror--inflight-items nil tt-mirror--queued-events nil
+            tt-mirror--rga-begin-n nil tt-mirror--rga-command-n nil
+            tt-mirror--rga-line-request nil tt-mirror--rga-held nil))
+    (when host (setq tt-mirror--input-host-id host)))
+  (when (and (not tt-mirror--connected) tt-mirror--resume-line-grant)
+    (let* ((id (plist-get (plist-get snapshot :line-grant) :id))
+           (ended (plist-get snapshot :line-grant-ended))
+           (ending (plist-get tt-mirror--rga-line :ending))
+           (abandoned (and ending
+                           (not (equal id (plist-get tt-mirror--rga-line :id)))
+                           (not (and (equal (plist-get ended :id)
+                                            (plist-get tt-mirror--rga-line :id))
+                                     (eq (plist-get ended :reason) 'client-ended))))))
+      (setq tt-mirror--inflight-items
+            (seq-remove
+             (lambda (item)
+               (or (and abandoned (>= (plist-get item :n) ending))
+                   (and (member (plist-get item :line-kind) '("OP" "END"))
+                        (not (equal id (plist-get (plist-get item :line-payload) :grant))))))
+             tt-mirror--inflight-items))
+      (when abandoned
+        (setq tt-mirror--rga-command-n nil tt-mirror--queued-events nil))))
+  (setq tt-mirror--resume-line-grant (plist-get snapshot :resume-line-grant)))
+
+(defun tt-mirror--rga-suspend (&optional abandon-grant)
   "Keep a scoped draft until the host accounts for its grant.
-An old OP names the old document and must never be replayed as a new edit."
+Keep numbered operations for a negotiated grant until the next picture.
+ABANDON-GRANT forces the legacy recovery path."
   (when tt-mirror--position-run
     (tt-mirror--position-fail)
     (setq tt-mirror--inflight-items
           (seq-remove (lambda (item) (equal (plist-get item :line-kind) "POSITION"))
                       tt-mirror--inflight-items)))
-  (when (and tt-mirror--rga-line
+  (when (and (or abandon-grant (not tt-mirror--resume-line-grant))
+             tt-mirror--rga-line
              (not (plist-get tt-mirror--rga-line :conflict)))
     (if (and tt-mirror--want (plist-get tt-mirror--rga-line :scope)
              (not (plist-get tt-mirror--rga-line :ending)))
@@ -1485,7 +1525,7 @@ different local file.")
                          (concat (prin1-to-string
                                   (list :hello token :client client-id)) "\n"))
     ;; Older hosts ignore unknown snapshot control messages.
-    (process-send-string proc "(:row-shift)\n")
+    (process-send-string proc "(:row-shift)\n(:resume-line-grant)\n")
     (tt-mirror--start-input token client-id port)
     (run-at-time 0.5 nil #'tt-mirror-send-size)
     (when (called-interactively-p 'any)
@@ -1649,7 +1689,17 @@ the active local edit.  Return the number, `queued', or nil."
            (selection (and (listp entry)
                            (plist-get entry :select-window)))
            (line-kind (and (listp entry) (plist-get entry :line-kind)))
-           (sent (cond (selection
+           (grant (and (listp entry) (plist-get entry :grant-event)))
+           (sent (cond (grant
+                        (if (equal grant (plist-get tt-mirror--rga-line :id))
+                            (let ((event (plist-get entry :event)))
+                              (or (tt-mirror--rga-line-event event)
+                                  (tt-mirror--send-event-now event)))
+                          ;; A key typed into a lost draft must not reach a
+                          ;; different host region, especially if it is RET.
+                          (message "tt-mirror: queued key discarded; line grant ended")
+                          t))
+                       (selection
                         (tt-mirror--send-selection-now selection))
                        (line-kind
                         (tt-mirror--send-line-now
@@ -2155,7 +2205,7 @@ other, and when neither text is in the buffer nothing is painted."
 
 (defun tt-mirror--rga-recover (snapshot ended)
   "Request a fresh grant only for the region released by the old grant."
-  (tt-mirror--rga-suspend)
+  (tt-mirror--rga-suspend t)
   (when tt-mirror--rga-line
     (let* ((key (tt-mirror--rga-request-key snapshot))
            (text (plist-get (tt-mirror--snapshot-input-region snapshot) :text))
@@ -2932,6 +2982,14 @@ An RGA grant already has ordered OPs and needs only the normal END."
               (plist-get tt-mirror--rga-line :window)))
     (let ((operation (tt-mirror--line-edit-operation event)))
       (cond
+       ((and tt-mirror--resume-line-grant (not tt-mirror--connected))
+        (if (>= (length tt-mirror--queued-events) tt-mirror-input-queue-limit)
+            (message "tt-mirror: connecting… input queue full; key dropped")
+          (setq tt-mirror--queued-events
+                (nconc tt-mirror--queued-events
+                       (list (list :grant-event (plist-get tt-mirror--rga-line :id)
+                                   :event event)))))
+        t)
        ((and (plist-get tt-mirror--rga-line :recovering)
              (or (plist-get tt-mirror--rga-line :after-recovery)
                  (tt-mirror--kill-command-p event)))
@@ -3662,7 +3720,7 @@ on, and reconnects whenever the transport or connection drops."
         tt-mirror--queued-events nil
         tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-command-n nil tt-mirror--rga-held nil
         tt-mirror--client-id (tt-mirror--new-client-id)
-        tt-mirror--sent 0
+        tt-mirror--sent 0 tt-mirror--input-host-id nil tt-mirror--resume-line-grant nil
         tt-mirror--last-host-activity (float-time))
   (when (timerp tt-mirror--silence-timer)
     (cancel-timer tt-mirror--silence-timer))
@@ -3720,6 +3778,7 @@ screen read as still being attached (2026-12-14)."
         tt-mirror--remote-model nil
         tt-mirror--inflight-items nil tt-mirror--rga-begin-n nil tt-mirror--rga-command-n nil tt-mirror--rga-held nil tt-mirror--client-id nil
         tt-mirror--sent 0 tt-mirror--last-snapshot-seq nil
+        tt-mirror--input-host-id nil tt-mirror--resume-line-grant nil
         tt-mirror--last-host-activity nil)
   (when (timerp tt-mirror--retry-timer) (cancel-timer tt-mirror--retry-timer))
   (setq tt-mirror--retry-timer nil)
