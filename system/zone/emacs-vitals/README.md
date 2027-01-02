@@ -14,7 +14,8 @@ since the last row, allocation rate (approximate), buffers and their size, proce
 timers, frames, loop-lag stalls since the last row and the worst of them.
 
 Warnings go once per crossing to Emacs's `*Warnings*` and the journal:
-answer time >= 2 s or no answer, mean GC pause >= 0.5 s, RSS >= 2 GB.
+answer time >= 2 s or no answer, mean GC pause >= 0.5 s over the last 6 rows
+(about 12 minutes; one slow collection alone does not warn), RSS >= 2 GB.
 
     emacs-vitals --report 30      # last 30 rows
     journalctl --user -u emacs-vitals

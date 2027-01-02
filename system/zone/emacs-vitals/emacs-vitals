@@ -35,11 +35,16 @@ TIMEOUT = float(os.environ.get("EMACS_VITALS_TIMEOUT", "15"))
 # Thresholds: a sign is "bad" at or above its value.
 LIMITS = {
     "answer_s": 2.0,       # emacsclient answer time
-    "gc_pause_s": 0.5,     # mean pause per collection since the last row
+    "gc_pause_s": 0.5,     # mean pause over the last GC_WINDOW rows (not one row)
     "rss_mb": 2048,        # resident memory
 }
 # CPU share is logged but not warned on: busy agent buffers keep it high for
 # minutes at a time, and a warning each time would be noise.
+
+# A single idle collection after a burst of allocation can take 0.5 s on its
+# own; warning on one row fired for that (2027-01-02).  The warning uses the
+# mean over the last GC_WINDOW rows (about 12 minutes); the log keeps each row.
+GC_WINDOW = 6
 
 FIELDS = ["time", "pid", "answer_s", "rss_mb", "cpu_pct", "gcs", "gc_pause_s",
           "alloc_mb_s", "buffers", "buffer_mb", "processes", "timers", "frames",
@@ -180,7 +185,10 @@ def main():
                 # memory-use-counts are object counts; a cons is 16 bytes, and
                 # this is a rate indicator rather than an exact byte figure.
                 row["alloc_mb_s"] = 16 * (conses - state["conses"]) / window / 1e6
-        new_state.update(gcs=gcs, gc_elapsed=gc_elapsed, conses=conses)
+        history = state.get("gc_history", []) if same_process else []
+        history = (history + [[gcs, gc_elapsed]])[-(GC_WINDOW + 1):]
+        new_state.update(gcs=gcs, gc_elapsed=gc_elapsed, conses=conses,
+                         gc_history=history)
     else:
         row["answer_s"] = None
         print(f"emacs-vitals: Emacs server '{SERVER}' did not answer: {values}")
@@ -196,6 +204,12 @@ def main():
     # Report each crossing once: on going bad and on recovering.
     bad = new_state["bad"]
     signs = dict((k, row[k]) for k in LIMITS)
+    history = new_state.get("gc_history", [])
+    windowed = None
+    if len(history) > GC_WINDOW and history[-1][0] > history[0][0]:
+        windowed = ((history[-1][1] - history[0][1])
+                    / (history[-1][0] - history[0][0]))
+    signs["gc_pause_s"] = windowed
     if answer is None:
         signs["answer_s"] = float("inf")
     for key, value in signs.items():
