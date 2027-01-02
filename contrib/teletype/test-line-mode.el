@@ -109,6 +109,32 @@
       (should (equal (plist-get tt-mirror--line-ended :id) grant-id))
       (should (eq (plist-get tt-mirror--line-ended :reason) 'host-edit)))))
 
+(ert-deftest tt-line-host-client-end-wins-over-pending-check ()
+  "A client's END on a live grant ends it as `client-ended' even when a
+change to the buffer is still waiting to be checked (Joe, 2027-01-02: RET
+in an agent REPL put the sent line on the kill ring)."
+  (tt-line-test-with-region
+    (tt-mirror--line-begin tt-line-test-client
+                           (list :window window-id :revision revision))
+    (let ((grant-id (plist-get tt-mirror--line-grant :id)))
+      (add-hook 'after-change-functions #'tt-mirror--line-after-change)
+      (unwind-protect
+          (with-current-buffer buffer
+            (goto-char 10)
+            (insert "H"))
+        (remove-hook 'after-change-functions #'tt-mirror--line-after-change))
+      (should tt-mirror--line-dirty)
+      ;; Another client's END, or a stale grant id, is still refused.
+      (should-not (tt-mirror--line-client-end tt-line-test-viewer
+                                              (list :grant grant-id)))
+      (should-not (tt-mirror--line-client-end tt-line-test-client
+                                              (list :grant "stale")))
+      (should tt-mirror--line-grant)
+      (should (tt-mirror--line-client-end tt-line-test-client
+                                          (list :grant grant-id)))
+      (should-not tt-mirror--line-grant)
+      (should (eq (plist-get tt-mirror--line-ended :reason) 'client-ended)))))
+
 (ert-deftest tt-line-host-change-outside-grant-does-not-end-it ()
   (tt-line-test-with-region
     (tt-mirror--line-begin tt-line-test-client

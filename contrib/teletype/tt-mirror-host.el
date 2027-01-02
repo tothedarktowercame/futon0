@@ -1550,6 +1550,21 @@ the minibuffer's window as an ordinary command would see it."
   (tt-mirror--line-check-scope)
   (tt-mirror--line-reconcile))
 
+;; A live grant's own END wins over a reconcile still pending.  Every OP
+;; before it was applied in order while the grant was live, so the client's
+;; text is in the buffer and nothing is lost.  Before 2027-01-02 the END ran
+;; the text check first: agent output arriving as RET was pressed could end
+;; the grant as `host-edit', the END was refused, and the client kept the
+;; line as lost (kill ring) although the host went on to send it.
+(defun tt-mirror--line-client-end (client-id payload)
+  "End the grant at CLIENT-ID's own request in PAYLOAD; non-nil when ended."
+  (tt-mirror--line-check-scope)
+  (when (and tt-mirror--line-grant
+             (equal client-id (plist-get tt-mirror--line-grant :client))
+             (equal (plist-get payload :grant)
+                    (plist-get tt-mirror--line-grant :id)))
+    (tt-mirror--line-end 'client-ended)))
+
 (defconst tt-mirror--predictable-bindings
   `((,(aref (kbd "DEL") 0) :backward-delete
      backward-delete-char-untabify backward-delete-char delete-backward-char)
@@ -2640,12 +2655,7 @@ phoneclient closes it when its bounded key queue overflows."
                        ((equal kind "OP")
                         (if (tt-mirror--line-apply client-id payload)
                             "APPLIED" "REFUSED"))
-                       ((and (progn (tt-mirror--line-check-live) tt-mirror--line-grant)
-                             (equal client-id
-                                    (plist-get tt-mirror--line-grant :client))
-                             (equal (plist-get payload :grant)
-                                    (plist-get tt-mirror--line-grant :id)))
-                        (tt-mirror--line-end 'client-ended)
+                       ((tt-mirror--line-client-end client-id payload)
                         "ENDED")
                        (t "REFUSED"))
                     (error "REFUSED"))))
