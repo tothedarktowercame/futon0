@@ -52,59 +52,24 @@ connection had opened, leaving it open with no hello on every retry."
 
 
 
-(defun tt-mirror--plist-delta (old new &optional rows)
-  "Return changed properties from plist OLD to NEW.
-When ROWS is non-nil, encode a same-length :rows value as indexed changes."
-  (let (changes tail)
-    (setq tail new)
-    (while tail
-      (let* ((key (pop tail)) (value (pop tail)) (before (plist-get old key)))
-        (unless (equal-including-properties before value)
-          (setq changes
-                (append changes
-                        (list key
-                              (if (and rows (eq key :rows)
-                                       (listp before) (listp value)
-                                       (= (length before) (length value)))
-                                  (cl-loop for a in before for b in value
-                                           for i from 0
-                                           unless (equal-including-properties a b)
-                                           collect (list i b) into edits
-                                           finally return (cons :patch edits))
-                                value)))))))
-    changes))
-
-
-
-(defun tt-mirror--snapshot-delta (old new)
-  "Return a row-oriented delta which changes full snapshot OLD into NEW."
-  (let ((old-windows (plist-get old :windows))
-        (new-windows (plist-get new :windows))
-        window-changes)
-    (if (/= (length old-windows) (length new-windows))
-        (list :changes (tt-mirror--plist-delta old new) :windows nil)
-      (cl-loop for a in old-windows for b in new-windows for i from 0
-               for change = (tt-mirror--plist-delta a b t)
-               when change do (push (cons i change) window-changes))
-      (list :changes (tt-mirror--plist-delta
-                      (let ((copy (copy-sequence old)))
-                        (plist-put copy :windows nil))
-                      (let ((copy (copy-sequence new)))
-                        (plist-put copy :windows nil)))
-            :windows (nreverse window-changes)))))
-
-
-
 (defun tt-mirror--apply-plist-delta (old changes &optional rows)
   "Apply plist CHANGES to a copy of OLD.
-When ROWS is non-nil, an indexed :rows value patches the old row list."
+When ROWS is non-nil, a :rows patch edits the old rows after any shift."
   (let ((result (copy-tree old)) tail)
     (setq tail changes)
     (while tail
       (let ((key (pop tail)) (value (pop tail)))
-        (when (and rows (eq key :rows) (eq (car-safe value) :patch))
-          (let ((patched (copy-tree (plist-get result :rows))))
-            (dolist (entry (cdr value))
+        (when (and rows (eq key :rows) (memq (car-safe value) '(:patch :shift)))
+          (let* ((old-rows (plist-get result :rows))
+                 (shift (if (eq (car value) :shift) (cadr value) 0))
+                 (edits (if (eq (car value) :shift) (cddr value) (cdr value)))
+                 (count (length old-rows))
+                 (patched (if (zerop shift) (copy-sequence old-rows)
+                            (let ((source (vconcat old-rows)))
+                              (cl-loop for i from shift below (+ count shift)
+                                       collect (and (<= 0 i) (< i count)
+                                                    (aref source i)))))))
+            (dolist (entry edits)
               (setf (nth (car entry) patched) (cadr entry)))
             (setq value patched)))
         (setq result (plist-put result key value))))
@@ -1519,6 +1484,8 @@ different local file.")
     (process-send-string proc
                          (concat (prin1-to-string
                                   (list :hello token :client client-id)) "\n"))
+    ;; Older hosts ignore unknown snapshot control messages.
+    (process-send-string proc "(:row-shift)\n")
     (tt-mirror--start-input token client-id port)
     (run-at-time 0.5 nil #'tt-mirror-send-size)
     (when (called-interactively-p 'any)

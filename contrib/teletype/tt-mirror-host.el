@@ -1855,9 +1855,50 @@ the desk terminal is selected, so read the mirrored terminal's binding."
                                         (cdr (assoc client tt-mirror--last-position-results)))
                   :line-grant grant :line-grant-ended ended))))
 
-(defun tt-mirror--plist-delta (old new &optional rows)
+(defun tt-mirror--row-edits (old new shift)
+  "Return indexed edits after mapping new row I to old row I + SHIFT."
+  (cl-loop for row across new for i from 0
+           for source = (+ i shift)
+           unless (and (<= 0 source) (< source (length old))
+                       (equal-including-properties (aref old source) row))
+           collect (list i row)))
+
+(defun tt-mirror--row-delta (old new shift-capable)
+  "Encode OLD and NEW rows, considering scroll shifts when SHIFT-CAPABLE."
+  (let* ((old (vconcat old))
+         (rows (vconcat new))
+         (patch (cons :patch (tt-mirror--row-edits old rows 0))))
+    (if (not shift-capable) patch
+      (let* ((n (length rows))
+             ;; Each printed edit costs the same at every candidate shift.
+             (costs (vconcat (cl-loop for row across rows for i from 0
+                                       collect (1+ (tt-mirror--wire-size (list i row))))))
+             (all (cl-loop for cost across costs sum cost))
+             (best-cost (tt-mirror--wire-size patch))
+             (best 0))
+        (cl-loop for shift from (- 1 n) below n unless (zerop shift) do
+                 (let ((cost (+ all (tt-mirror--wire-size (list :shift shift)))))
+                   (cl-loop for i from (max 0 (- shift)) below (min n (- n shift))
+                            when (equal-including-properties (aref old (+ i shift))
+                                                             (aref rows i))
+                            do (cl-decf cost (aref costs i)))
+                   (when (< cost best-cost)
+                     (setq best shift best-cost cost))))
+        (cond
+         ((zerop best) patch)
+         ((< (tt-mirror--wire-size new) best-cost) new)
+         (t (cons :shift (cons best (tt-mirror--row-edits old rows best)))))))))
+
+(defun tt-mirror--wire-size (message)
+  "Return the byte size of MESSAGE as printed for a picture."
+  (let ((print-escape-newlines t) (print-escape-control-characters t)
+        (print-length nil) (print-level nil))
+    (string-bytes (prin1-to-string message))))
+
+(defun tt-mirror--plist-delta (old new &optional rows shift-capable)
   "Return changed properties from plist OLD to NEW.
-When ROWS is non-nil, encode a same-length :rows value as indexed changes."
+When ROWS is non-nil, encode a same-length :rows change as a patch.
+SHIFT-CAPABLE permits a scroll shift before the patch."
   (let (changes tail)
     ;; A selection change removes the map from the previously selected leaf.
     ;; The delta otherwise visits only keys still present in NEW.
@@ -1875,23 +1916,20 @@ When ROWS is non-nil, encode a same-length :rows value as indexed changes."
                               (if (and rows (eq key :rows)
                                        (listp before) (listp value)
                                        (= (length before) (length value)))
-                                  (cl-loop for a in before for b in value
-                                           for i from 0
-                                           unless (equal-including-properties a b)
-                                           collect (list i b) into edits
-                                           finally return (cons :patch edits))
+                                  (tt-mirror--row-delta before value shift-capable)
                                 value)))))))
     changes))
 
-(defun tt-mirror--snapshot-delta (old new)
-  "Return a row-oriented delta which changes full snapshot OLD into NEW."
+(defun tt-mirror--snapshot-delta (old new &optional shift-capable)
+  "Return a row-oriented delta which changes full snapshot OLD into NEW.
+Emit row shifts only when SHIFT-CAPABLE is non-nil."
   (let ((old-windows (plist-get old :windows))
         (new-windows (plist-get new :windows))
         window-changes)
     (if (/= (length old-windows) (length new-windows))
         (list :changes (tt-mirror--plist-delta old new) :windows nil)
       (cl-loop for a in old-windows for b in new-windows for i from 0
-               for change = (tt-mirror--plist-delta a b t)
+               for change = (tt-mirror--plist-delta a b t shift-capable)
                when change do (push (cons i change) window-changes))
       (list :changes (tt-mirror--plist-delta
                       (let ((copy (copy-sequence old)))
@@ -1911,14 +1949,22 @@ When ROWS is non-nil, encode a same-length :rows value as indexed changes."
 
 (defun tt-mirror--apply-plist-delta (old changes &optional rows)
   "Apply plist CHANGES to a copy of OLD.
-When ROWS is non-nil, an indexed :rows value patches the old row list."
+When ROWS is non-nil, a :rows patch edits the old rows after any shift."
   (let ((result (copy-tree old)) tail)
     (setq tail changes)
     (while tail
       (let ((key (pop tail)) (value (pop tail)))
-        (when (and rows (eq key :rows) (eq (car-safe value) :patch))
-          (let ((patched (copy-tree (plist-get result :rows))))
-            (dolist (entry (cdr value))
+        (when (and rows (eq key :rows) (memq (car-safe value) '(:patch :shift)))
+          (let* ((old-rows (plist-get result :rows))
+                 (shift (if (eq (car value) :shift) (cadr value) 0))
+                 (edits (if (eq (car value) :shift) (cddr value) (cdr value)))
+                 (count (length old-rows))
+                 (patched (if (zerop shift) (copy-sequence old-rows)
+                            (let ((source (vconcat old-rows)))
+                              (cl-loop for i from shift below (+ count shift)
+                                       collect (and (<= 0 i) (< i count)
+                                                    (aref source i)))))))
+            (dolist (entry edits)
               (setf (nth (car entry) patched) (cadr entry)))
             (setq value patched)))
         (setq result (plist-put result key value))))
@@ -1963,14 +2009,18 @@ When ROWS is non-nil, an indexed :rows value patches the old row list."
     (let* ((full (append (list :seq seq) snapshot))
            (base (process-get proc 'tt-mirror-acked-snapshot))
            (base-seq (process-get proc 'tt-mirror-acked-snapshot-seq))
+           (shift-capable (process-get proc 'tt-mirror-row-shift))
            (delta (and base base-seq
                        (tt-mirror--same-topology-p base snapshot)
-                       (tt-mirror--snapshot-delta base snapshot)))
+                       (tt-mirror--snapshot-delta base snapshot shift-capable)))
            (delta-message (and delta (append (list :seq seq :base base-seq :delta t)
                                              delta)))
            (message (if (and delta-message
-                             (< (length (prin1-to-string delta-message))
-                                (length (prin1-to-string full))))
+                             (if shift-capable
+                                 (< (tt-mirror--wire-size delta-message)
+                                    (tt-mirror--wire-size full))
+                               (< (length (prin1-to-string delta-message))
+                                  (length (prin1-to-string full)))))
                         delta-message full))
            (wire (concat (prin1-to-string
                           (if clip
@@ -2905,6 +2955,9 @@ phoneclient closes it when its bounded key queue overflows."
           (:ping
            (when (and (= (length msg) 2) (numberp (cadr msg)))
              (process-send-string proc (format "(:pong %S)\n" (cadr msg)))))
+          (:row-shift
+           (when (= (length msg) 1)
+             (process-put proc 'tt-mirror-row-shift t)))
           (:clip-enable
            (when (= (length msg) 1) (tt-mirror--clip-enable proc)))
           (:request-keyboard
